@@ -273,7 +273,7 @@ function jobTypeLabel(jobType: string): string {
     return t('setup.tasks.jobDispatchDueMessages', 'Dispatch due messages')
   }
   if (jobType === 'purge_archived_records') {
-    return t('setup.tasks.jobPurgeArchivedRecords', 'Hard delete old archived records')
+    return t('setup.tasks.jobPurgeArchivedRecords', 'Hard delete old Recycle Bin records')
   }
   return jobType
 }

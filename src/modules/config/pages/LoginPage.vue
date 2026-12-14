@@ -11,6 +11,7 @@ import {
   startOidcLogin,
 } from '@/core/auth/session'
 import { resolveAppHomeRoute } from '@/core/navigation/resolveAppHomeRoute'
+import { fetchPublicMaintenanceStatus } from '@/core/orgMaintenance'
 
 const { t } = useTranslation()
 const router = useRouter()
@@ -23,6 +24,7 @@ const confirmPassword = ref('')
 const loading = ref(false)
 const error = ref<string | null>(null)
 const info = ref<string | null>(null)
+const maintenanceNotice = ref<string | null>(null)
 const oidcEnabled = ref(false)
 const oidcDisplayName = ref('SSO')
 const localLoginEnabled = ref(true)
@@ -56,6 +58,20 @@ onMounted(async () => {
   statusLoaded.value = true
   if (!status.localLoginEnabled && forceChange.value) {
     forceChange.value = false
+  }
+  const maintenance = await fetchPublicMaintenanceStatus()
+  if (maintenance.enabled) {
+    maintenanceNotice.value =
+      maintenance.message.trim() ||
+      t(
+        'setup.maintenance.banner',
+        'Maintenance mode is on. Non-admin users are blocked{freeze}.',
+        {
+          freeze: maintenance.freezeWrites
+            ? t('setup.maintenance.bannerFreeze', '; writes are frozen')
+            : '',
+        },
+      )
   }
 })
 
@@ -203,6 +219,14 @@ function signInWithSso(): void {
         {{ hint }}
       </p>
 
+      <Message
+        v-if="maintenanceNotice"
+        severity="warn"
+        :closable="false"
+        class="mb-4"
+      >
+        {{ maintenanceNotice }}
+      </Message>
       <Message
         v-if="error"
         severity="error"

@@ -119,7 +119,7 @@ INSERT INTO public.entities (
     '{{name}}',
     'PLATFORM',
     '{"internal":true}'::jsonb,
-    false
+    true
   ),
   (
     'cccccccc-cccc-4ccc-8ccc-cccccccc0007'::uuid,

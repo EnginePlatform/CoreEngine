@@ -18,7 +18,10 @@ import { useSetupCollectionSectionSync } from '../composables/useSetupCollection
 import { useSetupLayoutList } from '../composables/useSetupLayoutList'
 import { scheduleFeatureAvailable } from '../services/scheduleFeature'
 import { useTranslation } from '@/core/translation'
-import { listUserCollections } from '@/modules/entities/services/collectionSchema'
+import {
+  isHiddenFromObjectManager,
+  listUserCollections,
+} from '@/modules/entities/services/collectionSchema'
 import {
   DEFAULT_SETUP_SECTION,
   isSetupLayoutSection,
@@ -37,6 +40,17 @@ const collectionLabel = ref(collection.value)
 const editorVisible = ref(false)
 const editorLayoutId = ref<string | null>(null)
 const scheduleAvailable = ref(false)
+
+// Platform shells (Setting, user_setting, roles) are not editable here.
+watch(
+  collection,
+  (apiName) => {
+    if (apiName && isHiddenFromObjectManager(apiName)) {
+      void router.replace({ name: 'setup-objects' })
+    }
+  },
+  { immediate: true },
+)
 
 // Document Templates moved to App Setup — redirect legacy deep links.
 watch(

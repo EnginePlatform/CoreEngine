@@ -109,12 +109,12 @@ const itemSummary = computed(() => {
   const shown = filteredRows.value.length
   const total = totalCount.value
   if (searchQuery.value.trim() && shown !== total) {
-    return t('setup.archived.filteredCount', '{shown} of {total} archived records', {
+    return t('setup.archived.filteredCount', '{shown} of {total} Recycle Bin records', {
       shown,
       total,
     })
   }
-  return t('setup.archived.itemCount', '{count} archived records', { count: total })
+  return t('setup.archived.itemCount', '{count} Recycle Bin records', { count: total })
 })
 
 const canHardDeleteSelected = computed(
@@ -346,7 +346,7 @@ async function loadArchivedRecords(): Promise<void> {
     loadError.value =
       error instanceof Error
         ? error.message
-        : t('setup.archived.loadError', 'Failed to load archived records.')
+        : t('setup.archived.loadError', 'Failed to load Recycle Bin records.')
     toast.add({
       severity: 'error',
       summary: t('common.error', 'Error'),
@@ -501,7 +501,7 @@ function confirmHardDeleteSelected(): void {
   confirm.require({
     message: t(
       'setup.archived.hardDeleteSelectedMessage',
-      'Permanently delete {count} selected archived record(s)? This cannot be undone.',
+      'Permanently delete {count} selected Recycle Bin record(s)? This cannot be undone.',
       { count: targets.length },
     ),
     header: t('setup.archived.hardDelete', 'Delete permanently'),
@@ -526,7 +526,7 @@ function confirmHardDeleteAll(): void {
   confirm.require({
     message: t(
       'setup.archived.hardDeleteAllMessage',
-      'Permanently delete all {count} archived record(s) in the current list? This cannot be undone.',
+      'Permanently delete all {count} Recycle Bin record(s) in the current list? This cannot be undone.',
       { count: targets.length },
     ),
     header: t('setup.archived.hardDeleteAll', 'Delete all permanently'),
@@ -589,7 +589,7 @@ watch(
 <template>
   <section class="setup-tab-content flex flex-col gap-4">
     <SetupPageHeader
-      :title="t('setup.archived.title', 'Archived records')"
+      :title="t('setup.archived.title', 'Recycle Bin')"
       :meta="
         t(
           'setup.archived.subtitle',
@@ -627,7 +627,7 @@ watch(
             id="archived-search"
             v-model="searchQuery"
             class="w-full"
-            :placeholder="t('setup.archived.searchPlaceholder', 'Search archived rows…')"
+            :placeholder="t('setup.archived.searchPlaceholder', 'Search Recycle Bin rows…')"
           />
         </IconField>
       </div>
@@ -701,7 +701,7 @@ watch(
       :show-edit-record-action="false"
       :show-view-record-action="false"
       :record-links-enabled="false"
-      :empty-message="t('setup.archived.empty', 'No archived records found for this object.')"
+      :empty-message="t('setup.archived.empty', 'No Recycle Bin records found for this object.')"
     >
       <template #actions="{ row }">
         <Button

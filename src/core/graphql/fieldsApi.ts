@@ -120,8 +120,14 @@ const DELETE_FIELD = /* GraphQL */ `
     $entity: String!
     $field: String!
     $applyDdl: Boolean
+    $dropPhysical: Boolean
   ) {
-    deleteRegistryField(entity: $entity, field: $field, applyDdl: $applyDdl)
+    deleteRegistryField(
+      entity: $entity
+      field: $field
+      applyDdl: $applyDdl
+      dropPhysical: $dropPhysical
+    )
   }
 `
 
@@ -204,13 +210,14 @@ export async function deleteRegistryFieldViaGraphQL(
   entity: string,
   field: string,
   applyDdl = false,
+  dropPhysical = true,
 ): Promise<boolean> {
   if (!featureFlags.schemaFromGraphQL) {
     refuseLegacyFallback('deleteRegistryField')
   }
   const data = await graphqlRequest<{ deleteRegistryField: boolean }>(
     DELETE_FIELD,
-    { entity, field, applyDdl },
+    { entity, field, applyDdl, dropPhysical },
   )
   return Boolean(data.deleteRegistryField)
 }

@@ -3,11 +3,12 @@
 Active product/ops docs belong here.
 
 - [Features & capability overview](./features.md)
-- [Engines](./engines.md) — optional sibling plugins (Schedule / Archive / Environment); Setup → Engines
+- [Locations](./locations.md) — multi-site partitions, user grants, empty Location = shared, Share between locations
+- [Engines](./engines.md) — optional sibling plugins (Schedule / Archive / Environment); ops in EngineConsole
 - [ArchiveEngine](./archive-engine.md) — sibling cold archive (ClickHouse); not inside this repo
 - [Fields & list search](./fields-and-search.md) — String vs Text, Indexed vs Postgres full-text (GIN)
 - [Vertical domain packs](./domain-packs.md) — shipped packs, industry matrix, apply/export, fork guide
-- [Security model](./security.md) — auth, ACL, FLS, owner RLS, Teams peer read, Regions (DB identity, fail closed), deployment checklist
+- [Security model](./security.md) — auth, ACL, FLS, owner RLS, Teams peer read, Locations (DB identity, fail closed), deployment checklist
 - [Compliance posture](./compliance-posture.md) — audit / retention / encryption (not a GDPR/HIPAA certification)
 - [MCP server](./mcp.md) — Claude/Cursor tools (`/api/v1/mcp`); default read scope; retry/schema approvals vs immediate record writes; prompt-injection warning; in-process rate limit
 - [EnvironmentEngine](./environment-snapshot.md) — sibling sandbox ↔ production ops (`CoreEngine-env`); BFF keeps snapshot API

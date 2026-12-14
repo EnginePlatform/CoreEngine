@@ -24,6 +24,7 @@ interface BusinessRecordRow {
   record_id: string
   status?: string | null
   is_deleted?: boolean | null
+  is_archived?: boolean | null
   is_active?: boolean | null
   data: Record<string, unknown>
   created_at: string
@@ -70,6 +71,7 @@ function selectColumns(relation: CrmRecordRelation): string {
   const cols = ['record_id']
   if (relation.hasStatus) cols.push('status')
   if (relation.hasDeleted) cols.push('is_deleted')
+  if (relation.hasArchived) cols.push('is_archived')
   if (relation.hasActive) cols.push('is_active')
   cols.push('data', 'created_at::text', 'updated_at::text')
   // Typed promoted columns are authoritative over stale JSONB mirrors.
@@ -120,9 +122,21 @@ function toPublicRecord(
   else delete merged.status
   if (relation.hasDeleted) merged.is_deleted = row.is_deleted === true
   else delete merged.is_deleted
+  if (relation.hasArchived) merged.is_archived = row.is_archived === true
+  else delete merged.is_archived
   if (relation.hasActive) merged.is_active = row.is_active !== false
   else delete merged.is_active
   return projectFields(merged, fields)
+}
+
+/** ArchiveEngine mark-only write: `{ is_archived: true }` must not clear the flag. */
+function isArchiveMarkOnlyWrite(data: Record<string, unknown>): boolean {
+  const keys = Object.keys(data)
+  return (
+    keys.length === 1 &&
+    keys[0] === 'is_archived' &&
+    readBool(data.is_archived, false) === true
+  )
 }
 
 function envelopeAssignments(
@@ -151,6 +165,15 @@ function envelopeAssignments(
         : readBool(payload.is_deleted, false),
     )
     delete payload.is_deleted
+  }
+  if (relation.hasArchived) {
+    columns.push('is_archived')
+    values.push(
+      payload.is_archived === undefined && existing
+        ? existing.is_archived === true
+        : readBool(payload.is_archived, false),
+    )
+    delete payload.is_archived
   }
   if (relation.hasActive) {
     columns.push('is_active')
@@ -269,7 +292,12 @@ async function compileFilter(
       continue
     }
 
-    if (key === 'status' || key === 'is_deleted' || key === 'is_active') {
+    if (
+      key === 'status' ||
+      key === 'is_deleted' ||
+      key === 'is_archived' ||
+      key === 'is_active'
+    ) {
       consume(compileComparison(key, value, index, false))
       continue
     }
@@ -436,6 +464,10 @@ async function compileAliasedFilter(
     }
     if (key === 'is_deleted' && relation.hasDeleted) {
       consume(compileComparison(`${alias}.is_deleted`, value, index, false))
+      continue
+    }
+    if (key === 'is_archived' && relation.hasArchived) {
+      consume(compileComparison(`${alias}.is_archived`, value, index, false))
       continue
     }
     if (key === 'is_active' && relation.hasActive) {
@@ -692,6 +724,9 @@ function relatedSortExpr(
   if (root === 'status' && relatedRelation.hasStatus) return `${relatedAlias}.status`
   if (root === 'is_deleted' && relatedRelation.hasDeleted) {
     return `${relatedAlias}.is_deleted`
+  }
+  if (root === 'is_archived' && relatedRelation.hasArchived) {
+    return `${relatedAlias}.is_archived`
   }
   if (root === 'is_active' && relatedRelation.hasActive) return `${relatedAlias}.is_active`
   if (root === 'date_created' || root === 'created_at') {
@@ -977,7 +1012,12 @@ async function compileSort(
       clauses.push(`record_id ${dir}`)
       continue
     }
-    if (field === 'status' || field === 'is_deleted' || field === 'is_active') {
+    if (
+      field === 'status' ||
+      field === 'is_deleted' ||
+      field === 'is_archived' ||
+      field === 'is_active'
+    ) {
       clauses.push(`${field} ${dir}`)
       continue
     }
@@ -1120,6 +1160,7 @@ export async function postgresFindMany(
     if (relation.hasDeleted) where.push(`is_deleted IS NOT TRUE`)
     else if (relation.hasStatus) where.push(`status <> 'archived'`)
   }
+  if (relation.hasArchived) where.push(`is_archived IS NOT TRUE`)
 
   const filterFrag = await compileFilter(
     collection,
@@ -1279,9 +1320,15 @@ export async function postgresUpdate(
   const current = withPromotedColumnAuthority(asObject(row.data), row, relation, {
     skipDates: true,
   })
-  const merged = { ...current, ...data }
+  // Any normal update clears cold-archive visibility; ArchiveEngine mark-only
+  // writes pass `{ is_archived: true }` alone (or use direct SQL).
+  const patch =
+    relation.hasArchived && !isArchiveMarkOnlyWrite(data)
+      ? { ...data, is_archived: false }
+      : data
+  const merged = { ...current, ...patch }
   const envelope = envelopeAssignments(relation, merged, row)
-  const patchKeys = new Set(Object.keys(data))
+  const patchKeys = new Set(Object.keys(patch))
   const promotedPatch = relation.promoted.filter((field) => patchKeys.has(field.apiName))
   const promoted = promotedWriteFragments(
     promotedPatch,
@@ -1352,7 +1399,14 @@ export async function postgresHardDelete(
 /** SQL expression to read a groupable field (special columns or JSONB scalar). */
 function groupExpr(field: string): string {
   if (field === 'id') return 'record_id'
-  if (field === 'status' || field === 'is_deleted' || field === 'is_active') return field
+  if (
+    field === 'status' ||
+    field === 'is_deleted' ||
+    field === 'is_archived' ||
+    field === 'is_active'
+  ) {
+    return field
+  }
   if (field === 'date_created' || field === 'created_at') return 'created_at::text'
   if (field === 'date_updated' || field === 'updated_at') return 'updated_at::text'
   return `data->>${quoteLiteral(field)}`
@@ -1364,7 +1418,12 @@ function aggregateExpr(fn: string, field: string): string {
   if (lower === 'count') {
     if (!field || field === '*') return 'count(*)'
     if (field === 'id') return 'count(record_id)'
-    if (field === 'status' || field === 'is_deleted' || field === 'is_active') {
+    if (
+      field === 'status' ||
+      field === 'is_deleted' ||
+      field === 'is_archived' ||
+      field === 'is_active'
+    ) {
       return `count(${field})`
     }
     return `count(data->>${quoteLiteral(field)})`
@@ -1399,6 +1458,7 @@ export async function postgresAggregate(
   const where = [...base.where]
   if (relation.hasDeleted) where.push(`is_deleted IS NOT TRUE`)
   else if (relation.hasStatus) where.push(`status <> 'archived'`)
+  if (relation.hasArchived) where.push(`is_archived IS NOT TRUE`)
   const sqlParams = [...base.sqlParams]
   const filterFrag = await compileFilter(
     collection,

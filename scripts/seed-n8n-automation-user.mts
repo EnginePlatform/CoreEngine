@@ -2,8 +2,9 @@
  * Ensure a dedicated n8n automation app_users row + password.
  *
  * Default role: non-admin **Integration** with full object CRUD grants
- * (not admin / FLS bypass). Use --admin only when you intentionally need
- * Setup/registry access from n8n.
+ * (not admin / FLS bypass) and **access_all_locations** so outbox/inbox
+ * write-back works across regions (Modify all does not bypass location scope).
+ * Use --admin only when you intentionally need Setup/registry access from n8n.
  *
  * Usage (repo root):
  *   npm run registry:seed-n8n-automation-user
@@ -75,8 +76,9 @@ if (!userId) {
   if (!dryRun) {
     const inserted = await query<{ id: string }>(
       `INSERT INTO public.app_users (
-         email, first_name, last_name, role_id, backend_user_id, is_active
-       ) VALUES ($1, 'n8n', 'Automation', $2::uuid, NULL, true)
+         email, first_name, last_name, role_id, backend_user_id, is_active,
+         access_all_locations
+       ) VALUES ($1, 'n8n', 'Automation', $2::uuid, NULL, true, true)
        RETURNING id::text AS id`,
       [email, role.id],
     )
@@ -92,7 +94,10 @@ if (!userId) {
 } else if (!dryRun) {
   await query(
     `UPDATE public.app_users
-     SET role_id = $2::uuid, is_active = true, updated_at = now()
+     SET role_id = $2::uuid,
+         is_active = true,
+         access_all_locations = true,
+         updated_at = now()
      WHERE id = $1::uuid`,
     [userId, role.id],
   )
@@ -125,7 +130,7 @@ console.log(
         ? 'No changes'
         : role.isAdmin
           ? 'Admin automation user — FLS/owner RLS bypass. Prefer default Integration role unless Setup access is required.'
-          : 'Non-admin Integration user with object CRUD. Send X-CRM-Automation: n8n on GraphQL calls. Owner RLS stamps owner_id (and audit user_created) to this account.',
+          : 'Non-admin Integration user with object CRUD + access_all_locations. Send X-CRM-Automation: n8n on GraphQL calls. Owner RLS stamps owner_id (and audit user_created) to this account.',
     },
     null,
     2,

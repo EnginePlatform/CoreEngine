@@ -55,6 +55,102 @@
         "offline_access",
         "microprofile-jwt"
       ]
+    },
+    {
+      "clientId": "engineconsole",
+      "name": "EngineConsole",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:4330/auth/oidc/callback",
+        "http://127.0.0.1:4330/auth/oidc/callback",
+        "http://localhost:4300/auth/oidc/callback",
+        "http://127.0.0.1:4300/auth/oidc/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:4330",
+        "http://127.0.0.1:4330",
+        "http://localhost:4300",
+        "http://127.0.0.1:4300"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:4330##http://127.0.0.1:4330##http://localhost:4300##http://127.0.0.1:4300"
+      },
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access", "microprofile-jwt"]
+    },
+    {
+      "clientId": "environmentengine",
+      "name": "EnvironmentEngine",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:4110/auth/oidc/callback",
+        "http://localhost:4110/auth/oidc/callback"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:4110",
+        "http://localhost:4110"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:4110/login##http://localhost:4110/login##http://127.0.0.1:4110##http://localhost:4110"
+      },
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access", "microprofile-jwt"]
+    },
+    {
+      "clientId": "engine-ops",
+      "name": "Engine ops SSO gateway",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "engine-ops-dev-client-secret-change-me",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:18025/auth/oidc/callback",
+        "http://localhost:18025/auth/oidc/callback",
+        "http://127.0.0.1:18082/auth/oidc/callback",
+        "http://localhost:18082/auth/oidc/callback",
+        "http://127.0.0.1:15175/auth/oidc/callback",
+        "http://localhost:15175/auth/oidc/callback",
+        "http://127.0.0.1:14200/auth/oidc/callback",
+        "http://localhost:14200/auth/oidc/callback",
+        "http://127.0.0.1:18123/auth/oidc/callback",
+        "http://localhost:18123/auth/oidc/callback"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:18025",
+        "http://localhost:18025",
+        "http://127.0.0.1:18082",
+        "http://localhost:18082",
+        "http://127.0.0.1:15175",
+        "http://localhost:15175",
+        "http://127.0.0.1:14200",
+        "http://localhost:14200",
+        "http://127.0.0.1:18123",
+        "http://localhost:18123"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:18025##http://localhost:18025##http://127.0.0.1:18082##http://localhost:18082##http://127.0.0.1:15175##http://localhost:15175##http://127.0.0.1:14200##http://localhost:14200##http://127.0.0.1:18123##http://localhost:18123"
+      },
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access", "microprofile-jwt"]
     }
   ],
   "users": [

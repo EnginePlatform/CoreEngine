@@ -108,7 +108,8 @@ Mirror [`../n8n/dispatch-outbound-message.workflow.json`](../n8n/dispatch-outbou
 4. Branch on payload (draft clear vs send)
 5. Optional `generateDocument` / REST PATCH message `delivery_status`
 6. SMTP / channel send via Activepieces pieces
-7. Optional Return Response when Setup has **Wait for response**
+7. When `to_user` is set: POST `/api/v1/incoming_message` with `owner_id`=`to_user`, `is_new: true` (BFF stamps `location_id` to the owner’s home region)
+8. Optional Return Response when Setup has **Wait for response**
 
 Importable template: [`dispatch-outbound-message.flow.json`](./dispatch-outbound-message.flow.json) (Activepieces **Template** shape: `{ name, flows: [{ trigger, … }] }` — not a raw flow version). Prefer `npm run registry:seed-activepieces-flows`; manual UI import still works if you set Catch Webhook header secret + BFF login, publish, then paste the Live URL id into Setup → External Flows.
 

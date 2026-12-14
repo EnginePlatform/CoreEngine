@@ -125,19 +125,24 @@ export async function fetchRecordsFromGraphQL(options: {
   limit?: number
   offset?: number
   includeDeleted?: boolean
+  skipRolePreview?: boolean
 }): Promise<{ nodes: Record<string, unknown>[]; totalCount: number }> {
   const data = await graphqlRequest<{
     records: { nodes: Record<string, unknown>[]; totalCount: number }
-  }>(RECORDS_QUERY, {
-    entity: options.entity,
-    filter: options.filter ?? null,
-    fields: options.fields ?? null,
-    sort: options.sort ?? null,
-    search: options.search ?? null,
-    limit: options.limit ?? 50,
-    offset: options.offset ?? 0,
-    includeDeleted: options.includeDeleted ?? false,
-  })
+  }>(
+    RECORDS_QUERY,
+    {
+      entity: options.entity,
+      filter: options.filter ?? null,
+      fields: options.fields ?? null,
+      sort: options.sort ?? null,
+      search: options.search ?? null,
+      limit: options.limit ?? 50,
+      offset: options.offset ?? 0,
+      includeDeleted: options.includeDeleted ?? false,
+    },
+    { skipRolePreview: options.skipRolePreview === true },
+  )
   return data.records
 }
 

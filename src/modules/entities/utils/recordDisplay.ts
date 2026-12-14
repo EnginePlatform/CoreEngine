@@ -15,6 +15,7 @@ export const DISPLAY_FIELD_CANDIDATES = [
   'second_name',
   'first_name',
   'name',
+  'code',
   'title',
   'label',
   'email',
@@ -175,7 +176,10 @@ export function relatedPickerLabel(
   }
   const fromField = row[displayField]
   if (fromField !== null && fromField !== undefined && String(fromField).trim()) {
-    return String(fromField)
+    const text = String(fromField).trim()
+    if (!(displayField === 'name' && isLikelyAutoNumberLabel(text))) {
+      return text
+    }
   }
   // Template tokens / preferred display field can be empty (e.g. booking patients
   // with system `name` only while DT is {{last_name}} {{first_name}}).

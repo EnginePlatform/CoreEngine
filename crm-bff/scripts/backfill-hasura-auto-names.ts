@@ -79,17 +79,20 @@ async function ensureCounter(
   registry: pg.Pool,
   fieldId: string,
   startingNumber: number,
+  locationId?: string | null,
 ): Promise<void> {
+  const loc =
+    typeof locationId === 'string' && locationId.trim() ? locationId.trim() : null
   await registry.query(
-    `INSERT INTO public.field_auto_number_counters (field_id, next_value)
-     VALUES ($1::uuid, $2)
-     ON CONFLICT (field_id) DO UPDATE SET
+    `INSERT INTO public.field_auto_number_counters (field_id, location_id, next_value)
+     VALUES ($1::uuid, $2::uuid, $3)
+     ON CONFLICT (field_id, location_id) DO UPDATE SET
        next_value = GREATEST(
          public.field_auto_number_counters.next_value,
          EXCLUDED.next_value
        ),
        updated_at = now()`,
-    [fieldId, Math.max(0, Math.trunc(startingNumber))],
+    [fieldId, loc, Math.max(0, Math.trunc(startingNumber))],
   )
 }
 
@@ -97,14 +100,18 @@ async function allocateNext(
   registry: pg.Pool,
   fieldId: string,
   startingNumber: number,
+  locationId?: string | null,
 ): Promise<number> {
-  await ensureCounter(registry, fieldId, startingNumber)
+  const loc =
+    typeof locationId === 'string' && locationId.trim() ? locationId.trim() : null
+  await ensureCounter(registry, fieldId, startingNumber, loc)
   const { rows } = await registry.query(
     `UPDATE public.field_auto_number_counters
      SET next_value = next_value + 1, updated_at = now()
      WHERE field_id = $1::uuid
+       AND location_id IS NOT DISTINCT FROM $2::uuid
      RETURNING (next_value - 1)::text AS allocated`,
-    [fieldId],
+    [fieldId, loc],
   )
   return Math.trunc(Number(rows[0]?.allocated))
 }
@@ -188,9 +195,11 @@ async function backfillEntity(
     ? `${quoteIdent(createdCol)} NULLS LAST, ${quoteIdent(idCol)}`
     : quoteIdent(idCol)
 
+  const hasLocation = await columnExists(hasuraDb, entity, 'location_id')
   const { rows: emptyRows } = await hasuraDb.query(
     `SELECT ${quoteIdent(idCol)} AS id
             ${createdCol ? `, ${quoteIdent(createdCol)} AS created_at` : ''}
+            ${hasLocation ? `, ${quoteIdent('location_id')}::text AS location_id` : ''}
      FROM crm_schema.${quoteIdent(entity)}
      WHERE name IS NULL OR btrim(name) = ''
      ORDER BY ${orderExpr}`,
@@ -206,12 +215,27 @@ async function backfillEntity(
         ? new Date(createdRaw)
         : new Date()
     const safeCreated = Number.isNaN(createdAt.getTime()) ? new Date() : createdAt
+    const locationId =
+      hasLocation && typeof row.location_id === 'string' && row.location_id.trim()
+        ? row.location_id.trim()
+        : null
     const sequence = await allocateNext(
       registry,
       field.field_id,
       field.starting_number,
+      locationId,
     )
-    const name = formatAutoNumber(field.display_format, sequence, safeCreated)
+    let locationCode = ''
+    if (locationId) {
+      const { rows: codeRows } = await registry.query(
+        `SELECT code FROM public.app_locations WHERE id = $1::uuid LIMIT 1`,
+        [locationId],
+      )
+      locationCode = String(codeRows[0]?.code ?? '').trim()
+    }
+    const name = formatAutoNumber(field.display_format, sequence, safeCreated, {
+      locationCode,
+    })
     await hasuraDb.query(
       `UPDATE crm_schema.${quoteIdent(entity)}
        SET name = $1

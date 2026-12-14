@@ -1,0 +1,79 @@
+# Optional OIDC IdP for local SSO (Logto — lighter than Keycloak).
+#
+#   docker compose -f docker-compose.logto.yml --profile oidc up -d
+#
+# Admin Console: http://localhost:3002
+# OIDC issuer:   http://localhost:3001/oidc
+# Dev user:      admin@example.com / 12345678  (override LOGTO_ADMIN_PASSWORD; provision via Admin or scripts/provision-logto.mjs)
+#
+# Coolify redirect wildcards (optional):
+#   LOGTO_WILDCARD_DOMAIN=diavitamed.com.ua
+#   LOGTO_M2M_ID=... LOGTO_M2M_SECRET=... node EngineConsole/scripts/provision-logto.mjs
+# → https://*.diavitamed.com.ua/auth/oidc/callback on each app (local URIs kept).
+#
+# Then set OIDC_* / CONSOLE_OIDC_* / ENV_OIDC_* / SSO_GATEWAY_* issuers to
+#   http://localhost:3001/oidc
+
+services:
+  logto-postgres:
+    profiles: ["oidc"]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: logto
+      POSTGRES_PASSWORD: ${LOGTO_POSTGRES_PASSWORD:-logto}
+      POSTGRES_DB: logto
+    volumes:
+      - logto_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logto -d logto"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - default
+
+  logto:
+    profiles: ["oidc"]
+    image: svhd/logto:latest
+    restart: unless-stopped
+    depends_on:
+      logto-postgres:
+        condition: service_healthy
+    entrypoint:
+      [
+        "sh",
+        "-c",
+        "npm run cli db seed -- --swe && npm start",
+      ]
+    environment:
+      TRUST_PROXY_HEADER: "1"
+      DB_URL: postgres://logto:${LOGTO_POSTGRES_PASSWORD:-logto}@logto-postgres:5432/logto
+      ENDPOINT: ${LOGTO_ENDPOINT:-http://localhost:3001}
+      ADMIN_ENDPOINT: ${LOGTO_ADMIN_ENDPOINT:-http://localhost:3002}
+      PORT: "3001"
+      ADMIN_PORT: "3002"
+    ports:
+      - "127.0.0.1:${LOGTO_PUBLISH_PORT:-3001}:3001"
+      - "127.0.0.1:${LOGTO_ADMIN_PUBLISH_PORT:-3002}:3002"
+    networks:
+      - default
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/api/status').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 36
+      start_period: 90s
+
+volumes:
+  logto_pg:
+
+networks:
+  default:
+    name: coreengine_logto

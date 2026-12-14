@@ -20,6 +20,7 @@ import {
 } from '@/modules/config/services/layoutSettings'
 import {
   fetchCollectionDisplayTemplate,
+  fetchFieldDisplayTemplate,
   fetchFieldRuntimeMetadata,
   fetchTranslatedFieldLabel,
   getCachedCollectionFields,
@@ -48,6 +49,8 @@ import {
 } from '../utils/parentRelation'
 import { buildM2ARequestFields, buildM2ARequestFieldsFallback, isFieldM2A, resolveM2AMetadata } from '../utils/m2aSchema'
 import {
+  findM2MRelation,
+  formatM2MDisplayValue,
   isFieldM2M,
   m2mJunctionFieldName,
 } from '../utils/m2mSchema'
@@ -381,9 +384,7 @@ export async function fetchCompactRecordDetails(
     }
   }
 
-  const requestFields = Array.from(
-    new Set(['id', ...schema.fields.map((field) => field.field)]),
-  )
+  const requestFields = await compactItemRequestFields(collection, schema)
   const record = await bridgeReadItem(collection, String(id), {
     fields: requestFields,
   })
@@ -620,6 +621,71 @@ async function buildCompactRuntimeField(
   }
 }
 
+async function compactItemRequestFields(
+  collection: string,
+  schema: CompactRecordDetailsSchema,
+): Promise<string[]> {
+  const requestFields = new Set<string>(['id'])
+  const [fields, relations] = await Promise.all([
+    getCachedCollectionFields(collection),
+    getCachedRelations() as Promise<RelationDefinition[]>,
+  ])
+  for (const field of schema.fields) {
+    requestFields.add(field.field)
+    if (
+      field.component === 'M2MMultiSelect' ||
+      isFieldM2M(collection, field.field, fields, relations)
+    ) {
+      const junctionField = m2mJunctionFieldName(
+        collection,
+        field.field,
+        relations,
+      )
+      if (junctionField) {
+        requestFields.add(`${field.field}.${junctionField}.*`)
+      }
+    }
+  }
+  return Array.from(requestFields)
+}
+
+async function displayCompactM2MValue(
+  collection: string,
+  field: CompactRecordDetailsSchema['fields'][number],
+  value: unknown,
+): Promise<string | null> {
+  const [fields, relations] = await Promise.all([
+    getCachedCollectionFields(collection),
+    getCachedRelations() as Promise<RelationDefinition[]>,
+  ])
+  const isM2M =
+    field.component === 'M2MMultiSelect' ||
+    isFieldM2M(collection, field.field, fields, relations)
+  if (!isM2M) return null
+
+  const junctionField = m2mJunctionFieldName(
+    collection,
+    field.field,
+    relations,
+  )
+  const relation = findM2MRelation(collection, field.field, relations)
+  const relatedCollection =
+    field.relatedCollection?.trim() ||
+    relation?.related_collection?.trim() ||
+    ''
+  const [fieldTemplate, collectionTemplate] = await Promise.all([
+    fetchFieldDisplayTemplate(collection, field.field),
+    relatedCollection
+      ? fetchCollectionDisplayTemplate(relatedCollection)
+      : Promise.resolve(undefined),
+  ])
+  return formatM2MDisplayValue(
+    value,
+    junctionField,
+    fieldTemplate || collectionTemplate,
+  )
+}
+
 async function displayCompactFieldValue(
   collection: string,
   field: CompactRecordDetailsSchema['fields'][number],
@@ -629,6 +695,9 @@ async function displayCompactFieldValue(
   if (dateFormat) {
     return formatDateValue(value, dateFormat)
   }
+
+  const m2mLabel = await displayCompactM2MValue(collection, field, value)
+  if (m2mLabel != null) return m2mLabel
 
   // File / M2O payloads often arrive as `{ id }` objects — never String(object).
   if (value && typeof value === 'object' && !Array.isArray(value)) {

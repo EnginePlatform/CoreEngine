@@ -10,9 +10,18 @@ export interface GraphQlResponse<T> {
   errors?: Array<{ message: string }>
 }
 
+export type GraphQlRequestOptions = {
+  /**
+   * When true, omit View-as-role headers so the call uses the real session
+   * identity (e.g. inbox alerts for the logged-in admin while previewing).
+   */
+  skipRolePreview?: boolean
+}
+
 export async function graphqlRequest<T>(
   query: string,
   variables?: Record<string, unknown>,
+  options?: GraphQlRequestOptions,
 ): Promise<T> {
   const token = await getAccessToken()
   const response = await fetch(graphqlUrl, {
@@ -21,7 +30,7 @@ export async function graphqlRequest<T>(
       'Content-Type': 'application/json',
       Accept: 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...rolePreviewRequestHeaders(),
+      ...(options?.skipRolePreview ? {} : rolePreviewRequestHeaders()),
     },
     credentials: 'include',
     body: JSON.stringify({ query, variables }),

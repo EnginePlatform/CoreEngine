@@ -40,12 +40,35 @@ const confirm = useConfirm()
 const loading = ref(false)
 const saving = ref(false)
 const searchQuery = ref('')
+/** When false, system fields are hidden except Name (always shown). */
+const showSystemFields = ref(false)
 const fields = ref<RegistryFieldListRow[]>([])
 const entityOptions = ref<Array<{ label: string; value: string }>>([])
 
 const editorVisible = ref(false)
 const editorMode = ref<'create' | 'edit'>('create')
 const editingField = ref<RegistryFieldListRow | null>(null)
+
+/** System fields that stay visible while others are hidden. */
+function isAlwaysVisibleSystemField(row: RegistryFieldListRow): boolean {
+  return row.apiName === 'name'
+}
+
+/** System fields that remain editable (Name only). */
+function canEditField(row: RegistryFieldListRow): boolean {
+  if (!row.isSystem) return true
+  return row.apiName === 'name'
+}
+
+function matchesFieldSearch(f: RegistryFieldListRow, q: string): boolean {
+  return (
+    f.label.toLowerCase().includes(q) ||
+    f.apiName.toLowerCase().includes(q) ||
+    f.type.toLowerCase().includes(q) ||
+    (f.relationKind ?? '').toLowerCase().includes(q) ||
+    (f.relatedEntityApiName ?? '').toLowerCase().includes(q)
+  )
+}
 
 function formatErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
@@ -69,15 +92,18 @@ function showError(err: unknown, summary?: string): void {
 
 const filteredFields = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return fields.value
-  return fields.value.filter(
-    (f) =>
-      f.label.toLowerCase().includes(q) ||
-      f.apiName.toLowerCase().includes(q) ||
-      f.type.toLowerCase().includes(q) ||
-      (f.relationKind ?? '').toLowerCase().includes(q) ||
-      (f.relatedEntityApiName ?? '').toLowerCase().includes(q),
-  )
+  return fields.value.filter((f) => {
+    if (
+      !showSystemFields.value &&
+      f.isSystem &&
+      !isAlwaysVisibleSystemField(f)
+    ) {
+      // Still surface hidden system fields when Quick Find matches them.
+      if (!q || !matchesFieldSearch(f, q)) return false
+    }
+    if (q && !matchesFieldSearch(f, q)) return false
+    return true
+  })
 })
 
 const itemSummary = computed(() =>
@@ -181,6 +207,18 @@ function openCreate(): void {
 }
 
 function openEdit(row: RegistryFieldListRow): void {
+  if (!canEditField(row)) {
+    toast.add({
+      severity: 'warn',
+      summary: t('setup.fields.systemProtected', 'System field'),
+      detail: t(
+        'setup.fields.cannotEditSystem',
+        'Only the Name system field can be edited.',
+      ),
+      life: 4000,
+    })
+    return
+  }
   editorMode.value = 'edit'
   editingField.value = row
   editorVisible.value = true
@@ -265,7 +303,7 @@ function confirmDelete(row: RegistryFieldListRow): void {
     header: t('setup.fields.deleteHeader', 'Delete field'),
     message: t(
       'setup.fields.deleteMessage',
-      'Remove "{label}" ({api}) from the registry? The physical crm_schema column is kept (data safety).',
+      'Remove "{label}" ({api}) from the registry and drop the physical crm_schema column? This cannot be undone.',
       { label: row.label, api: row.apiName },
     ),
     icon: 'pi pi-exclamation-triangle',
@@ -280,7 +318,12 @@ function confirmDelete(row: RegistryFieldListRow): void {
 async function doDelete(row: RegistryFieldListRow): Promise<void> {
   saving.value = true
   try {
-    await deleteRegistryFieldViaGraphQL(props.collection, row.apiName, false)
+    await deleteRegistryFieldViaGraphQL(
+      props.collection,
+      row.apiName,
+      false,
+      true,
+    )
     try {
       await deleteChildLookupFieldSetting(props.collection, row.apiName, null)
     } catch {
@@ -330,6 +373,14 @@ onMounted(() => {
         </p>
       </div>
       <div class="setup-panel-header__actions">
+        <label class="setup-fields-panel__system-toggle inline-flex align-items-center gap-2">
+          <ToggleSwitch
+            v-model="showSystemFields"
+            :disabled="loading || saving"
+            input-id="setup-fields-show-system"
+          />
+          <span>{{ t('setup.fields.showSystemFields', 'Show system fields') }}</span>
+        </label>
         <IconField>
           <InputIcon class="pi pi-search" />
           <InputText
@@ -370,12 +421,14 @@ onMounted(() => {
       >
         <template #body="{ data }">
           <button
+            v-if="canEditField(data)"
             type="button"
             class="setup-link setup-link--button"
             @click="openEdit(data)"
           >
             {{ data.label }}
           </button>
+          <span v-else>{{ data.label }}</span>
         </template>
       </Column>
       <Column
@@ -446,6 +499,7 @@ onMounted(() => {
               text
               rounded
               size="small"
+              :disabled="!canEditField(data)"
               :aria-label="t('common.edit', 'Edit')"
               @click="openEdit(data)"
             />
@@ -474,3 +528,11 @@ onMounted(() => {
     />
   </section>
 </template>
+
+<style scoped>
+.setup-fields-panel__system-toggle {
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: var(--p-text-muted-color, var(--text-color-secondary));
+}
+</style>

@@ -431,6 +431,9 @@ function compileWhere(
       }
     }
   }
+  if ('is_archived' in types) {
+    parts.push({ is_archived: { _eq: false } })
+  }
 
   const q = search?.trim()
   if (q) {
@@ -1012,6 +1015,13 @@ export async function hasuraCreate(
   return hasuraFindOne(collection, id, fields)
 }
 
+function isArchiveMarkOnlyWrite(data: Record<string, unknown>): boolean {
+  const keys = Object.keys(data)
+  if (keys.length !== 1 || keys[0] !== 'is_archived') return false
+  const v = data.is_archived
+  return v === true || v === 1 || v === '1' || v === 'true'
+}
+
 export async function hasuraUpdate(
   collection: string,
   id: string,
@@ -1020,6 +1030,13 @@ export async function hasuraUpdate(
 ): Promise<Record<string, unknown>> {
   const built = await buildHasuraWritePayload(collection, data, { omitId: true })
   const { config, scalarFields, types, payload } = built
+  if (
+    'is_archived' in types &&
+    Object.keys(data).length > 0 &&
+    !isArchiveMarkOnlyWrite(data)
+  ) {
+    payload.is_archived = false
+  }
   if (Object.keys(payload).length === 0) {
     return hasuraFindOne(collection, id, fields)
   }

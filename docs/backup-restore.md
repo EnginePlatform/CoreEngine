@@ -2,6 +2,17 @@
 
 Take a backup before every upgrade. The upgrade steps themselves are in [`upgrading.md`](./upgrading.md).
 
+## EngineConsole (local ops UI)
+
+Sibling repo **EngineConsole** runs a **Data Maintenance** service (`:4350`) for scheduled `pg_dump`, restore-to-scratch (`*_restore_smoke`), and gated live replace. Pair it with **Setup → Maintenance** in this app:
+
+1. Enable **Maintenance mode** + **Freeze writes** (admin-only access; no record/file writes; scheduled tasks pause).
+2. Backup from Data Maintenance.
+3. **Restore → scratch**, optionally point BFF `POSTGRES_DB` at `kernel_restore_smoke` to verify.
+4. Live **Replace** only while freeze is on; then turn maintenance off.
+
+See EngineConsole `README.md` for ports, env, and API details. The manual `pg_dump` / `pg_restore` steps below remain the source of truth for what a good archive contains.
+
 Back up four things:
 
 1. **Postgres** — kernel tables (`public.*`) and business data (`crm_schema`). This is the install.

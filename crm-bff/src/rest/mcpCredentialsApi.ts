@@ -12,6 +12,7 @@ import {
   resolveAppUserPk,
   revokeMcpCredential,
 } from '../mcp/credentials.js'
+import { getMcpSettings, setMcpSettings } from '../mcp/settings.js'
 
 function authFromRequest(request: FastifyRequest) {
   return {
@@ -28,6 +29,42 @@ function authFromRequest(request: FastifyRequest) {
 export async function registerMcpCredentialsApi(
   app: FastifyInstance,
 ): Promise<void> {
+  app.get('/api/v1/mcp/settings', async (request, reply) => {
+    try {
+      await requireAdminAccess(authFromRequest(request))
+      return reply.send(getMcpSettings())
+    } catch (error) {
+      return sendAuthError(reply, error)
+    }
+  })
+
+  app.patch('/api/v1/mcp/settings', async (request, reply) => {
+    try {
+      const me = await requireAdminAccess(authFromRequest(request))
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {}
+      const patch: { httpEnabled?: boolean; schemaWriteEnabled?: boolean } = {}
+      if (typeof body.httpEnabled === 'boolean') patch.httpEnabled = body.httpEnabled
+      if (typeof body.schemaWriteEnabled === 'boolean') {
+        patch.schemaWriteEnabled = body.schemaWriteEnabled
+      }
+      if (
+        patch.httpEnabled === undefined &&
+        patch.schemaWriteEnabled === undefined
+      ) {
+        return reply.status(400).send({
+          error: 'httpEnabled and/or schemaWriteEnabled boolean required',
+        })
+      }
+      const settings = await setMcpSettings(me, patch)
+      return reply.send(settings)
+    } catch (error) {
+      return sendAuthError(reply, error)
+    }
+  })
+
   app.get('/api/v1/mcp/credentials', async (request, reply) => {
     try {
       const me = await requireAdminAccess(authFromRequest(request))

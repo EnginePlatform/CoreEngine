@@ -39,6 +39,7 @@ const ENTITY_SCHEMA_QUERY = /* GraphQL */ `
       hidden
       accountability
       internal
+      shareAcrossLocations
       fields {
         id
         apiName
@@ -89,6 +90,7 @@ const REGISTRY_SNAPSHOT_QUERY = /* GraphQL */ `
       hidden
       accountability
       internal
+      shareAcrossLocations
       fields {
         id
         apiName

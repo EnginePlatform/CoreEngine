@@ -7,7 +7,7 @@ Live configuration moves between a **production** CoreEngine install and a **san
 
 Git domain packs under [`supabase/domains/`](../supabase/domains/) remain the cold-start / product-distribution path. EnvironmentEngine is for day-to-day promote between live instances.
 
-Discoverable in **Setup → Engines** (this install’s `APP_ENV` + link to the sibling). Full contract family: [`engines.md`](./engines.md).
+Run the sibling from **EngineConsole** (EnvironmentEngine card). This install’s `APP_ENV` is part of the CE contract (`GET /api/v1/engines`). Full family: [`engines.md`](./engines.md).
 
 **Do not** move snapshot apply/export into the sibling, and **do not** embed a dual-env promote UI inside the CoreEngine Vue app (that would store the other env’s admin token in-product). This repo only:
 

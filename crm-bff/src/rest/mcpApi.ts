@@ -1,6 +1,7 @@
 /**
  * MCP Streamable HTTP endpoint for CoreEngine.
- * POST/GET/DELETE /api/v1/mcp — gated by MCP_HTTP_ENABLED.
+ * POST/GET/DELETE /api/v1/mcp — always registered; gated per request by MCP_HTTP_ENABLED
+ * (toggleable at runtime from Setup → MCP).
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
@@ -12,10 +13,7 @@ import { rateLimitConsume } from '../auth/rateLimit.js'
 import { actorIdFromMe, readRolePreviewHeader } from '../auth/rolePreview.js'
 import { mcpRateLimitPerMinute } from '../mcp/limits.js'
 import { createCoreEngineMcpServer } from '../mcp/server.js'
-
-function isMcpHttpEnabled(): boolean {
-  return /^(1|true|yes|on)$/i.test(String(process.env.MCP_HTTP_ENABLED || ''))
-}
+import { isMcpHttpEnabled } from '../mcp/settings.js'
 
 function authHeaderFromRequest(request: FastifyRequest): string | null {
   return typeof request.headers.authorization === 'string'
@@ -79,12 +77,14 @@ async function sendWebResponse(
 }
 
 export async function registerMcpApi(app: FastifyInstance): Promise<void> {
-  if (!isMcpHttpEnabled()) {
-    app.log.info('MCP HTTP disabled (set MCP_HTTP_ENABLED=true to enable)')
-    return
-  }
-
   const handler = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!isMcpHttpEnabled()) {
+      return reply.status(503).send({
+        error:
+          'MCP HTTP is disabled. Enable it in Setup → MCP (or set MCP_HTTP_ENABLED=true).',
+      })
+    }
+
     let me
     try {
       me = await requireAuthenticatedUser(
@@ -184,5 +184,11 @@ export async function registerMcpApi(app: FastifyInstance): Promise<void> {
     handler,
   })
 
-  app.log.info('MCP Streamable HTTP at /api/v1/mcp')
+  if (isMcpHttpEnabled()) {
+    app.log.info('MCP Streamable HTTP at /api/v1/mcp')
+  } else {
+    app.log.info(
+      'MCP Streamable HTTP registered but disabled (Setup → MCP or MCP_HTTP_ENABLED=true)',
+    )
+  }
 }

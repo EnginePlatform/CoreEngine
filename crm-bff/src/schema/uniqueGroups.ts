@@ -189,6 +189,8 @@ export function buildUniqueIndexSql(
   table: string = entityApiName,
   options?: {
     archive?: 'deleted' | 'status' | 'none'
+    /** Exclude cold-archived rows from uniqueness (is_archived). */
+    excludeColdArchived?: boolean
     /** When true, lead unique key with location_id (per-location uniqueness). */
     includeLocationId?: boolean
     /** @deprecated Use includeLocationId */
@@ -211,6 +213,9 @@ export function buildUniqueIndexSql(
   if (archive === 'deleted') predicates.push('is_deleted IS NOT TRUE')
   else if (archive === 'status') {
     predicates.push(`status IS DISTINCT FROM 'archived'`)
+  }
+  if (options?.excludeColdArchived) {
+    predicates.push('is_archived IS NOT TRUE')
   }
   predicates.push(...uniqueValueNotNullPredicates(group))
   const whereSql = predicates.length
@@ -316,7 +321,7 @@ export async function planUniqueIndexActions(
      WHERE e.api_name = $1
        AND e.deleted_at IS NULL
        AND f.api_name = ANY($2::text[])`,
-    [entityApiName, ['is_deleted', 'status']],
+    [entityApiName, ['is_deleted', 'status', 'is_archived']],
   )
   const archiveNames = new Set(archiveRows.map((row) => row.api_name))
   const archive = archiveNames.has('is_deleted')
@@ -324,6 +329,7 @@ export async function planUniqueIndexActions(
     : archiveNames.has('status')
       ? 'status'
       : 'none'
+  const excludeColdArchived = archiveNames.has('is_archived')
   const locationRows = await query<{ api_name: string }>(
     `SELECT f.api_name
      FROM public.fields f
@@ -339,6 +345,7 @@ export async function planUniqueIndexActions(
   for (const group of groups) {
     const sql = buildUniqueIndexSql(entityApiName, group, schema, table, {
       archive,
+      excludeColdArchived,
       includeLocationId,
     })
     if (!sql) continue
@@ -364,10 +371,10 @@ export async function planUniqueIndexActions(
     const wanted = uniqueIndexColumns(group, includeLocationId).join(',')
     const current = existingColumns.get(indexName)
     const columnsMatch = Boolean(current && current.join(',') === wanted)
-    const whereOk = !uniqueIndexMissingNullPredicates(
-      existingDefs.get(indexName),
-      group,
-    )
+    const def = existingDefs.get(indexName)?.toLowerCase() ?? ''
+    const whereOk =
+      !uniqueIndexMissingNullPredicates(existingDefs.get(indexName), group) &&
+      (!excludeColdArchived || def.includes('is_archived is not true'))
     if (columnsMatch && whereOk) continue
     if (current) {
       actions.push({

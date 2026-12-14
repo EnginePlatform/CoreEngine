@@ -105,8 +105,10 @@ export interface CrmRecordRelation {
   promoted: CrmPromotedField[]
   /** Envelope `status` column (schedule templates only). */
   hasStatus: boolean
-  /** Envelope `is_deleted` column — archived records. */
+  /** Envelope `is_deleted` column — soft-deleted records. */
   hasDeleted: boolean
+  /** Envelope `is_archived` column — cold-archived (ClickHouse) visibility. */
+  hasArchived: boolean
   /** Envelope `is_active` column. */
   hasActive: boolean
   /** Related entity display template (e.g. `{{description}}`) for label sort. */
@@ -231,6 +233,7 @@ const ENVELOPE_FIELD_NAMES = new Set([
   'id',
   'status',
   'is_deleted',
+  'is_archived',
   'is_active',
   'date_created',
   'date_updated',
@@ -629,6 +632,7 @@ export async function loadPromotedFields(
 async function loadEnvelopeFlags(entityApiName: string): Promise<{
   hasStatus: boolean
   hasDeleted: boolean
+  hasArchived: boolean
   hasActive: boolean
 }> {
   const rows = await query<{ api_name: string }>(
@@ -638,12 +642,13 @@ async function loadEnvelopeFlags(entityApiName: string): Promise<{
      WHERE e.api_name = $1
        AND e.deleted_at IS NULL
        AND f.api_name = ANY($2::text[])`,
-    [entityApiName, ['status', 'is_deleted', 'is_active']],
+    [entityApiName, ['status', 'is_deleted', 'is_archived', 'is_active']],
   )
   const names = new Set(rows.map((row) => row.api_name))
   return {
     hasStatus: names.has('status'),
     hasDeleted: names.has('is_deleted'),
+    hasArchived: names.has('is_archived'),
     hasActive: names.has('is_active'),
   }
 }

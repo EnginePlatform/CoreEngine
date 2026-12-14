@@ -1,5 +1,5 @@
 /**
- * Admin Engines catalog — Setup → Engines.
+ * Admin Engines status API (contract for ops / siblings; not a CoreEngine Setup page).
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { requireAdminAccess } from '../auth/accessGuards.js'

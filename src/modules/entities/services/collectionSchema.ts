@@ -76,12 +76,27 @@ export { translatedFieldLabel }
 /** Folder / legacy names only — prefer entities.backend_config.internal. */
 const EXCLUDED_USER_COLLECTIONS = new Set(['main'])
 
+/**
+ * Platform shells managed outside Object Manager (Setup → Roles, layout Setting API).
+ * Never list even when "Show internal" is on.
+ */
+const HIDDEN_FROM_OBJECT_MANAGER = new Set([
+  'Setting',
+  'user_setting',
+  'roles',
+])
+
 function isInternalCollection(collection: {
   collection: string
   meta?: { internal?: boolean; hidden?: boolean } | null
 }): boolean {
   if (collection.meta?.internal === true) return true
   return EXCLUDED_USER_COLLECTIONS.has(collection.collection)
+}
+
+/** True for platform shells that must not open under Setup → Object Manager. */
+export function isHiddenFromObjectManager(apiName: string): boolean {
+  return HIDDEN_FROM_OBJECT_MANAGER.has(apiName)
 }
 const PICKLIST_COMPONENTS = new Set([
   'Select',
@@ -267,6 +282,17 @@ export interface UserCollectionOption {
   /** `all` | `activity` | null (do not track). */
   accountability: string | null
   internal: boolean
+  /** Effective share-across-locations flag (no Location isolation). */
+  shareAcrossLocations: boolean
+  singleton: boolean
+  hidden: boolean
+  group: string | null
+  backendTarget: string | null
+  /** Unique group names (composite + is_unique). */
+  uniqueGroups: string[]
+  /** 0 none, 1 restricted, 2 confidential. */
+  defaultFieldSensitivity: number
+  ownerRowSecurity: boolean
 }
 
 export async function listUserCollections(options?: {
@@ -276,6 +302,7 @@ export async function listUserCollections(options?: {
   const includeInternal = options?.includeInternal === true
 
   const visibleCollections = collections.filter((c) => {
+    if (isHiddenFromObjectManager(c.collection)) return false
     if (isInternalCollection(c)) return includeInternal
     return true
   })
@@ -286,6 +313,11 @@ export async function listUserCollections(options?: {
       const accountability: string | null =
         raw === null ? null : raw === 'activity' ? 'activity' : 'all'
       const template = c.meta?.display_template
+      const uniqueGroups = Array.isArray(c.meta?.unique_groups)
+        ? c.meta.unique_groups
+            .map((g) => String(g?.name || '').trim())
+            .filter(Boolean)
+        : []
       return {
         value: c.collection,
         label: await translateCollection(c.collection, c),
@@ -297,6 +329,21 @@ export async function listUserCollections(options?: {
             : null,
         accountability,
         internal: isInternalCollection(c),
+        shareAcrossLocations: c.meta?.share_across_locations === true,
+        singleton: c.meta?.singleton === true,
+        hidden: c.meta?.hidden === true,
+        group:
+          typeof c.meta?.group === 'string' && c.meta.group.trim()
+            ? c.meta.group.trim()
+            : null,
+        backendTarget:
+          typeof c.meta?.backend_target === 'string' &&
+          c.meta.backend_target.trim()
+            ? c.meta.backend_target.trim()
+            : null,
+        uniqueGroups,
+        defaultFieldSensitivity: Number(c.meta?.default_field_sensitivity) || 0,
+        ownerRowSecurity: c.meta?.owner_row_security === true,
       }
     }),
   )
@@ -1220,6 +1267,23 @@ export async function fetchFieldRuntimeMetadata(
       props.minFractionDigits = 2
       props.maxFractionDigits = 2
     }
+
+    const minRaw = options.min ?? options.minimum ?? options.minValue
+    const maxRaw = options.max ?? options.maximum ?? options.maxValue
+    const min =
+      typeof minRaw === 'number'
+        ? minRaw
+        : typeof minRaw === 'string' && minRaw.trim()
+          ? Number(minRaw)
+          : NaN
+    const max =
+      typeof maxRaw === 'number'
+        ? maxRaw
+        : typeof maxRaw === 'string' && maxRaw.trim()
+          ? Number(maxRaw)
+          : NaN
+    if (Number.isFinite(min)) props.min = min
+    if (Number.isFinite(max)) props.max = max
   }
 
   if (component === 'Editor') {

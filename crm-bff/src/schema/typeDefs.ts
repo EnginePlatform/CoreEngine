@@ -825,6 +825,8 @@ export const typeDefs = /* GraphQL */ `
     name: String!
     isActive: Boolean!
     userCount: Int!
+    """Short code for Auto Number {LOC} (e.g. ML)."""
+    code: String
     """Address object (country / street / city / state / postalCode)."""
     address: JSON
     """public.files id of the region logo image."""
@@ -937,6 +939,7 @@ export const typeDefs = /* GraphQL */ `
   input CreateAppLocationInput {
     name: String!
     isActive: Boolean = true
+    code: String
     address: JSON
     logo: ID
     region: ID
@@ -948,6 +951,7 @@ export const typeDefs = /* GraphQL */ `
   input UpdateAppLocationInput {
     name: String
     isActive: Boolean
+    code: String
     address: JSON
     logo: ID
     region: ID
@@ -1038,8 +1042,11 @@ export const typeDefs = /* GraphQL */ `
       input: CreateRegistryEntityInput!
       applyDdl: Boolean = true
     ): Entity!
-    """Soft-delete a registry object (does not DROP crm_schema table)."""
-    deleteRegistryEntity(entity: String!): Boolean!
+    """Soft-delete a registry object; dropPhysical also DROP TABLE crm_schema."""
+    deleteRegistryEntity(
+      entity: String!
+      dropPhysical: Boolean = true
+    ): Boolean!
     createAppRole(input: CreateAppRoleInput!): AppRoleAdmin!
     updateAppRole(id: ID!, input: UpdateAppRoleInput!): AppRoleAdmin!
     deleteAppRole(id: ID!): Boolean!
@@ -1094,11 +1101,12 @@ export const typeDefs = /* GraphQL */ `
       input: RegistryFieldInput!
       applyDdl: Boolean = true
     ): Field!
-    """Delete a non-system registry field (does not DROP physical column)."""
+    """Delete a non-system registry field; dropPhysical also DROP COLUMN."""
     deleteRegistryField(
       entity: String!
       field: String!
       applyDdl: Boolean = false
+      dropPhysical: Boolean = true
     ): Boolean!
     upsertUserSetting(
       userId: ID!

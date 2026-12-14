@@ -18,10 +18,29 @@ export function isSandboxEnvironment(
 export function healthBody(
   dbOk: boolean,
   env: NodeJS.ProcessEnv = process.env,
-): { ok: boolean; service: string; environment: AppEnvironment } {
-  return {
+  maintenance?: { enabled: boolean; freezeWrites: boolean; message?: string },
+): {
+  ok: boolean
+  service: string
+  environment: AppEnvironment
+  maintenance?: { enabled: boolean; freezeWrites: boolean; message: string }
+} {
+  const body: {
+    ok: boolean
+    service: string
+    environment: AppEnvironment
+    maintenance?: { enabled: boolean; freezeWrites: boolean; message: string }
+  } = {
     ok: dbOk,
     service: 'crm-bff',
     environment: appEnvironment(env),
   }
+  if (maintenance) {
+    body.maintenance = {
+      enabled: Boolean(maintenance.enabled),
+      freezeWrites: Boolean(maintenance.freezeWrites),
+      message: String(maintenance.message || ''),
+    }
+  }
+  return body
 }

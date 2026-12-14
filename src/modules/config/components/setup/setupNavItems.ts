@@ -168,29 +168,22 @@ export const SETUP_NAV_GROUPS: SetupNavGroupDef[] = [
     ],
   },
   {
-    id: 'engines',
-    labelKey: 'setup.nav.groupEngines',
-    defaultLabel: 'Engines',
-    items: [
-      {
-        id: 'engines',
-        labelKey: 'setup.enginesTab',
-        defaultLabel: 'Engines',
-        to: '/setup/engines',
-        adminOnly: true,
-      },
-    ],
-  },
-  {
     id: 'data',
     labelKey: 'setup.nav.groupData',
     defaultLabel: 'Data',
     items: [
       {
-        id: 'archived',
+        id: 'recycle-bin',
         labelKey: 'setup.archivedTab',
-        defaultLabel: 'Archived records',
-        to: '/setup/archived',
+        defaultLabel: 'Recycle Bin',
+        to: '/setup/recycle-bin',
+        adminOnly: true,
+      },
+      {
+        id: 'maintenance',
+        labelKey: 'setup.maintenanceTab',
+        defaultLabel: 'Maintenance',
+        to: '/setup/maintenance',
         adminOnly: true,
       },
       {
@@ -282,11 +275,11 @@ export function isSetupNavItemActive(path: string, itemTo: string): boolean {
   if (itemTo === '/setup/mcp') {
     return path.startsWith('/setup/mcp')
   }
-  if (itemTo === '/setup/engines') {
-    return path.startsWith('/setup/engines')
+  if (itemTo === '/setup/recycle-bin') {
+    return path.startsWith('/setup/recycle-bin')
   }
-  if (itemTo === '/setup/archived') {
-    return path.startsWith('/setup/archived')
+  if (itemTo === '/setup/maintenance') {
+    return path.startsWith('/setup/maintenance')
   }
   if (itemTo === '/setup/config-audit') {
     return path.startsWith('/setup/config-audit')

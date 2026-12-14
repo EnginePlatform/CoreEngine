@@ -94,16 +94,29 @@ async function columnExists(table: string, column: string): Promise<boolean> {
 async function allocateNext(
   fieldId: string,
   startingNumber: number,
+  locationId?: string | null,
 ): Promise<number> {
-  await ensureAutoNumberCounter(fieldId, startingNumber)
+  const loc =
+    typeof locationId === 'string' && locationId.trim() ? locationId.trim() : null
+  await ensureAutoNumberCounter(fieldId, startingNumber, loc)
   const rows = await query<{ allocated: string }>(
     `UPDATE public.field_auto_number_counters
      SET next_value = next_value + 1, updated_at = now()
      WHERE field_id = $1::uuid
+       AND location_id IS NOT DISTINCT FROM $2::uuid
      RETURNING (next_value - 1)::text AS allocated`,
-    [fieldId],
+    [fieldId, loc],
   )
   return Math.trunc(Number(rows[0]?.allocated))
+}
+
+async function loadLocationCode(locationId: string | null): Promise<string> {
+  if (!locationId) return ''
+  const rows = await query<{ code: string | null }>(
+    `SELECT code FROM public.app_locations WHERE id = $1::uuid LIMIT 1`,
+    [locationId],
+  )
+  return String(rows[0]?.code ?? '').trim()
 }
 
 async function backfillEntity(field: AutoNameField): Promise<{
@@ -140,9 +153,11 @@ async function backfillEntity(field: AutoNameField): Promise<{
     ? `${quoteIdent(createdCol)} NULLS LAST, ${quoteIdent(idCol)}`
     : quoteIdent(idCol)
 
+  const hasLocation = await columnExists(entity, 'location_id')
   const emptyRows = await query<Record<string, unknown>>(
     `SELECT ${quoteIdent(idCol)} AS id
             ${createdCol ? `, ${quoteIdent(createdCol)} AS created_at` : ''}
+            ${hasLocation ? `, ${quoteIdent('location_id')}::text AS location_id` : ''}
      FROM crm_schema.${quoteIdent(entity)}
      WHERE name IS NULL OR btrim(name) = ''
      ORDER BY ${orderExpr}`,
@@ -159,8 +174,19 @@ async function backfillEntity(field: AutoNameField): Promise<{
         ? new Date(createdRaw as string | Date)
         : new Date()
     const safeCreated = Number.isNaN(createdAt.getTime()) ? new Date() : createdAt
-    const sequence = await allocateNext(field.field_id, field.starting_number)
-    const name = formatAutoNumber(field.display_format, sequence, safeCreated)
+    const locationId =
+      hasLocation && typeof row.location_id === 'string' && row.location_id.trim()
+        ? row.location_id.trim()
+        : null
+    const sequence = await allocateNext(
+      field.field_id,
+      field.starting_number,
+      locationId,
+    )
+    const locationCode = await loadLocationCode(locationId)
+    const name = formatAutoNumber(field.display_format, sequence, safeCreated, {
+      locationCode,
+    })
 
     await query(
       `UPDATE crm_schema.${quoteIdent(entity)}

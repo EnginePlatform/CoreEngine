@@ -153,6 +153,9 @@ vi.mock('../../computed/sanitizeHtmlFields.js', () => ({
 vi.mock('../../computed/assertStringFieldLengths.js', () => ({
   assertStringFieldLengths: async () => undefined,
 }))
+vi.mock('../../computed/assertNumericFieldBounds.js', () => ({
+  assertNumericFieldBounds: async () => undefined,
+}))
 vi.mock('../../computed/applyAutoNumber.js', async () => {
   const actual = await vi.importActual<
     typeof import('../../computed/applyAutoNumber.js')

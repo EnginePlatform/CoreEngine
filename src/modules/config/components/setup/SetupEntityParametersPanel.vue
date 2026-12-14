@@ -14,10 +14,7 @@ import {
   templateFieldsToTokens,
   tokensToTemplateFields,
   updateEntityMeta,
-  type ArchiveIncludeDto,
-  type ArchiveIncludeKindDto,
   type EntityAccountability,
-  type EntityArchiveConfigDto,
 } from '@/core/graphql/entityMetaApi'
 import { clampSensitivity, sensitivityOptions } from '@/core/fieldSensitivity'
 import { isUsersAssetCollection } from '@/core/usersField'
@@ -68,83 +65,9 @@ const form = reactive({
   rowLevelFilterByUserRegion: false,
   /** Maps to backend_config.shareAcrossLocations — omit system region_id. */
   shareAcrossLocations: false,
-  /** Maps to backend_config.archive (ArchiveEngine). */
-  archive: {
-    enabled: false,
-    when: [] as EntityArchiveConfigDto['when'],
-    hotRetentionDays: 90,
-    dateField: '',
-    partyField: null as string | null,
-    parentFields: [] as string[],
-    includes: [] as ArchiveIncludeDto[],
-  },
+  /** Read-only status; edit under EngineConsole → Archive admin. */
+  archiveEnabled: false,
 })
-
-const archiveIncludeKindOptions = computed(() => [
-  {
-    label: t('setup.entityParameters.archiveKindParty', 'Party (customer/vendor)'),
-    value: 'party' as ArchiveIncludeKindDto,
-  },
-  {
-    label: t('setup.entityParameters.archiveKindChildren', 'Children (line items)'),
-    value: 'children' as ArchiveIncludeKindDto,
-  },
-  {
-    label: t('setup.entityParameters.archiveKindFiles', 'Files'),
-    value: 'files' as ArchiveIncludeKindDto,
-  },
-  {
-    label: t('setup.entityParameters.archiveKindDocuments', 'Documents (DocEngine)'),
-    value: 'documents' as ArchiveIncludeKindDto,
-  },
-  {
-    label: t('setup.entityParameters.archiveKindRelated', 'Related'),
-    value: 'related' as ArchiveIncludeKindDto,
-  },
-])
-
-const archiveWhenText = computed({
-  get() {
-    return JSON.stringify(form.archive.when ?? [], null, 2)
-  },
-  set(value: string) {
-    try {
-      const parsed = JSON.parse(value || '[]')
-      form.archive.when = Array.isArray(parsed) ? parsed : []
-    } catch {
-      /* keep typing invalid JSON until blur/save validation */
-    }
-  },
-})
-
-function addArchiveInclude(): void {
-  form.archive.includes.push({
-    kind: 'children',
-    source: '',
-    entity: '',
-    fields: [],
-    includeTemplateSnapshot: false,
-  })
-}
-
-function removeArchiveInclude(index: number): void {
-  form.archive.includes.splice(index, 1)
-}
-
-function parseFieldsCsv(raw: string): string[] {
-  return raw
-    .split(/[,;\s]+/)
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean)
-}
-
-function includeFieldsText(inc: ArchiveIncludeDto): string {
-  return (inc.fields || []).join(', ')
-}
-
-function setIncludeFields(inc: ArchiveIncludeDto, raw: string): void {
-  inc.fields = parseFieldsCsv(raw)
-}
 
 const fieldOptions = ref<Array<{ label: string; value: string }>>([])
 const m2oFieldOptions = ref<Array<{ label: string; value: string }>>([])
@@ -216,19 +139,7 @@ async function load(): Promise<void> {
     form.rowLevelFilterByUserRegion = Boolean(data.rowLevelFilterByUserRegion)
     form.shareAcrossLocations = Boolean(data.shareAcrossLocations)
     persistedShareAcrossRegions.value = Boolean(data.shareAcrossLocations)
-    form.archive = {
-      enabled: Boolean(data.archive?.enabled),
-      when: Array.isArray(data.archive?.when) ? [...data.archive.when] : [],
-      hotRetentionDays: Number(data.archive?.hotRetentionDays) || 90,
-      dateField: data.archive?.dateField || '',
-      partyField: data.archive?.partyField ?? null,
-      parentFields: Array.isArray(data.archive?.parentFields)
-        ? [...data.archive.parentFields]
-        : [],
-      includes: Array.isArray(data.archive?.includes)
-        ? data.archive.includes.map((i) => ({ ...i, fields: [...(i.fields || [])] }))
-        : [],
-    }
+    form.archiveEnabled = Boolean(data.archive?.enabled)
     fieldOptions.value = data.fields
       .filter((f) => f.apiName !== 'id' && f.type.toUpperCase() !== 'ALIAS')
       .map((f) => ({
@@ -285,18 +196,18 @@ function shareAcrossLocationsConfirmMessage(enabling: boolean): string {
     return sensitive
       ? t(
           'setup.entityParameters.shareAcrossLocationsEnableSensitiveConfirm',
-          'Share between locations removes Location isolation for {object}. Every site will see the same rows (subject to object permissions and Owner row security). Do not enable this on Patient or Appointment data unless you intentionally want cross-site visibility. Continue?',
+          'Removes Location isolation for {object}. All sites will see the same rows. Avoid on Patient/Appointment unless intentional.',
           { object: api || 'this object' },
         )
       : t(
           'setup.entityParameters.shareAcrossLocationsEnableConfirm',
-          'Share between locations removes Location isolation for {object}. Existing per-location rows become visible in every site (subject to object permissions and Owner row security). Continue?',
+          'Removes Location isolation for {object}. Existing rows become visible in every site.',
           { object: api || 'this object' },
         )
   }
   return t(
     'setup.entityParameters.shareAcrossLocationsDisableConfirm',
-    'Turning Share between locations off restores the Location field. Rows with no Location (created while shared) are stamped to the Default location so scoped users can see them again. Continue?',
+    'Restores the Location field. Rows with no Location are stamped to Default.',
   )
 }
 
@@ -352,21 +263,7 @@ async function doSave(): Promise<void> {
         ? form.rowLevelFilterByUserRegion
         : false,
       shareAcrossLocations: form.shareAcrossLocations,
-      archive: {
-        enabled: form.archive.enabled,
-        when: form.archive.when,
-        hotRetentionDays: form.archive.hotRetentionDays,
-        dateField: form.archive.dateField,
-        partyField: form.archive.partyField,
-        parentFields: form.archive.parentFields,
-        includes: form.archive.includes.map((i) => ({
-          kind: i.kind,
-          source: i.source,
-          entity: i.entity || undefined,
-          fields: i.fields,
-          includeTemplateSnapshot: i.includeTemplateSnapshot,
-        })),
-      },
+      // Cold-archive rules are edited in EngineConsole Archive admin (not here).
     })
     clearMetadataCache()
     toast.add({
@@ -846,233 +743,46 @@ onMounted(() => {
 
       <Divider />
 
-      <div class="flex flex-col gap-3">
-        <div class="flex align-items-center justify-content-between gap-2">
-          <label class="inline-flex items-center gap-1 m-0 font-semibold">
+      <div class="flex flex-col gap-2">
+        <label class="inline-flex items-center gap-1 m-0 font-semibold">
+          {{
+            t(
+              'setup.entityParameters.archiveTitle',
+              'ArchiveEngine (cold archive)',
+            )
+          }}
+          <button
+            type="button"
+            class="setup-entity-parameters__hint"
+            v-tooltip.bottom="
+              hintTooltip(
+                t(
+                  'setup.entityParameters.archiveMovedHint',
+                  'Cold-archive rules (when, retention, includes) are configured in EngineConsole → ArchiveEngine API → Archive admin. Soft-delete purge stays under Recycle Bin.',
+                ),
+              )
+            "
+            :aria-label="t('common.moreInfo', 'More information')"
+          />
+        </label>
+        <div class="flex align-items-center justify-content-between gap-2 flex-wrap">
+          <Tag
+            :severity="form.archiveEnabled ? 'success' : 'secondary'"
+            :value="
+              form.archiveEnabled
+                ? t('common.enabled', 'Enabled')
+                : t('common.disabled', 'Disabled')
+            "
+          />
+          <span class="text-color-secondary text-sm">
             {{
               t(
-                'setup.entityParameters.archiveTitle',
-                'ArchiveEngine (cold archive)',
+                'setup.entityParameters.archiveOpenSetup',
+                'Edit in EngineConsole Archive admin',
               )
             }}
-            <button
-              type="button"
-              class="setup-entity-parameters__hint"
-              v-tooltip.bottom="
-                hintTooltip(
-                  t(
-                    'setup.entityParameters.archiveHint',
-                    'When enabled, sibling ArchiveEngine copies matching rows to ClickHouse using only the objects and fields listed below. Soft-delete purge is separate. Region is stamped from the live parent.',
-                  ),
-                )
-              "
-              :aria-label="t('common.moreInfo', 'More information')"
-            />
-          </label>
-          <ToggleSwitch v-model="form.archive.enabled" />
+          </span>
         </div>
-
-        <template v-if="form.archive.enabled">
-          <div class="flex flex-col gap-1">
-            <label>{{
-              t(
-                'setup.entityParameters.archiveHotRetentionDays',
-                'Keep in Postgres (days)',
-              )
-            }}</label>
-            <InputNumber
-              v-model="form.archive.hotRetentionDays"
-              :min="1"
-              :max="3650"
-              show-buttons
-              class="w-full"
-            />
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label>{{
-              t('setup.entityParameters.archiveDateField', 'Date field')
-            }}</label>
-            <Select
-              v-model="form.archive.dateField"
-              :options="fieldOptions"
-              option-label="label"
-              option-value="value"
-              filter
-              show-clear
-              class="w-full"
-              :placeholder="
-                t(
-                  'setup.entityParameters.archiveDateFieldPlaceholder',
-                  'closed_at / order date…',
-                )
-              "
-            />
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label>{{
-              t('setup.entityParameters.archivePartyField', 'Party field (M2O)')
-            }}</label>
-            <Select
-              :model-value="form.archive.partyField ?? ''"
-              :options="[
-                {
-                  label: t('setup.entityParameters.archivePartyNone', 'None'),
-                  value: '',
-                },
-                ...m2oFieldOptions,
-              ]"
-              option-label="label"
-              option-value="value"
-              filter
-              class="w-full"
-              @update:model-value="
-                (v: string | null) => {
-                  form.archive.partyField =
-                    v && String(v).trim() ? String(v) : null
-                }
-              "
-            />
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label>{{
-              t(
-                'setup.entityParameters.archiveParentFields',
-                'Parent fields in snapshot',
-              )
-            }}</label>
-            <MultiSelect
-              v-model="form.archive.parentFields"
-              :options="fieldOptions"
-              option-label="label"
-              option-value="value"
-              display="chip"
-              filter
-              class="w-full"
-              :placeholder="
-                t(
-                  'setup.entityParameters.archiveParentFieldsPlaceholder',
-                  'Select fields…',
-                )
-              "
-            />
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label class="inline-flex items-center gap-1">
-              {{
-                t(
-                  'setup.entityParameters.archiveWhen',
-                  'Archive when (conditions JSON)',
-                )
-              }}
-              <button
-                type="button"
-                class="setup-entity-parameters__hint"
-                v-tooltip.bottom="
-                  hintTooltip(
-                    t(
-                      'setup.entityParameters.archiveWhenHint',
-                      'Array of { field, operator, value } like automations. Example: [{ field: stage, operator: eq, value: Closed Won }]',
-                    ),
-                  )
-                "
-                :aria-label="t('common.moreInfo', 'More information')"
-              />
-            </label>
-            <Textarea
-              v-model="archiveWhenText"
-              rows="4"
-              class="w-full font-mono text-sm"
-            />
-          </div>
-
-          <div class="flex flex-col gap-2">
-            <div class="flex align-items-center justify-content-between">
-              <label class="m-0">{{
-                t(
-                  'setup.entityParameters.archiveIncludes',
-                  'Included objects & fields',
-                )
-              }}</label>
-              <Button
-                type="button"
-                size="small"
-                text
-                :label="t('setup.entityParameters.archiveIncludeAdd', 'Add')"
-                @click="addArchiveInclude"
-              />
-            </div>
-            <div
-              v-for="(inc, idx) in form.archive.includes"
-              :key="idx"
-              class="setup-entity-parameters__archive-include flex flex-col gap-2 p-3 border-1 border-round"
-            >
-              <div class="flex gap-2 align-items-start">
-                <Select
-                  v-model="inc.kind"
-                  :options="archiveIncludeKindOptions"
-                  option-label="label"
-                  option-value="value"
-                  class="flex-1"
-                />
-                <Button
-                  type="button"
-                  icon="pi pi-trash"
-                  severity="danger"
-                  text
-                  rounded
-                  @click="removeArchiveInclude(idx)"
-                />
-              </div>
-              <InputText
-                v-model="inc.source"
-                class="w-full"
-                :placeholder="
-                  t(
-                    'setup.entityParameters.archiveIncludeSource',
-                    'Source (field or collection api name)',
-                  )
-                "
-              />
-              <InputText
-                v-model="inc.entity"
-                class="w-full"
-                :placeholder="
-                  t(
-                    'setup.entityParameters.archiveIncludeEntity',
-                    'Entity api name (optional)',
-                  )
-                "
-              />
-              <InputText
-                :model-value="includeFieldsText(inc)"
-                class="w-full"
-                :placeholder="
-                  t(
-                    'setup.entityParameters.archiveIncludeFields',
-                    'Fields (comma-separated)',
-                  )
-                "
-                @update:model-value="(v) => setIncludeFields(inc, v ?? '')"
-              />
-              <div
-                v-if="inc.kind === 'documents'"
-                class="flex align-items-center justify-content-between gap-2"
-              >
-                <label class="m-0">{{
-                  t(
-                    'setup.entityParameters.archiveIncludeSnapshot',
-                    'Include template snapshot',
-                  )
-                }}</label>
-                <ToggleSwitch v-model="inc.includeTemplateSnapshot" />
-              </div>
-            </div>
-          </div>
-        </template>
       </div>
     </div>
 
@@ -1091,10 +801,6 @@ onMounted(() => {
 
 .setup-entity-parameters__form {
   max-width: 40rem;
-}
-
-.setup-entity-parameters__archive-include {
-  border-color: var(--app-border, var(--p-content-border-color, #e2e8f0));
 }
 
 .setup-entity-parameters__hint {

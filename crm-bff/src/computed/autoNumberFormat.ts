@@ -1,20 +1,31 @@
 /**
  * Salesforce-style Auto Number display format.
- * Tokens: {0}/{000…} sequence, {YY}/{YYYY}, {MM}, {DD} from create date.
+ * Tokens: {0}/{000…} sequence, {YY}/{YYYY}, {MM}, {DD} from create date,
+ * {LOC} from the record location's code (Setup → Location).
  */
 
 const SEQUENCE_TOKEN = /\{(0+)\}/g
 const DATE_TOKEN = /\{(YYYY|YY|MM|DD)\}/g
+const LOCATION_TOKEN = /\{LOC\}/gi
+
+export type FormatAutoNumberOptions = {
+  /** Location code substituted for {LOC} (e.g. ML). */
+  locationCode?: string | null
+}
 
 export function formatAutoNumber(
   displayFormat: string,
   sequence: number,
   createdAt: Date = new Date(),
+  options?: FormatAutoNumberOptions,
 ): string {
   const format = String(displayFormat || '{0}').trim() || '{0}'
   const safeSequence = Number.isFinite(sequence) ? Math.max(0, Math.trunc(sequence)) : 0
+  const locationCode = String(options?.locationCode ?? '').trim()
 
-  const withSequence = format.replace(SEQUENCE_TOKEN, (_match, zeros: string) => {
+  const withLocation = format.replace(LOCATION_TOKEN, locationCode)
+
+  const withSequence = withLocation.replace(SEQUENCE_TOKEN, (_match, zeros: string) => {
     const width = Math.min(10, Math.max(1, zeros.length))
     const raw = String(safeSequence)
     if (width <= 1) return raw

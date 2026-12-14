@@ -98,3 +98,87 @@ export async function listAvailableLocationIdsForMe(
   if (await locationIsActive(assigned)) return [assigned]
   return []
 }
+
+/** Prefer seeded Default location; else first active location. */
+export async function resolveDefaultActiveLocationId(): Promise<string | null> {
+  try {
+    const preferred = await query<{ id: string }>(
+      `SELECT id::text AS id
+       FROM public.app_locations
+       WHERE lower(name) = 'default' AND is_active = true
+       LIMIT 1`,
+      [],
+    )
+    if (preferred[0]?.id) return preferred[0].id
+    const ids = await listActiveLocationIds()
+    return ids[0] ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Active home location for an app user (null when missing / inactive).
+ * Used when Modify-all assigns `owner_id` so the recipient can pass location RLS.
+ */
+export async function resolveActiveHomeLocationId(
+  userId: string,
+): Promise<string | null> {
+  const id = typeof userId === 'string' ? userId.trim() : ''
+  if (!id) return null
+  try {
+    const rows = await query<{ location_id: string | null }>(
+      `SELECT location_id::text AS location_id
+       FROM public.app_users
+       WHERE id = $1::uuid
+       LIMIT 1`,
+      [id],
+    )
+    const home =
+      typeof rows[0]?.location_id === 'string' ? rows[0].location_id.trim() : ''
+    if (!home) return null
+    if (!(await locationIsActive(home))) return null
+    return home
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Location stamp for creates on location-scoped entities.
+ * - scoped → home location
+ * - all → client location_id, else assigned owner's home (inbox / Change Owner
+ *   creates), else actor home, else working current, else Default/first active
+ * - deny → null (caller throws)
+ */
+export async function resolveCreateLocationStamp(
+  me: MeUser | null | undefined,
+  clientLocationId: string | null | undefined,
+  options?: { assignedOwnerId?: string | null },
+): Promise<string | null> {
+  const scope = await resolveLocationScope(me)
+  if (scope.mode === 'scoped' && scope.locationId) return scope.locationId
+  if (scope.mode !== 'all') return null
+
+  const fromClient =
+    typeof clientLocationId === 'string' ? clientLocationId.trim() : ''
+  if (fromClient) return fromClient
+
+  const assignedOwner =
+    typeof options?.assignedOwnerId === 'string'
+      ? options.assignedOwnerId.trim()
+      : ''
+  if (assignedOwner) {
+    const ownerHome = await resolveActiveHomeLocationId(assignedOwner)
+    if (ownerHome) return ownerHome
+  }
+
+  const home = typeof me?.locationId === 'string' ? me.locationId.trim() : ''
+  if (home && (await locationIsActive(home))) return home
+
+  const current =
+    typeof me?.currentLocationId === 'string' ? me.currentLocationId.trim() : ''
+  if (current && (await locationIsActive(current))) return current
+
+  return resolveDefaultActiveLocationId()
+}

@@ -132,6 +132,9 @@ const form = reactive({
   /** NUMERIC Size (precision); Decimals = scale. */
   numericPrecision: 18,
   decimalPlaces: 2,
+  /** Optional bounds for INTEGER / FLOAT (null = unrestricted). */
+  numberMin: null as number | null,
+  numberMax: null as number | null,
   /** STRING 1–255 (default 255); TEXT 256–131072 (default 32768). */
   maxLength: 255,
   /** TEXT only: Postgres FTS (GIN) for list search. */
@@ -266,7 +269,8 @@ const autoNumberPreview = computed(() => {
     ? Math.max(0, Math.trunc(form.startingNumber))
     : 1
   const now = new Date()
-  const withSequence = format.replace(/\{(0+)\}/g, (_m, zeros: string) => {
+  const withLocation = format.replace(/\{LOC\}/gi, 'ML')
+  const withSequence = withLocation.replace(/\{(0+)\}/g, (_m, zeros: string) => {
     const width = Math.min(10, Math.max(1, zeros.length))
     const raw = String(sequence)
     return width <= 1 ? raw : raw.padStart(width, '0')
@@ -406,7 +410,35 @@ const isNameField = computed(
     (props.mode === 'edit' && props.field?.apiName === 'name'),
 )
 
+const isIdField = computed(
+  () =>
+    form.apiName === 'id' ||
+    (props.mode === 'edit' && props.field?.apiName === 'id'),
+)
+
+/** Editing system Id — identity/PK settings are platform-owned. */
+const systemIdLocked = computed(
+  () =>
+    props.mode === 'edit' &&
+    Boolean(props.field?.isSystem) &&
+    isIdField.value,
+)
+
+/**
+ * Editing system Name — allow label, String↔Auto Number (+ format), hidden,
+ * security; lock relationship/flags that the platform owns.
+ */
+const systemNameLocked = computed(
+  () =>
+    props.mode === 'edit' &&
+    Boolean(props.field?.isSystem) &&
+    isNameField.value,
+)
+
 const typeOptions = computed(() => {
+  if (systemIdLocked.value || isIdField.value) {
+    return [{ label: t('setup.fields.typeUuid', 'UUID'), value: 'UUID' }]
+  }
   if (isNameField.value) {
     return [
       {
@@ -563,6 +595,13 @@ const picklistChoiceType = computed(() => {
 })
 const isCurrency = computed(() => form.interface === 'currency')
 const isFloatStorage = computed(() => storageType.value === 'FLOAT')
+const isIntegerStorage = computed(() => storageType.value === 'INTEGER')
+const showNumberBounds = computed(
+  () =>
+    (isIntegerStorage.value || isFloatStorage.value) &&
+    !form.isLookup &&
+    !isComputed.value,
+)
 const isStringStorage = computed(() => storageType.value === 'STRING')
 const isTextStorage = computed(() => storageType.value === 'TEXT')
 const isLengthLimitedStorage = computed(
@@ -589,6 +628,33 @@ function clampNumericScale(raw: unknown, precision: number): number {
   const n = Math.trunc(Number(raw))
   if (!Number.isFinite(n)) return Math.min(2, precision)
   return Math.min(precision, Math.max(0, n))
+}
+
+/** Parse optional min/max from options; empty / invalid → null. */
+function parseOptionalNumberBound(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null
+  const n = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isFinite(n)) return null
+  return n
+}
+
+function normalizeNumberBounds(
+  minRaw: unknown,
+  maxRaw: unknown,
+  integer: boolean,
+): { min: number | null; max: number | null } {
+  let min = parseOptionalNumberBound(minRaw)
+  let max = parseOptionalNumberBound(maxRaw)
+  if (integer) {
+    if (min != null) min = Math.trunc(min)
+    if (max != null) max = Math.trunc(max)
+  }
+  if (min != null && max != null && min > max) {
+    const swap = min
+    min = max
+    max = swap
+  }
+  return { min, max }
 }
 
 function clampFieldMaxLength(raw: unknown, fieldType: string): number {
@@ -637,6 +703,8 @@ const lengthFieldHint = computed(() =>
 )
 const showDefaultValue = computed(
   () =>
+    !systemIdLocked.value &&
+    !systemNameLocked.value &&
     !form.isLookup &&
     !isComputed.value &&
     !isAddressType.value &&
@@ -646,6 +714,8 @@ const showDefaultValue = computed(
 /** Default-from-parent is allowed on lookups (M2O) as well as scalar fields. */
 const showDefaultFromParent = computed(
   () =>
+    !systemIdLocked.value &&
+    !systemNameLocked.value &&
     !isComputed.value &&
     !isAddressType.value &&
     !isImageType.value &&
@@ -996,6 +1066,12 @@ const title = computed(() =>
 const apiNameLocked = computed(
   () => props.mode === 'edit' && Boolean(props.field?.isSystem),
 )
+
+/** Relationship / data type / interface / flags locked for system Id. */
+const systemIdStructuralDisabled = computed(() => systemIdLocked.value)
+
+/** Flags locked for system Name (type + Auto Number config stay editable). */
+const systemNameFlagsDisabled = computed(() => systemNameLocked.value)
 
 function coerceChoiceValue(raw: string, type: string): string | number {
   const trimmed = raw.trim()
@@ -1645,6 +1721,10 @@ function resetFromProps(): void {
     } else if (isImageField) {
       form.type = 'IMAGE'
       form.resultType = 'FLOAT'
+    } else if (props.field.apiName === 'id' && props.field.isSystem) {
+      // System Id is always UUID text PK — ignore corrupted registry types.
+      form.type = 'UUID'
+      form.resultType = 'FLOAT'
     } else {
       form.type = props.field.type === 'ALIAS' ? 'STRING' : props.field.type
       form.resultType = 'FLOAT'
@@ -1655,6 +1735,12 @@ function resetFromProps(): void {
     }
     if (form.type === 'IMAGE') {
       form.interface = 'file-image'
+    }
+    if (props.field.apiName === 'id' && props.field.isSystem) {
+      form.interface = 'input'
+      form.relationKind = 'none'
+      form.relatedEntity = null
+      form.isLookup = false
     }
     form.required = props.field.required
     form.readonly = props.field.readonly
@@ -1775,6 +1861,15 @@ function resetFromProps(): void {
       form.numericPrecision,
     )
     {
+      const bounds = normalizeNumberBounds(
+        options.min ?? options.minimum ?? options.minValue,
+        options.max ?? options.maximum ?? options.maxValue,
+        props.field.type === 'INTEGER' || storageType.value === 'INTEGER',
+      )
+      form.numberMin = bounds.min
+      form.numberMax = bounds.max
+    }
+    {
       const storedType =
         props.field.type === 'ALIAS' ? form.resultType : props.field.type
       const lengthType =
@@ -1861,6 +1956,8 @@ function resetFromProps(): void {
   form.currencySuffix = ''
   form.numericPrecision = 18
   form.decimalPlaces = 2
+  form.numberMin = null
+  form.numberMax = null
   form.maxLength = STRING_MAX_LENGTH_DEFAULT
   form.fullTextSearch = false
   form.ftsConfig = 'simple'
@@ -1996,6 +2093,28 @@ function buildOptionsAndDisplay(): {
     options.decimalPlaces = scale
     options.minFractionDigits = scale
     options.maxFractionDigits = scale
+  }
+
+  if (showNumberBounds.value) {
+    const bounds = normalizeNumberBounds(
+      form.numberMin,
+      form.numberMax,
+      isIntegerStorage.value,
+    )
+    form.numberMin = bounds.min
+    form.numberMax = bounds.max
+    if (bounds.min != null) options.min = bounds.min
+    else {
+      delete options.min
+      delete options.minimum
+      delete options.minValue
+    }
+    if (bounds.max != null) options.max = bounds.max
+    else {
+      delete options.max
+      delete options.maximum
+      delete options.maxValue
+    }
   }
 
   if (isLengthLimitedStorage.value && !(isPicklist.value && form.picklistMultiple)) {
@@ -2316,60 +2435,86 @@ function submit(): void {
 
   const { options, displayOptions } = buildOptionsAndDisplay()
   // Virtual rollups → ALIAS (no column). Physical → result type column.
-  const resolvedType = isImageType.value
+  const resolvedType = systemIdLocked.value
     ? 'UUID'
-    : form.relationKind === 'M2O'
+    : isImageType.value
       ? 'UUID'
-      : form.relationKind === 'M2M'
-        ? 'ALIAS'
-        : isVirtualRollup.value
+      : form.relationKind === 'M2O'
+        ? 'UUID'
+        : form.relationKind === 'M2M'
           ? 'ALIAS'
-          : isAutoNumberType.value
-            ? 'STRING'
-            : isAddressType.value
-              ? 'JSON'
-              : isPicklist.value && form.picklistMultiple
+          : isVirtualRollup.value
+            ? 'ALIAS'
+            : isAutoNumberType.value
+              ? 'STRING'
+              : isAddressType.value
                 ? 'JSON'
-                : storageType.value
+                : isPicklist.value && form.picklistMultiple
+                  ? 'JSON'
+                  : storageType.value
 
   const input: RegistryFieldInputDto = {
     apiName,
     label: form.label.trim() || apiName,
     type: resolvedType,
-    interface: isImageType.value
-      ? 'file-image'
-      : form.relationKind === 'M2O'
-        ? 'select-dropdown-m2o'
-        : form.relationKind === 'M2M'
-          ? 'list-m2m'
-          : isAutoNumberType.value
-            ? 'input'
-            : isAddressType.value
-              ? 'address'
-              : normalizeFieldInterface(
-                  form.interface.trim() ||
-                    defaultInterfaceFor(
-                      isComputed.value ? storageType.value : resolvedType,
-                      false,
-                    ),
-                ),
-    required: isComputed.value || form.relationKind === 'M2M' ? false : form.required,
-    readonly: isComputed.value ? true : form.readonly,
-    hidden: form.hidden,
-    isUnique:
-      isAutoNumberType.value
-        ? true
-        : isTextStorage.value || (isPicklist.value && form.picklistMultiple)
+    interface: systemIdLocked.value
+      ? 'input'
+      : isImageType.value
+        ? 'file-image'
+        : form.relationKind === 'M2O'
+          ? 'select-dropdown-m2o'
+          : form.relationKind === 'M2M'
+            ? 'list-m2m'
+            : isAutoNumberType.value
+              ? 'input'
+              : isAddressType.value
+                ? 'address'
+                : normalizeFieldInterface(
+                    form.interface.trim() ||
+                      defaultInterfaceFor(
+                        isComputed.value ? storageType.value : resolvedType,
+                        false,
+                      ),
+                  ),
+    required: systemIdLocked.value
+      ? Boolean(props.field?.required)
+      : systemNameLocked.value
+        ? Boolean(props.field?.required)
+        : isComputed.value || form.relationKind === 'M2M'
           ? false
-          : form.isUnique,
-    isIndexed:
-      isTextStorage.value
-        ? false
-        : isAutoNumberType.value ||
-          isImageType.value ||
-          form.relationKind === 'M2O' ||
-          form.isUnique ||
-          form.isIndexed,
+          : form.required,
+    readonly: systemIdLocked.value
+      ? Boolean(props.field?.readonly)
+      : systemNameLocked.value
+        ? Boolean(props.field?.readonly)
+        : isComputed.value
+          ? true
+          : form.readonly,
+    hidden: form.hidden,
+    isUnique: systemIdLocked.value
+      ? Boolean(props.field?.isUnique)
+      : systemNameLocked.value
+        ? isAutoNumberType.value
+          ? true
+          : Boolean(props.field?.isUnique)
+        : isAutoNumberType.value
+          ? true
+          : isTextStorage.value || (isPicklist.value && form.picklistMultiple)
+            ? false
+            : form.isUnique,
+    isIndexed: systemIdLocked.value
+      ? Boolean(props.field?.isIndexed)
+      : systemNameLocked.value
+        ? isAutoNumberType.value
+          ? true
+          : Boolean(props.field?.isIndexed)
+        : isTextStorage.value
+          ? false
+          : isAutoNumberType.value ||
+            isImageType.value ||
+            form.relationKind === 'M2O' ||
+            form.isUnique ||
+            form.isIndexed,
     sensitivity: clampSensitivity(form.sensitivity),
     sort: form.sort,
     options,
@@ -2409,7 +2554,7 @@ function submit(): void {
 
   emit('save', {
     input,
-    applyDdl: form.applyDdl,
+    applyDdl: systemIdLocked.value ? false : form.applyDdl,
     ...(supportsChildLookup.value
       ? {
           childLookup: {
@@ -2462,8 +2607,31 @@ function submit(): void {
         </small>
       </div>
 
+      <small
+        v-if="systemIdLocked"
+        class="text-muted-color"
+      >
+        {{
+          t(
+            'setup.fields.systemIdLockedHint',
+            'System Id is a UUID primary key. Only label, visibility, and field security can be changed.',
+          )
+        }}
+      </small>
+      <small
+        v-else-if="systemNameLocked"
+        class="text-muted-color"
+      >
+        {{
+          t(
+            'setup.fields.systemNameLockedHint',
+            'System Name: switch String / Auto Number and edit format. Required, read-only, unique, and indexed stay platform-owned.',
+          )
+        }}
+      </small>
+
       <div
-        v-if="!isAutoNumberType && !isNameField && !isAddressType && !isImageType && !isJsonType"
+        v-if="!isAutoNumberType && !isNameField && !isIdField && !isAddressType && !isImageType && !isJsonType"
         class="flex flex-col gap-1"
       >
         <label>{{ t('setup.fields.relationType', 'Relationship') }}</label>
@@ -2536,6 +2704,7 @@ function submit(): void {
             option-label="label"
             option-value="value"
             class="w-full"
+            :disabled="systemIdStructuralDisabled"
           />
         </div>
 
@@ -2548,14 +2717,14 @@ function submit(): void {
             <InputText
               v-model="form.displayFormat"
               class="w-full"
-              placeholder="SB-{00000}"
+              placeholder="{LOC}-{00000}"
               autocomplete="off"
             />
             <small class="text-muted-color">
               {{
                 t(
                   'setup.fields.displayFormatHint',
-                  'Use {0} or {0000} for the sequence; optional {YY}/{YYYY}/{MM}/{DD}. Example preview: {preview}',
+                  'Use {0} or {0000} for the sequence; optional {LOC} (location code), {YY}/{YYYY}/{MM}/{DD}. On location-scoped objects the sequence is per location. Example preview: {preview}',
                   { preview: autoNumberPreview },
                 )
               }}
@@ -2781,6 +2950,7 @@ function submit(): void {
             option-label="label"
             option-value="value"
             class="w-full"
+            :disabled="systemIdStructuralDisabled"
           />
         </div>
       </template>
@@ -3137,6 +3307,51 @@ function submit(): void {
       </div>
 
       <div
+        v-if="showNumberBounds"
+        class="setup-field-editor__numeric-bounds grid gap-3"
+      >
+        <div class="flex flex-col gap-1 min-w-0">
+          <label class="inline-flex items-center gap-1">
+            {{ t('setup.fields.numberMin', 'Minimum') }}
+            <button
+              type="button"
+              class="setup-field-editor__hint"
+              v-tooltip.bottom="
+                hintTooltip(
+                  t(
+                    'setup.fields.numberBoundsHint',
+                    'Optional. Leave blank for no limit. Enforced on create/update and in number inputs.',
+                  ),
+                )
+              "
+              :aria-label="t('common.moreInfo', 'More information')"
+            >
+              i
+            </button>
+          </label>
+          <InputNumber
+            v-model="form.numberMin"
+            class="w-full"
+            :use-grouping="false"
+            :max-fraction-digits="isIntegerStorage ? 0 : 8"
+            show-clear
+            :placeholder="t('setup.fields.numberBoundNone', 'None')"
+          />
+        </div>
+        <div class="flex flex-col gap-1 min-w-0">
+          <label>{{ t('setup.fields.numberMax', 'Maximum') }}</label>
+          <InputNumber
+            v-model="form.numberMax"
+            class="w-full"
+            :use-grouping="false"
+            :max-fraction-digits="isIntegerStorage ? 0 : 8"
+            show-clear
+            :placeholder="t('setup.fields.numberBoundNone', 'None')"
+          />
+        </div>
+      </div>
+
+      <div
         v-if="isLengthLimitedStorage && !form.isLookup && !(isPicklist && form.picklistMultiple)"
         class="setup-field-editor__length flex flex-col gap-1"
       >
@@ -3297,7 +3512,7 @@ function submit(): void {
             v-model="form.required"
             binary
             input-id="field-required"
-            :disabled="isComputed"
+            :disabled="isComputed || systemIdStructuralDisabled || systemNameFlagsDisabled"
           />
           <label for="field-required">{{ t('setup.fields.required', 'Required') }}</label>
         </div>
@@ -3306,12 +3521,12 @@ function submit(): void {
             v-model="form.readonly"
             binary
             input-id="field-readonly"
-            :disabled="isComputed"
+            :disabled="isComputed || systemIdStructuralDisabled || systemNameFlagsDisabled"
           />
           <label for="field-readonly">{{ t('setup.fields.readonly', 'Read-only') }}</label>
         </div>
         <p
-          v-if="!isComputed"
+          v-if="!isComputed && !systemIdLocked"
           class="text-sm text-muted-color m-0"
         >
           {{
@@ -3334,7 +3549,13 @@ function submit(): void {
             v-model="form.isUnique"
             binary
             input-id="field-unique"
-            :disabled="isAutoNumberType || isTextStorage || (isPicklist && form.picklistMultiple)"
+            :disabled="
+              systemIdStructuralDisabled ||
+                systemNameFlagsDisabled ||
+                isAutoNumberType ||
+                isTextStorage ||
+                (isPicklist && form.picklistMultiple)
+            "
           />
           <label for="field-unique">{{ t('setup.fields.unique', 'Unique') }}</label>
         </div>
@@ -3343,7 +3564,14 @@ function submit(): void {
             v-model="form.isIndexed"
             binary
             input-id="field-indexed"
-            :disabled="form.isLookup || form.isUnique || isAutoNumberType || isTextStorage"
+            :disabled="
+              systemIdStructuralDisabled ||
+                systemNameFlagsDisabled ||
+                form.isLookup ||
+                form.isUnique ||
+                isAutoNumberType ||
+                isTextStorage
+            "
           />
           <label for="field-indexed">{{ t('setup.fields.indexed', 'Indexed') }}</label>
         </div>
@@ -3462,7 +3690,10 @@ function submit(): void {
         </template>
       </div>
 
-      <div class="flex items-start gap-2 min-w-0">
+      <div
+        v-if="!systemIdLocked"
+        class="flex items-start gap-2 min-w-0"
+      >
         <ToggleSwitch
           v-model="form.applyDdl"
           class="shrink-0"
@@ -3546,11 +3777,13 @@ function submit(): void {
   max-width: 100%;
 }
 
-.setup-field-editor__numeric {
+.setup-field-editor__numeric,
+.setup-field-editor__numeric-bounds {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
-.setup-field-editor__numeric :deep(.p-inputnumber) {
+.setup-field-editor__numeric :deep(.p-inputnumber),
+.setup-field-editor__numeric-bounds :deep(.p-inputnumber) {
   width: 100%;
 }
 

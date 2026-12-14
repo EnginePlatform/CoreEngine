@@ -17,8 +17,14 @@ loadEnv({
   override: process.env.RUNNING_IN_DOCKER !== '1',
 })
 
-const host = process.env.POSTGRES_HOST || 'localhost'
-const port = Number(process.env.POSTGRES_PORT || 5434)
+const inDocker = process.env.RUNNING_IN_DOCKER === '1'
+const hostRaw = (process.env.POSTGRES_HOST || 'localhost').trim()
+// supabase/.env often sets POSTGRES_HOST=db for Compose; remap for host runs.
+const host =
+  !inDocker && (hostRaw === 'db' || hostRaw === 'host.docker.internal')
+    ? 'localhost'
+    : hostRaw || 'localhost'
+const port = Number(process.env.POSTGRES_PORT || (inDocker ? '5432' : '5434'))
 const user =
   process.env.POSTGRES_BOOTSTRAP_USER || process.env.POSTGRES_USER || 'postgres'
 const password =

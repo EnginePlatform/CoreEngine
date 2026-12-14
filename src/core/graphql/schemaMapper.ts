@@ -50,8 +50,60 @@ export interface RegistryEntityDto {
   hidden: boolean
   accountability?: string | null
   internal?: boolean | null
+  /** Effective share-across-locations flag (config or always-shared objects). */
+  shareAcrossLocations?: boolean | null
   fields: RegistryFieldDto[]
   relations: RegistryRelationDto[]
+}
+
+const ALWAYS_SHARED_ACROSS_LOCATIONS = new Set([
+  'profile',
+  'doc_template',
+  'doc_template_snapshot',
+  'doc_value',
+  'doc_value_set',
+])
+
+function readShareAcrossLocationsFlag(entity: RegistryEntityDto): boolean {
+  if (typeof entity.shareAcrossLocations === 'boolean') {
+    return entity.shareAcrossLocations
+  }
+  const config = entity.backendConfig ?? {}
+  const raw =
+    config.shareAcrossLocations ??
+    config.shareAcrossRegions ??
+    config.share_across_regions ??
+    config.sharedAcrossRegions
+  if (raw === true || raw === 'true' || raw === 1 || raw === '1') return true
+  return ALWAYS_SHARED_ACROSS_LOCATIONS.has(
+    entity.apiName.trim().toLowerCase(),
+  )
+}
+
+function readDefaultFieldSensitivityFlag(
+  config: Record<string, unknown> | null | undefined,
+): number {
+  const raw = config?.defaultFieldSensitivity ?? config?.default_field_sensitivity
+  const num = Math.trunc(Number(raw))
+  if (!Number.isFinite(num) || num <= 0) return 0
+  return Math.min(num, 2)
+}
+
+function readOwnerRowSecurityFlag(
+  config: Record<string, unknown> | null | undefined,
+): boolean {
+  const raw = config?.rowLevelSecurity ?? config?.row_level_security
+  return raw === 'owner'
+}
+
+function readArchiveEnabledFlag(
+  config: Record<string, unknown> | null | undefined,
+): boolean {
+  const archive = config?.archive
+  if (!archive || typeof archive !== 'object' || Array.isArray(archive)) {
+    return false
+  }
+  return (archive as Record<string, unknown>).enabled === true
 }
 
 function mapFieldTypeToSchema(type: string): string {
@@ -158,6 +210,15 @@ export function mapRegistryEntityToCollection(
       internal:
         entity.internal === true ||
         entity.backendConfig?.internal === true,
+      share_across_locations: readShareAcrossLocationsFlag(entity),
+      backend_target: entity.backendTarget
+        ? String(entity.backendTarget)
+        : null,
+      default_field_sensitivity: readDefaultFieldSensitivityFlag(
+        entity.backendConfig,
+      ),
+      owner_row_security: readOwnerRowSecurityFlag(entity.backendConfig),
+      archive_enabled: readArchiveEnabledFlag(entity.backendConfig),
     },
     schema: { name: entity.apiName },
   }

@@ -5,6 +5,7 @@ import { featureFlags, refuseLegacyFallback } from './featureFlags'
 export const LOCATIONS_COLLECTION = 'location'
 
 export interface AppLocationProfileDto {
+  code: string | null
   address: Record<string, string> | null
   logo: string | null
   region: string | null
@@ -35,6 +36,7 @@ const APP_LOCATION_FIELDS = /* GraphQL */ `
   name
   isActive
   userCount
+  code
   address
   logo
   region

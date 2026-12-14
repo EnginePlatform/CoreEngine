@@ -67,8 +67,11 @@ const configRoutes: RouteRecordRaw[] = [
       },
       {
         path: 'engines',
-        name: 'setup-engines',
-        component: () => import('@/modules/config/pages/EnginesSetupPage.vue'),
+        redirect: '/setup/general',
+      },
+      {
+        path: 'archive-engine',
+        redirect: '/setup/general',
       },
       {
         path: 'connections',
@@ -79,9 +82,23 @@ const configRoutes: RouteRecordRaw[] = [
         redirect: '/setup/external-flows',
       },
       {
-        path: 'archived',
-        name: 'setup-archived',
+        path: 'recycle-bin',
+        name: 'setup-recycle-bin',
         component: () => import('@/modules/config/pages/ArchivedRecordsSetupPage.vue'),
+      },
+      {
+        path: 'archived',
+        redirect: (to) => ({
+          path: '/setup/recycle-bin',
+          query: to.query,
+          hash: to.hash,
+        }),
+      },
+      {
+        path: 'maintenance',
+        name: 'setup-maintenance',
+        component: () =>
+          import('@/modules/config/components/setup/SetupMaintenanceTab.vue'),
       },
       {
         path: 'config-audit',

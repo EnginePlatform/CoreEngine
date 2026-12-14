@@ -49,6 +49,18 @@ BEGIN
     RETURN;
   END IF;
 
+  -- Packs may create appointment before a status column exists; treat missing
+  -- status as active (same as empty string) so sandbox/clone DBs can migrate.
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'crm_schema'
+      AND table_name = 'appointment'
+      AND column_name = 'status'
+  ) THEN
+    ALTER TABLE crm_schema.appointment ADD COLUMN status text;
+  END IF;
+
   -- tstzrange raises data_exception (not exclusion_violation) when ends_at < starts_at.
   IF EXISTS (
     SELECT 1

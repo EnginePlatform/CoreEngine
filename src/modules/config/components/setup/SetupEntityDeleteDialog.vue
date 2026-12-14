@@ -78,7 +78,7 @@ function submit(): void {
         {{
           t(
             'setup.objects.deleteWarning',
-            'You are about to delete "{label}" ({api}). The registry entry will be removed from Object Manager. The physical crm_schema table is kept (data safety).',
+            'You are about to delete "{label}" ({api}). The registry entry will be removed from Object Manager and the physical crm_schema table will be dropped (CASCADE). All row data in that table will be lost.',
             { label, api: apiName },
           )
         }}

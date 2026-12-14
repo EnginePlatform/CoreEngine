@@ -4065,10 +4065,10 @@
             "component": "InputText"
           },
           {
-            "id": "fld_incoming_status_compact",
-            "field": "status",
-            "label": "Status",
-            "component": "Select"
+            "id": "fld_incoming_is_new_compact",
+            "field": "is_new",
+            "label": "Is New",
+            "component": "Checkbox"
           },
           {
             "id": "fld_incoming_from_user_compact",
@@ -4096,11 +4096,11 @@
                 "title": "General",
                 "fields": [
                   {
-                    "id": "fld_incoming_status_compact",
+                    "id": "fld_incoming_is_new_compact",
                     "span": 6,
-                    "field": "status",
-                    "label": "Status",
-                    "component": "Select"
+                    "field": "is_new",
+                    "label": "Is New",
+                    "component": "Checkbox"
                   },
                   {
                     "id": "fld_incoming_type_compact",
@@ -4213,11 +4213,11 @@
                 "title": "General",
                 "fields": [
                   {
-                    "id": "fld_incoming_status",
+                    "id": "fld_incoming_is_new",
                     "span": 6,
-                    "field": "status",
-                    "label": "Status",
-                    "component": "Select"
+                    "field": "is_new",
+                    "label": "Is New",
+                    "component": "Checkbox"
                   },
                   {
                     "id": "fld_incoming_type",
@@ -4312,7 +4312,7 @@
         ],
         "columns": [
           "name",
-          "status",
+          "is_new",
           "subject",
           "type",
           "from_user",
@@ -4349,10 +4349,10 @@
             "component": "InputText"
           },
           {
-            "field": "status",
-            "header": "Status",
+            "field": "is_new",
+            "header": "Is New",
             "enabled": true,
-            "component": "Select"
+            "component": "Checkbox"
           },
           {
             "field": "subject",
@@ -4390,9 +4390,9 @@
         "conditions": [
           {
             "id": "flt_incoming_unread",
-            "type": "string",
-            "field": "status",
-            "value": "new",
+            "type": "boolean",
+            "field": "is_new",
+            "value": true,
             "operator": "_eq",
             "userVisible": false
           }

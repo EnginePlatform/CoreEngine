@@ -34,6 +34,7 @@ const dialogVisible = ref(false)
 
 const form = reactive({
   name: '',
+  code: '',
   isActive: true,
 })
 
@@ -43,7 +44,7 @@ const filteredLocations = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   if (!q) return locations.value
   return locations.value.filter((location) =>
-    [location.name, location.phone, location.email].some((value) =>
+    [location.name, location.code, location.phone, location.email].some((value) =>
       String(value || '')
         .toLowerCase()
         .includes(q),
@@ -83,6 +84,7 @@ async function load(): Promise<void> {
 
 function openCreate(): void {
   form.name = ''
+  form.code = ''
   form.isActive = true
   dialogVisible.value = true
 }
@@ -97,7 +99,12 @@ async function save(): Promise<void> {
   }
   saving.value = true
   try {
-    const created = await createAppLocation({ name, isActive: form.isActive })
+    const code = form.code.trim()
+    const created = await createAppLocation({
+      name,
+      code: code || null,
+      isActive: form.isActive,
+    })
     toast.add({
       severity: 'success',
       summary: t('setup.locations.created', 'Location created'),
@@ -155,7 +162,7 @@ onMounted(() => {
       :meta="
         t(
           'setup.locations.subtitle',
-          'Site / clinic partitions. Assign each user a home location and/or Access all locations (audited). Objects get system location_id; access is fail-closed without a grant.',
+          'Site / clinic partitions. Assign each user a home location and/or Access all locations (audited). Objects get system location_id; scoped users see their home plus records with empty Location (shared globally). Access is fail-closed without a grant.',
         )
       "
     />
@@ -221,6 +228,11 @@ onMounted(() => {
           </template>
         </Column>
         <Column
+          field="code"
+          :header="t('setup.locations.code', 'Code')"
+          style="width: 6rem"
+        />
+        <Column
           field="phone"
           :header="t('setup.locations.phone', 'Phone')"
         />
@@ -278,6 +290,28 @@ onMounted(() => {
           <label>{{ t('setup.locations.name', 'Name') }}</label>
           <InputText v-model="form.name" class="w-full" />
         </div>
+        <div class="flex flex-col gap-1">
+          <label class="inline-flex items-center gap-1">
+            {{ t('setup.locations.code', 'Code') }}
+            <button
+              type="button"
+              class="record-page-hint"
+              v-tooltip.bottom="
+                t(
+                  'setup.locations.codeHint',
+                  'Short prefix for Auto Number {LOC} (e.g. ML for Milan).',
+                )
+              "
+              :aria-label="t('common.moreInfo', 'More information')"
+            />
+          </label>
+          <InputText
+            v-model="form.code"
+            class="w-full"
+            placeholder="ML"
+            autocomplete="off"
+          />
+        </div>
         <div class="flex align-items-center justify-content-between gap-2">
           <label class="m-0">{{ t('common.active', 'Active') }}</label>
           <ToggleSwitch v-model="form.isActive" />
@@ -298,3 +332,25 @@ onMounted(() => {
     </Dialog>
   </section>
 </template>
+
+<style scoped>
+.record-page-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--p-content-border-color, #ced4da);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--p-text-muted-color, #6c757d);
+  font-size: 0.58rem;
+  line-height: 1;
+  cursor: help;
+}
+.record-page-hint::before {
+  content: 'i';
+}
+</style>

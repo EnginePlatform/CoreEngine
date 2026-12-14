@@ -72,11 +72,12 @@ watch(
 )
 
 watch(
-  () => [props.modelValue, props.junctionField] as const,
+  () => [props.modelValue, props.junctionField, activeTemplate.value] as const,
   () => {
     selected.value = m2mValueToOptions(
       props.modelValue,
       props.junctionField ?? null,
+      activeTemplate.value,
     )
     mergeSelectedIntoOptions()
   },

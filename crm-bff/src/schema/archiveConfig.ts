@@ -26,6 +26,11 @@ export interface ArchiveInclude {
   /** Explicit fields to freeze; empty = export nothing for this include */
   fields: string[]
   includeTemplateSnapshot?: boolean
+  /**
+   * Nested related parents of this include (depth 1 only).
+   * Used when a related/party row has its own M2O parents to freeze.
+   */
+  nested?: ArchiveInclude[]
 }
 
 export interface EntityArchiveConfig {
@@ -101,7 +106,7 @@ function parseConditions(raw: unknown): ArchiveCondition[] {
   return out
 }
 
-function parseIncludes(raw: unknown): ArchiveInclude[] {
+function parseIncludes(raw: unknown, allowNested = true): ArchiveInclude[] {
   if (!Array.isArray(raw)) return []
   const out: ArchiveInclude[] = []
   for (const entry of raw) {
@@ -124,6 +129,16 @@ function parseIncludes(raw: unknown): ArchiveInclude[] {
     if (entity) include.entity = entity
     if (row.includeTemplateSnapshot === true || row.include_template_snapshot === true) {
       include.includeTemplateSnapshot = true
+    }
+    if (
+      allowNested &&
+      (kindRaw === 'related' || kindRaw === 'party') &&
+      Array.isArray(row.nested)
+    ) {
+      const nested = parseIncludes(row.nested, false).filter(
+        (n) => n.kind === 'related' || n.kind === 'party',
+      )
+      if (nested.length) include.nested = nested
     }
     out.push(include)
   }

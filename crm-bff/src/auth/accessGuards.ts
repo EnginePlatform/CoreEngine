@@ -2,6 +2,7 @@
  * Shared GraphQL / REST access guards.
  */
 import { fetchMe, type MeUser } from '../adapters/usersAdapter.js'
+import { assertMaintenanceAllowsUser } from '../services/maintenanceMode.js'
 import {
   applyRolePreview,
   type AuthContextWithPreview,
@@ -57,6 +58,8 @@ export async function requireAuthenticatedUser(
     throw new Error('Authentication required')
   }
   assertNoPendingPasswordChange(me, options)
+  // Use the real session identity (before role preview) so admins stay allowed in maintenance.
+  await assertMaintenanceAllowsUser(me)
   let next = me
   if (options?.applyRolePreview !== false) {
     next = await applyRolePreview(next, ctx.rolePreview)

@@ -1,5 +1,5 @@
 /**
- * Admin catalog status for optional sibling Engines (Setup → Engines).
+ * Status payload for optional sibling Engines (GET /api/v1/engines).
  * Never includes secrets (booking API key, JWTs).
  */
 import { query } from '../db/pool.js'

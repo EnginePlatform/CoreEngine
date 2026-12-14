@@ -70,6 +70,11 @@ const messages = {
     sandboxBanner: 'Пісочниця. Зміни тут не потрапляють у production.',
     rolePreviewBanner:
       'Режим перегляду: макети, подання, доступ до обʼєктів, захист полів, Owner row security і Created By відповідають ролі "{role}" (як зразок користувача цієї ролі). Дії адміністратора в Setup лишаються від вашого облікового запису.',
+    incomingMessageToastSummary: 'Нове вхідне повідомлення',
+    incomingMessageToastDetail: '{subject}\n{body}',
+    incomingMessageNoSubject: '(без теми)',
+    incomingMessagesInbox: 'Вхідні повідомлення',
+    incomingMessagesInboxCount: '{count} нових вхідних повідомлень',
   },
   permissions: {
     checkingAccess: 'Перевірка доступу...',
@@ -456,7 +461,7 @@ const messages = {
     locations: {
       title: 'Локація',
       subtitle:
-        'Розділи сайту / клініки. Призначте кожному користувачу домашню локацію та/або «Доступ до всіх локацій» (аудит). Об’єкти отримують системне location_id; без надання доступу — fail-closed.',
+        'Розділи сайту / клініки. Призначте кожному користувачу домашню локацію та/або «Доступ до всіх локацій» (аудит). Об’єкти отримують системне location_id; користувачі з обмеженням бачать свою домашню локацію та записи з порожньою Location (спільні для всіх). Без надання доступу — fail-closed.',
       loadError: 'Не вдалося завантажити локації',
       nameRequired: 'Назва локації обов’язкова',
       created: 'Локацію створено',
@@ -469,6 +474,9 @@ const messages = {
       layouts: 'Макети',
       layoutsHint: 'Редагувати Block / Page макети локації',
       name: 'Назва',
+      code: 'Код',
+      codeHint:
+        'Короткий префікс для Auto Number {LOC} (наприклад ML для Milan).',
       phone: 'Телефон',
       email: 'Email',
       users: 'Користувачі',
@@ -478,8 +486,31 @@ const messages = {
     tasksTab: 'Завдання',
     flowsTab: 'Зовнішні потоки',
     mcpTab: 'MCP',
-    archivedTab: 'Архівні записи',
+    archiveEngineTab: 'ArchiveEngine',
+    archivedTab: 'Кошик',
+    maintenanceTab: 'Обслуговування',
     configAuditTab: 'Аудит конфігурації',
+    maintenance: {
+      title: 'Обслуговування',
+      meta: 'Доступ лише для адмінів і заморозка записів для безпечного бекапу та відновлення.',
+      enabled: 'Режим обслуговування',
+      enabledHint:
+        'Лише адміністратори можуть користуватися додатком. Інші користувачі блокуються після входу.',
+      freezeWrites: 'Заморозити записи',
+      freezeWritesHint:
+        'Блокує зміни записів/файлів і зупиняє заплановані задачі для всіх (включно з адмінами). Увімкніть перед бекапом або live restore.',
+      message: 'Текст банера',
+      messagePlaceholder:
+        'Необовʼязкова примітка для користувачів (напр. Планове відновлення до 14:00).',
+      updatedAt: 'Оновлено',
+      saved: 'Налаштування обслуговування збережено.',
+      loadError: 'Не вдалося завантажити налаштування обслуговування.',
+      saveError: 'Не вдалося зберегти налаштування обслуговування.',
+      banner:
+        'Увімкнено режим обслуговування. Користувачі без прав адміна заблоковані{freeze}.',
+      bannerFreeze: '; записи заморожено',
+      bannerCta: 'Setup → Обслуговування',
+    },
     mcp: {
       title: 'MCP',
       subtitle:
@@ -487,6 +518,18 @@ const messages = {
       adminRequired: 'Для керування обліковими даними MCP потрібен доступ адміністратора.',
       loading: 'Завантаження облікових даних MCP...',
       loadError: 'Не вдалося завантажити облікові дані MCP',
+      settingsHeading: 'Сервер',
+      settingsHint:
+        'Увімкніть Streamable HTTP для Cursor/Claude. Діє одразу — без перезапуску BFF.',
+      httpEnabled: 'MCP HTTP endpoint',
+      httpEnabledOn: 'MCP HTTP endpoint увімкнено.',
+      httpEnabledOff: 'MCP HTTP endpoint вимкнено.',
+      schemaWriteEnabled: 'Дозволити інструменти зміни схеми / макетів',
+      schemaWriteHint:
+        'Усе одно йде на підтвердження людиною. Потрібен scope schema на облікових даних.',
+      schemaWriteOn: 'Запис схеми/макетів через MCP увімкнено.',
+      schemaWriteOff: 'Запис схеми/макетів через MCP вимкнено.',
+      settingsError: 'Не вдалося оновити налаштування MCP',
       empty: 'Немає активних облікових даних MCP.',
       credentialsHeading: 'Облікові дані',
       pendingHeading: 'Очікують підтвердження',
@@ -617,18 +660,18 @@ const messages = {
       linkHint: 'Створення та редагування дашбордів для Навігації та Home.',
     },
     archived: {
-      title: 'Архівні записи',
+      title: 'Кошик',
       subtitle: 'Переглядайте м’яко видалені записи за об’єктом і відновлюйте їх за потреби.',
       linkHint: 'Перегляд і відновлення м’яко видалених записів за об’єктом.',
       selectObject: 'Об’єкт',
       selectObjectPlaceholder: 'Оберіть об’єкт',
       search: 'Фільтр записів',
-      searchPlaceholder: 'Пошук архівних рядків…',
-      pickObjectHint: 'Оберіть об’єкт, щоб переглянути його архівні записи.',
-      empty: 'Для цього об’єкта архівних записів немає.',
-      loadError: 'Не вдалося завантажити архівні записи.',
-      itemCount: '{count} архівних записів',
-      filteredCount: '{shown} з {total} архівних записів',
+      searchPlaceholder: 'Пошук у Кошику…',
+      pickObjectHint: 'Оберіть об’єкт, щоб переглянути записи в Кошику.',
+      empty: 'У Кошику немає записів для цього об’єкта.',
+      loadError: 'Не вдалося завантажити записи Кошика.',
+      itemCount: '{count} записів у Кошику',
+      filteredCount: '{shown} з {total} записів у Кошику',
       whoDeleted: 'Хто видалив',
       whenDeleted: 'Коли видалено',
       allObjects: 'Усі об’єкти',
@@ -637,9 +680,9 @@ const messages = {
       hardDeleteSelected: 'Видалити вибрані ({count})',
       hardDeleteAll: 'Видалити все остаточно',
       hardDeleteSelectedMessage:
-        'Остаточно видалити {count} вибраних архівних записів? Цю дію неможливо скасувати.',
+        'Остаточно видалити {count} вибраних записів із Кошика? Цю дію неможливо скасувати.',
       hardDeleteAllMessage:
-        'Остаточно видалити всі {count} архівних записів у поточному списку? Цю дію неможливо скасувати.',
+        'Остаточно видалити всі {count} записів Кошика в поточному списку? Цю дію неможливо скасувати.',
       hardDeleteSuccess: 'Остаточно видалено {count} запис(ів).',
       hardDeletePartialError: 'Не вдалося остаточно видалити {count} запис(ів).',
     },
@@ -799,7 +842,7 @@ const messages = {
       jobMaintainRecentViews: 'Обслуговування нещодавно переглянутих',
       jobSyncPromoPrices: 'Виклик зовнішнього потоку',
       jobDispatchDueMessages: 'Відправка запланованих повідомлень',
-      jobPurgeArchivedRecords: 'Остаточне видалення старих архівних записів',
+      jobPurgeArchivedRecords: 'Остаточне видалення старих записів із Кошика',
       connection: 'Зовнішній потік',
       connectionHint: 'Ключ із Setup → Зовнішні потоки (n8n або Activepieces).',
       connectionPlaceholder: 'Оберіть зовнішній потік',
@@ -990,6 +1033,14 @@ const messages = {
       displayTemplateHint:
         'Використовується для заголовків записів і міток зв’язків. Порядок відповідає чіпам.',
       internal: 'Внутрішній',
+      shareAcrossLocations: 'Спільний між локаціями',
+      shareAcrossLocationsConfirmHeader: 'Спільний між локаціями',
+      shareAcrossLocationsEnableConfirm:
+        'Прибирає ізоляцію за локацією для {object}. Існуючі рядки стануть видимі в усіх сайтах.',
+      shareAcrossLocationsEnableSensitiveConfirm:
+        'Прибирає ізоляцію за локацією для {object}. Усі сайти бачитимуть ті самі рядки. Не вмикайте для Patient/Appointment без потреби.',
+      shareAcrossLocationsDisableConfirm:
+        'Повертає поле Location. Рядки без локації отримають Default.',
       internalHint:
         'Внутрішні об’єкти приховані в списках вибору колекцій і в Object Manager, доки не увімкнено «Показувати внутрішні».',
       singleton: 'Одинарний об’єкт',
@@ -1039,7 +1090,7 @@ const messages = {
         'Шаблон у межах запису. Приклади: {{ MULTIPLY(price, quantity) }}, {{ ROUND(price, 2) }}',
       displayFormat: 'Формат відображення',
       displayFormatHint:
-        'Використовуйте {0} або {0000} для номера; опційно {YY}/{YYYY}/{MM}/{DD}. Приклад: {preview}',
+        'Використовуйте {0} або {0000} для номера; опційно {LOC} (код локації), {YY}/{YYYY}/{MM}/{DD}. Для об’єктів з локаціями послідовність окрема на локацію. Приклад: {preview}',
       startingNumber: 'Початковий номер',
       startingNumberHint:
         'Стосується лише нових записів. Існуючі значення Name не перезаписуються.',
@@ -1183,9 +1234,20 @@ const messages = {
       invalidOptionsJson: 'Опції мають бути валідним JSON.',
       deleteHeader: 'Видалити поле',
       deleteMessage:
-        'Видалити «{label}» ({api}) з реєстру? Фізична колонка crm_schema залишиться (безпека даних).',
+        'Видалити «{label}» ({api}) з реєстру та фізичну колонку crm_schema? Це неможливо скасувати.',
       systemProtected: 'Системне поле',
       cannotDeleteSystem: 'Системні поля не можна видалити.',
+      cannotEditSystem: 'Редагувати можна лише системне поле Name.',
+      showSystemFields: 'Показати системні поля',
+      systemIdLockedHint:
+        'Системне Id — UUID первинний ключ. Можна змінити лише мітку, видимість і рівень безпеки поля.',
+      systemNameLockedHint:
+        'Системне Name: можна перемикати String / Auto Number і формат. Required, read-only, unique та indexed задає платформа.',
+      numberMin: 'Мінімум',
+      numberMax: 'Максимум',
+      numberBoundNone: 'Немає',
+      numberBoundsHint:
+        'Необовʼязково. Порожнє = без обмеження. Перевіряється при створенні/оновленні та в числових полях.',
       typeString: 'Рядок',
       typeText: 'Текст',
       maxLength: 'Довжина',
@@ -1320,6 +1382,11 @@ const messages = {
     objects: {
       new: 'Нове',
       showInternal: 'Показувати внутрішні',
+      visibleColumns: 'Колонки',
+      columnApiName: 'API-ім’я',
+      columnDescription: 'Опис',
+      columnGroup: 'Група',
+      columnUniqueGroups: 'Унікальні групи',
       columnAccountability: 'Відстеження активності',
       newObject: 'Новий об’єкт',
       objectLabel: 'Мітка об’єкта',
@@ -1335,7 +1402,7 @@ const messages = {
       deleteHeader: 'Видалити об’єкт',
       deleteConfirmHeader: 'Підтвердження видалення',
       deleteWarning:
-        'Ви збираєтеся видалити «{label}» ({api}). Запис зникне з Object Manager. Фізична таблиця crm_schema залишиться (безпека даних).',
+        'Ви збираєтеся видалити «{label}» ({api}). Запис зникне з Object Manager, а фізична таблиця crm_schema буде видалена (CASCADE). Усі рядки в цій таблиці будуть втрачені.',
       deleteStep1Hint:
         'Це не можна скасувати з інтерфейсу. Продовжуйте лише якщо впевнені.',
       deleteTypePrompt: 'Введіть API-ім’я для підтвердження видалення:',

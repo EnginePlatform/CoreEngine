@@ -367,11 +367,13 @@
                             "body": {
                               "data": {
                                 "owner_id": "{{ prepare_context.toUserId }}",
+                                "name": "{{ prepare_context.subject }}",
                                 "subject": "{{ prepare_context.subject }}",
                                 "body": "{{ prepare_context.body }}",
                                 "type": "{{ prepare_context.channel }}",
                                 "source_message": "{{ prepare_context.messageId }}",
-                                "from_user": "{{ prepare_context.fromUserId }}"
+                                "from_user": "{{ prepare_context.fromUserId }}",
+                                "is_new": true
                               }
                             },
                             "failsafe": false,

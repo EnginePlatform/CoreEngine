@@ -34,6 +34,45 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const SHOW_INTERNAL_STORAGE_KEY = 'crm.setup.objects.showInternal'
+const VISIBLE_COLUMNS_STORAGE_KEY = 'crm.setup.objects.visibleColumns'
+
+type ObjectManagerColumnKey =
+  | 'apiName'
+  | 'description'
+  | 'group'
+  | 'displayTemplate'
+  | 'accountability'
+  | 'shareAcrossLocations'
+  | 'internal'
+  | 'singleton'
+  | 'uniqueGroups'
+  | 'defaultFieldSensitivity'
+  | 'ownerRowSecurity'
+
+/** All columns the user can toggle (Label + Actions always stay). */
+const ALL_TOGGLEABLE_COLUMNS: ObjectManagerColumnKey[] = [
+  'apiName',
+  'description',
+  'group',
+  'displayTemplate',
+  'accountability',
+  'shareAcrossLocations',
+  'internal',
+  'singleton',
+  'uniqueGroups',
+  'defaultFieldSensitivity',
+  'ownerRowSecurity',
+]
+
+/** Default visible set for first visit (keeps the table readable). */
+const DEFAULT_VISIBLE_COLUMNS: ObjectManagerColumnKey[] = [
+  'apiName',
+  'description',
+  'displayTemplate',
+  'accountability',
+  'shareAcrossLocations',
+  'internal',
+]
 
 function readShowInternalPreference(): boolean {
   try {
@@ -51,11 +90,118 @@ function writeShowInternalPreference(value: boolean): void {
   }
 }
 
+function readVisibleColumnsPreference(): ObjectManagerColumnKey[] {
+  try {
+    const raw = localStorage.getItem(VISIBLE_COLUMNS_STORAGE_KEY)
+    if (!raw) return [...DEFAULT_VISIBLE_COLUMNS]
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return [...DEFAULT_VISIBLE_COLUMNS]
+    const allowed = new Set<string>(ALL_TOGGLEABLE_COLUMNS)
+    const selected = parsed.filter(
+      (key): key is ObjectManagerColumnKey =>
+        typeof key === 'string' && allowed.has(key),
+    )
+    // Preserve intentional empty selection (Label + Actions only).
+    // If stored keys are all unknown (schema change), fall back to defaults.
+    if (parsed.length > 0 && selected.length === 0) {
+      return [...DEFAULT_VISIBLE_COLUMNS]
+    }
+    return selected
+  } catch {
+    return [...DEFAULT_VISIBLE_COLUMNS]
+  }
+}
+
+function writeVisibleColumnsPreference(keys: ObjectManagerColumnKey[]): void {
+  try {
+    localStorage.setItem(VISIBLE_COLUMNS_STORAGE_KEY, JSON.stringify(keys))
+  } catch {
+    /* private mode / quota */
+  }
+}
+
 const searchQuery = ref('')
 const showInternal = ref(readShowInternalPreference())
+const visibleColumns = ref<ObjectManagerColumnKey[]>(readVisibleColumnsPreference())
 const createVisible = ref(false)
 const deleteVisible = ref(false)
 const deletingRow = ref<UserCollectionOption | null>(null)
+
+const columnOptions = computed(() => [
+  {
+    label: t('setup.objects.columnApiName', 'API Name'),
+    value: 'apiName' as const,
+  },
+  {
+    label: t('setup.objects.columnDescription', 'Description'),
+    value: 'description' as const,
+  },
+  {
+    label: t('setup.objects.columnGroup', 'Group'),
+    value: 'group' as const,
+  },
+  {
+    label: t('setup.entityParameters.displayTemplate', 'Display Template'),
+    value: 'displayTemplate' as const,
+  },
+  {
+    label: t('setup.objects.columnAccountability', 'Activity Tracking'),
+    value: 'accountability' as const,
+  },
+  {
+    label: t(
+      'setup.entityParameters.shareAcrossLocations',
+      'Share between locations',
+    ),
+    value: 'shareAcrossLocations' as const,
+  },
+  {
+    label: t('setup.entityParameters.internal', 'Internal'),
+    value: 'internal' as const,
+  },
+  {
+    label: t('setup.entityParameters.singleton', 'Treat as single object'),
+    value: 'singleton' as const,
+  },
+  {
+    label: t('setup.objects.columnUniqueGroups', 'Unique groups'),
+    value: 'uniqueGroups' as const,
+  },
+  {
+    label: t(
+      'setup.entityParameters.defaultFieldSensitivity',
+      'Default field security level',
+    ),
+    value: 'defaultFieldSensitivity' as const,
+  },
+  {
+    label: t('setup.entityParameters.ownerRowSecurity', 'Owner row security'),
+    value: 'ownerRowSecurity' as const,
+  },
+])
+
+function isColumnVisible(key: ObjectManagerColumnKey): boolean {
+  return visibleColumns.value.includes(key)
+}
+
+function onVisibleColumnsChange(keys: ObjectManagerColumnKey[] | null): void {
+  const next = Array.isArray(keys)
+    ? ALL_TOGGLEABLE_COLUMNS.filter((key) => keys.includes(key))
+    : [...DEFAULT_VISIBLE_COLUMNS]
+  visibleColumns.value = next
+  writeVisibleColumnsPreference(next)
+}
+
+function sensitivityLabel(value: number): string {
+  if (value >= 2) return t('fieldSensitivity.confidential', 'Confidential')
+  if (value >= 1) return t('fieldSensitivity.restricted', 'Restricted')
+  return t('fieldSensitivity.none', 'None')
+}
+
+function uniqueGroupsLabel(groups: string[]): string {
+  if (!groups.length) return t('setup.objectDescriptionEmpty', '—')
+  return groups.join(', ')
+}
 
 const filteredRows = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
@@ -65,7 +211,10 @@ const filteredRows = computed(() => {
     (row) =>
       row.label.toLowerCase().includes(query)
       || row.value.toLowerCase().includes(query)
-      || row.description.toLowerCase().includes(query),
+      || row.description.toLowerCase().includes(query)
+      || (row.group ?? '').toLowerCase().includes(query)
+      || (row.icon ?? '').toLowerCase().includes(query)
+      || row.uniqueGroups.some((g) => g.toLowerCase().includes(query)),
   )
 })
 
@@ -183,7 +332,7 @@ async function handleDeleteConfirm(): Promise<void> {
   if (!row) return
   saving.value = true
   try {
-    await deleteRegistryEntityViaGraphQL(row.value)
+    await deleteRegistryEntityViaGraphQL(row.value, true)
     clearMetadataCache()
     deleteVisible.value = false
     deletingRow.value = null
@@ -239,6 +388,30 @@ watch(
             {{ t('setup.objects.showInternal', 'Show internal') }}
           </label>
         </div>
+        <MultiSelect
+          :model-value="visibleColumns"
+          :options="columnOptions"
+          option-label="label"
+          option-value="value"
+          display="chip"
+          :show-toggle-all="true"
+          :filter="false"
+          class="setup-objects-columns"
+          :placeholder="t('setup.objects.visibleColumns', 'Columns')"
+          :disabled="loading || saving"
+          :aria-label="t('setup.objects.visibleColumns', 'Columns')"
+          @update:model-value="onVisibleColumnsChange"
+        >
+          <template #value>
+            <span class="setup-objects-columns__value">
+              <i
+                class="pi pi-table"
+                aria-hidden="true"
+              />
+              {{ t('setup.objects.visibleColumns', 'Columns') }}
+            </span>
+          </template>
+        </MultiSelect>
         <IconField>
           <InputIcon class="pi pi-search" />
           <InputText
@@ -303,15 +476,17 @@ watch(
         </template>
       </Column>
       <Column
+        v-if="isColumnVisible('apiName')"
         field="value"
-        :header="t('setup.columnApiName', 'API Name')"
+        :header="t('setup.objects.columnApiName', 'API Name')"
         sortable
         style="width: 11rem"
         header-style="width: 11rem"
       />
       <Column
+        v-if="isColumnVisible('description')"
         field="description"
-        :header="t('setup.columnDescription', 'Description')"
+        :header="t('setup.objects.columnDescription', 'Description')"
         style="width: 12rem"
         header-style="width: 12rem"
       >
@@ -323,6 +498,19 @@ watch(
         </template>
       </Column>
       <Column
+        v-if="isColumnVisible('group')"
+        field="group"
+        :header="t('setup.objects.columnGroup', 'Group')"
+        sortable
+        style="width: 8rem"
+        header-style="width: 8rem"
+      >
+        <template #body="{ data }">
+          {{ data.group || t('setup.objectDescriptionEmpty', '—') }}
+        </template>
+      </Column>
+      <Column
+        v-if="isColumnVisible('displayTemplate')"
         field="displayTemplate"
         :header="t('setup.entityParameters.displayTemplate', 'Display Template')"
         sortable
@@ -338,6 +526,7 @@ watch(
         </template>
       </Column>
       <Column
+        v-if="isColumnVisible('accountability')"
         field="accountability"
         :header="t('setup.objects.columnAccountability', 'Activity Tracking')"
         sortable
@@ -349,6 +538,29 @@ watch(
         </template>
       </Column>
       <Column
+        v-if="isColumnVisible('shareAcrossLocations')"
+        field="shareAcrossLocations"
+        :header="
+          t(
+            'setup.entityParameters.shareAcrossLocations',
+            'Share between locations',
+          )
+        "
+        sortable
+        style="width: 10.5rem"
+        header-style="width: 10.5rem"
+        header-class="setup-objects-share-header"
+      >
+        <template #body="{ data }">
+          <i
+            v-if="data.shareAcrossLocations"
+            class="pi pi-check"
+            aria-hidden="true"
+          />
+        </template>
+      </Column>
+      <Column
+        v-if="isColumnVisible('internal')"
         field="internal"
         :header="t('setup.entityParameters.internal', 'Internal')"
         sortable
@@ -358,6 +570,66 @@ watch(
         <template #body="{ data }">
           <i
             v-if="data.internal"
+            class="pi pi-check"
+            aria-hidden="true"
+          />
+        </template>
+      </Column>
+      <Column
+        v-if="isColumnVisible('singleton')"
+        field="singleton"
+        :header="t('setup.entityParameters.singleton', 'Treat as single object')"
+        sortable
+        style="width: 7rem"
+        header-style="width: 7rem"
+      >
+        <template #body="{ data }">
+          <i
+            v-if="data.singleton"
+            class="pi pi-check"
+            aria-hidden="true"
+          />
+        </template>
+      </Column>
+      <Column
+        v-if="isColumnVisible('uniqueGroups')"
+        field="uniqueGroups"
+        :header="t('setup.objects.columnUniqueGroups', 'Unique groups')"
+        style="width: 10rem"
+        header-style="width: 10rem"
+      >
+        <template #body="{ data }">
+          {{ uniqueGroupsLabel(data.uniqueGroups) }}
+        </template>
+      </Column>
+      <Column
+        v-if="isColumnVisible('defaultFieldSensitivity')"
+        field="defaultFieldSensitivity"
+        :header="
+          t(
+            'setup.entityParameters.defaultFieldSensitivity',
+            'Default field security level',
+          )
+        "
+        sortable
+        style="width: 9rem"
+        header-style="width: 9rem"
+      >
+        <template #body="{ data }">
+          {{ sensitivityLabel(data.defaultFieldSensitivity) }}
+        </template>
+      </Column>
+      <Column
+        v-if="isColumnVisible('ownerRowSecurity')"
+        field="ownerRowSecurity"
+        :header="t('setup.entityParameters.ownerRowSecurity', 'Owner row security')"
+        sortable
+        style="width: 8rem"
+        header-style="width: 8rem"
+      >
+        <template #body="{ data }">
+          <i
+            v-if="data.ownerRowSecurity"
             class="pi pi-check"
             aria-hidden="true"
           />
@@ -398,6 +670,18 @@ watch(
 </template>
 
 <style scoped>
+.setup-objects-columns {
+  min-width: 8.5rem;
+  max-width: 11rem;
+}
+
+.setup-objects-columns__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
 .setup-objects-label {
   display: inline-flex;
   align-items: center;
@@ -425,5 +709,10 @@ watch(
 .setup-objects-template {
   font-size: 0.85rem;
   word-break: break-word;
+}
+
+:deep(.setup-objects-share-header .p-datatable-column-header-content) {
+  white-space: normal;
+  line-height: 1.2;
 }
 </style>

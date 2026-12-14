@@ -1,0 +1,30 @@
+# Point Studio + postgres-meta at CoreEngine's app DB (default: host kernel on :5434).
+# Does not change api-gw / auth / storage / db — those keep POSTGRES_* on Docker `postgres`.
+#
+# Used by EngineConsole Supabase Studio card:
+#   docker compose -f docker-compose.yml -f docker-compose.studio-kernel.yml --profile studio up -d --no-deps studio meta
+services:
+  studio:
+    environment:
+      POSTGRES_HOST: ${STUDIO_POSTGRES_HOST:-host.docker.internal}
+      POSTGRES_PORT: ${STUDIO_POSTGRES_PORT:-5434}
+      POSTGRES_DB: ${STUDIO_POSTGRES_DB:-kernel}
+      POSTGRES_PASSWORD: ${STUDIO_POSTGRES_PASSWORD:-1}
+      POSTGRES_USER_READ_WRITE: ${STUDIO_POSTGRES_USER:-postgres}
+      # Self-hosted Studio has no DB switcher — show the target DB as the project title.
+      DEFAULT_PROJECT_NAME: ${STUDIO_POSTGRES_DB:-kernel}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  meta:
+    # Studio talks to host Postgres (STUDIO_POSTGRES_*), not the compose `db` service.
+    # Reset so `up` does not recreate `db` and rebind host port 5434.
+    depends_on: !reset []
+    environment:
+      PG_META_DB_HOST: ${STUDIO_POSTGRES_HOST:-host.docker.internal}
+      PG_META_DB_PORT: ${STUDIO_POSTGRES_PORT:-5434}
+      PG_META_DB_NAME: ${STUDIO_POSTGRES_DB:-kernel}
+      PG_META_DB_USER: ${STUDIO_POSTGRES_USER:-postgres}
+      PG_META_DB_PASSWORD: ${STUDIO_POSTGRES_PASSWORD:-1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

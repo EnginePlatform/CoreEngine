@@ -12,7 +12,11 @@ import {
   resolveCrmStorageConfig,
 } from './crmStorage.js'
 import { clearRecordRelationsCache } from '../adapters/records/relations.js'
-import { applyDdlActions, planEntityDdlSync } from './ddlSync.js'
+import {
+  applyDdlActions,
+  planDropTable,
+  planEntityDdlSync,
+} from './ddlSync.js'
 import {
   applyUniqueIndexActions,
   planUniqueIndexActions,
@@ -150,6 +154,16 @@ const SYSTEM_FIELDS: SystemFieldSeed[] = [
     isIndexed: true,
   },
   {
+    apiName: 'is_archived',
+    label: 'Is archived',
+    fieldType: 'BOOLEAN',
+    interface: 'boolean',
+    readonly: true,
+    hidden: true,
+    sort: 12,
+    isIndexed: true,
+  },
+  {
     apiName: 'is_active',
     label: 'Is Active',
     fieldType: 'BOOLEAN',
@@ -261,6 +275,7 @@ const JUNCTION_STRIP_SYSTEM_FIELDS = [
   'status',
   'sort',
   'is_deleted',
+  'is_archived',
   'is_active',
   'user_created',
   'owner_id',
@@ -501,7 +516,7 @@ async function seedSystemFields(
     const options =
       field.apiName === 'status'
         ? statusFieldOptions()
-        : field.apiName === 'is_deleted'
+        : field.apiName === 'is_deleted' || field.apiName === 'is_archived'
           ? booleanFieldOptions(false)
           : field.apiName === 'is_active'
             ? booleanFieldOptions(true)
@@ -684,6 +699,75 @@ export async function backfillNullLocationIdsForEntity(
     [locationId, apiName],
   )
   return updated.length
+}
+
+/**
+ * Ensure system Location lookup (`location_id` → `location`) exists on every
+ * full-profile object.
+ * Idempotent: skips always-shared catalogs (`profile`, `doc_*`) and junctions
+ * (no `user_created`). Objects that had Share between locations on get the
+ * flag cleared so the Location field can be restored.
+ */
+export async function ensureLocationLookupFieldsForAllEntities(): Promise<{
+  ensured: string[]
+  skipped: string[]
+  shareCleared: string[]
+}> {
+  const rows = await query<{
+    id: string
+    api_name: string
+    backend_config: unknown
+  }>(
+    `SELECT e.id::text AS id, e.api_name, e.backend_config
+     FROM public.entities e
+     WHERE e.deleted_at IS NULL
+       AND EXISTS (
+         SELECT 1
+         FROM public.fields f
+         WHERE f.entity_id = e.id
+           AND f.api_name = 'user_created'
+       )
+     ORDER BY e.api_name`,
+  )
+
+  const ensured: string[] = []
+  const skipped: string[] = []
+  const shareCleared: string[] = []
+
+  for (const row of rows) {
+    const apiName = String(row.api_name || '')
+      .trim()
+      .toLowerCase()
+    if (!apiName) continue
+    if (isRegionlessFullProfileEntity(apiName)) {
+      skipped.push(apiName)
+      continue
+    }
+
+    const backendConfig = asObject(row.backend_config)
+    if (readShareAcrossLocations(backendConfig)) {
+      await query(
+        `UPDATE public.entities
+         SET backend_config = (
+               COALESCE(backend_config, '{}'::jsonb)
+               - 'shareAcrossLocations'
+               - 'shareAcrossRegions'
+               - 'share_across_regions'
+               - 'sharedAcrossRegions'
+             ) || '{"shareAcrossLocations": false}'::jsonb,
+             sync_version = sync_version + 1,
+             updated_at = now()
+         WHERE id = $1::uuid`,
+        [row.id],
+      )
+      shareCleared.push(apiName)
+    }
+
+    await syncEntityLocationFieldForShareFlag(apiName, false)
+    ensured.push(apiName)
+  }
+
+  return { ensured, skipped, shareCleared }
 }
 
 /**
@@ -964,18 +1048,26 @@ export async function ensureUserEditableNameField(
 }
 
 /**
- * Soft-delete a registry object (sets deleted_at). Does not DROP crm_schema table.
+ * Soft-delete a registry object (sets deleted_at).
+ * When dropPhysical is true (default), also DROP the typed crm_schema table.
+ * Snapshot / env sync should pass dropPhysical: false.
  */
-export async function deleteRegistryEntity(entityApiName: string): Promise<boolean> {
+export async function deleteRegistryEntity(
+  entityApiName: string,
+  options?: { dropPhysical?: boolean },
+): Promise<boolean> {
   const apiName = normalizeApiName(entityApiName)
   if (!apiName) throw new Error('entity apiName is required')
+  const dropPhysical = options?.dropPhysical !== false
 
   const rows = await query<{
     id: string
     backend_target: string
+    backend_config: unknown
     deleted_at: string | null
   }>(
-    `SELECT id::text AS id, backend_target, deleted_at::text AS deleted_at
+    `SELECT id::text AS id, backend_target, backend_config,
+            deleted_at::text AS deleted_at
      FROM public.entities
      WHERE api_name = $1
      LIMIT 1`,
@@ -1004,6 +1096,19 @@ export async function deleteRegistryEntity(entityApiName: string): Promise<boole
      WHERE id = $1::uuid AND deleted_at IS NULL`,
     [row.id],
   )
+
+  if (dropPhysical) {
+    const storage = resolveCrmStorageConfig(row.backend_config, apiName)
+    if (storage.storage === 'typed' && storage.table) {
+      await applyDdlActions([
+        planDropTable({
+          entityApiName: apiName,
+          schema: storage.schema,
+          table: storage.table,
+        }),
+      ])
+    }
+  }
 
   clearCrmStorageCache()
   clearComputedFieldMetaCache()

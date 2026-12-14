@@ -69,6 +69,11 @@ const messages = {
     sandboxBanner: 'Sandbox. Changes here are not in production.',
     rolePreviewBanner:
       'Preview mode: layouts, views, object access, field security, Owner row security, and Created By follow role "{role}" (as a sample user of that role). Setup admin actions still use your admin account.',
+    incomingMessageToastSummary: 'New incoming message',
+    incomingMessageToastDetail: '{subject}\n{body}',
+    incomingMessageNoSubject: '(no subject)',
+    incomingMessagesInbox: 'Incoming messages',
+    incomingMessagesInboxCount: '{count} new incoming messages',
   },
   permissions: {
     checkingAccess: 'Checking access...',
@@ -455,7 +460,7 @@ const messages = {
     locations: {
       title: 'Location',
       subtitle:
-        'Site / clinic partitions. Assign each user a home location and/or Access all locations (audited). Objects get system location_id; access is fail-closed without a grant.',
+        'Site / clinic partitions. Assign each user a home location and/or Access all locations (audited). Objects get system location_id; scoped users see their home plus records with empty Location (shared globally). Access is fail-closed without a grant.',
       loadError: 'Failed to load locations',
       nameRequired: 'Location name is required',
       created: 'Location created',
@@ -468,6 +473,9 @@ const messages = {
       layouts: 'Layouts',
       layoutsHint: 'Edit Location Block / Page layouts',
       name: 'Name',
+      code: 'Code',
+      codeHint:
+        'Short prefix for Auto Number {LOC} (e.g. ML for Milan).',
       phone: 'Phone',
       email: 'Email',
       users: 'Users',
@@ -478,8 +486,31 @@ const messages = {
     flowsTab: 'External Flows',
     mcpTab: 'MCP',
     enginesTab: 'Engines',
-    archivedTab: 'Archived records',
+    archiveEngineTab: 'ArchiveEngine',
+    archivedTab: 'Recycle Bin',
+    maintenanceTab: 'Maintenance',
     configAuditTab: 'Config audit',
+    maintenance: {
+      title: 'Maintenance',
+      meta: 'Admin-only access and write freeze for safe backup and restore.',
+      enabled: 'Maintenance mode',
+      enabledHint:
+        'Only administrators can use the app. Other users are blocked after sign-in.',
+      freezeWrites: 'Freeze writes',
+      freezeWritesHint:
+        'Blocks record/file changes and pauses scheduled tasks for everyone (including admins). Turn this on before backup or live restore.',
+      message: 'Banner message',
+      messagePlaceholder:
+        'Optional note shown to users (e.g. Planned restore until 14:00).',
+      updatedAt: 'Last updated',
+      saved: 'Maintenance settings updated.',
+      loadError: 'Failed to load maintenance settings.',
+      saveError: 'Failed to save maintenance settings.',
+      banner:
+        'Maintenance mode is on. Non-admin users are blocked{freeze}.',
+      bannerFreeze: '; writes are frozen',
+      bannerCta: 'Open Setup → Maintenance',
+    },
     engines: {
       title: 'Engines',
       subtitle:
@@ -500,14 +531,34 @@ const messages = {
       openSchedule: 'Open Schedule (company slots)',
       archiveTitle: 'ArchiveEngine',
       archiveHint:
-        'Cold archive to ClickHouse. Configure per object under Object Manager → Entity parameters → ArchiveEngine. Soft-delete purge is separate (Archived records).',
+        'Cold archive to ClickHouse. Per-object rules are configured in EngineConsole (Archive admin). Soft-delete purge is separate (Recycle Bin).',
       archiveEnabledCount: '{count} object(s) enabled',
       openObjects: 'Open Object Manager',
+      openArchiveEngine: 'Open ArchiveEngine setup',
+      openArchiveEngineConsole:
+        'Edit cold-archive rules in EngineConsole → ArchiveEngine API → Archive admin',
+      openArchivedRecords: 'Recycle Bin (soft-delete)',
       environmentTitle: 'EnvironmentEngine',
       environmentHint:
         'Seed / diff / config-only deploy between production and sandbox. Run the sibling tool (CoreEngine-env); never store the other env’s admin token in this app.',
       envSandbox: 'This install: Sandbox',
       envProduction: 'This install: Production',
+    },
+    archiveEngine: {
+      title: 'ArchiveEngine',
+      itemSummary: '{count} objects · {enabled} cold-archive enabled',
+      showEnabledOnly: 'Enabled only',
+      pageHint:
+        'Cold-archive rules are stored on each object (backend_config.archive) and consumed by sibling ArchiveEngine. Soft-delete purge stays under Recycle Bin.',
+      adminRequired: 'Administrator access is required to configure ArchiveEngine.',
+      loading: 'Loading objects…',
+      loadError: 'Failed to load ArchiveEngine objects',
+      loadObjectError: 'Failed to load object archive config',
+      empty: 'No objects match.',
+      columnEnabled: 'Cold archive',
+      editTitle: 'ArchiveEngine — {label}',
+      saved: 'ArchiveEngine config saved',
+      saveError: 'Failed to save ArchiveEngine config',
     },
     mcp: {
       title: 'MCP',
@@ -516,6 +567,18 @@ const messages = {
       adminRequired: 'Administrator access is required to manage MCP credentials.',
       loading: 'Loading MCP credentials...',
       loadError: 'Failed to load MCP credentials',
+      settingsHeading: 'Server',
+      settingsHint:
+        'Enable the Streamable HTTP endpoint for Cursor/Claude. Takes effect immediately — no BFF restart.',
+      httpEnabled: 'MCP HTTP endpoint',
+      httpEnabledOn: 'MCP HTTP endpoint enabled.',
+      httpEnabledOff: 'MCP HTTP endpoint disabled.',
+      schemaWriteEnabled: 'Allow schema / layout write tools',
+      schemaWriteHint:
+        'Still queues for human approval. Requires schema scope on the credential.',
+      schemaWriteOn: 'MCP schema/layout writes enabled.',
+      schemaWriteOff: 'MCP schema/layout writes disabled.',
+      settingsError: 'Failed to update MCP settings',
       empty: 'No active MCP credentials.',
       credentialsHeading: 'Credentials',
       pendingHeading: 'Pending approvals',
@@ -646,18 +709,18 @@ const messages = {
       linkHint: 'Create and edit dashboards for Navigation and Home.',
     },
     archived: {
-      title: 'Archived records',
+      title: 'Recycle Bin',
       subtitle: 'Browse soft-deleted records by object and restore them when needed.',
       linkHint: 'Browse and restore soft-deleted records by object.',
       selectObject: 'Object',
       selectObjectPlaceholder: 'Select an object',
       search: 'Filter records',
-      searchPlaceholder: 'Search archived rows…',
-      pickObjectHint: 'Select an object to list its archived records.',
-      empty: 'No archived records found for this object.',
-      loadError: 'Failed to load archived records.',
-      itemCount: '{count} archived records',
-      filteredCount: '{shown} of {total} archived records',
+      searchPlaceholder: 'Search Recycle Bin rows…',
+      pickObjectHint: 'Select an object to list its Recycle Bin records.',
+      empty: 'No Recycle Bin records found for this object.',
+      loadError: 'Failed to load Recycle Bin records.',
+      itemCount: '{count} Recycle Bin records',
+      filteredCount: '{shown} of {total} Recycle Bin records',
       whoDeleted: 'Who deleted',
       whenDeleted: 'When deleted',
       allObjects: 'All objects',
@@ -666,9 +729,9 @@ const messages = {
       hardDeleteSelected: 'Delete selected ({count})',
       hardDeleteAll: 'Delete all permanently',
       hardDeleteSelectedMessage:
-        'Permanently delete {count} selected archived record(s)? This cannot be undone.',
+        'Permanently delete {count} selected Recycle Bin record(s)? This cannot be undone.',
       hardDeleteAllMessage:
-        'Permanently delete all {count} archived record(s) in the current list? This cannot be undone.',
+        'Permanently delete all {count} Recycle Bin record(s) in the current list? This cannot be undone.',
       hardDeleteSuccess: 'Permanently deleted {count} record(s).',
       hardDeletePartialError: 'Failed to permanently delete {count} record(s).',
     },
@@ -828,7 +891,7 @@ const messages = {
       jobMaintainRecentViews: 'Maintain recently viewed',
       jobSyncPromoPrices: 'Call external flow',
       jobDispatchDueMessages: 'Dispatch due messages',
-      jobPurgeArchivedRecords: 'Hard delete old archived records',
+      jobPurgeArchivedRecords: 'Hard delete old Recycle Bin records',
       connection: 'External Flow',
       connectionHint: 'Key from Setup → External Flows (n8n or Activepieces).',
       connectionPlaceholder: 'Select external flow',
@@ -1033,6 +1096,14 @@ const messages = {
       displayTemplateHint:
         'Used for record titles and relation labels. Order matches chip order.',
       internal: 'Internal',
+      shareAcrossLocations: 'Share between locations',
+      shareAcrossLocationsConfirmHeader: 'Share between locations',
+      shareAcrossLocationsEnableConfirm:
+        'Removes Location isolation for {object}. Existing rows become visible in every site.',
+      shareAcrossLocationsEnableSensitiveConfirm:
+        'Removes Location isolation for {object}. All sites will see the same rows. Avoid on Patient/Appointment unless intentional.',
+      shareAcrossLocationsDisableConfirm:
+        'Restores the Location field. Rows with no Location are stamped to Default.',
       internalHint:
         'Internal objects are hidden from collection pickers and from Object Manager unless Show internal is on.',
       singleton: 'Treat as single object',
@@ -1061,6 +1132,9 @@ const messages = {
       archiveTitle: 'ArchiveEngine (cold archive)',
       archiveHint:
         'When enabled, sibling ArchiveEngine copies matching rows to ClickHouse using only the objects and fields listed below. Soft-delete purge is separate. Region is stamped from the live parent.',
+      archiveMovedHint:
+        'Cold-archive rules (when, retention, includes) are configured in EngineConsole → ArchiveEngine API → Archive admin. Soft-delete purge stays under Recycle Bin.',
+      archiveOpenSetup: 'Edit in EngineConsole Archive admin',
       archiveHotRetentionDays: 'Keep in Postgres (days)',
       archiveDateField: 'Date field',
       archiveDateFieldPlaceholder: 'closed_at / order date…',
@@ -1106,7 +1180,7 @@ const messages = {
         'Same-record template. Examples: {{ MULTIPLY(price, quantity) }}, {{ ROUND(price, 2) }}',
       displayFormat: 'Display Format',
       displayFormatHint:
-        'Use {0} or {0000} for the sequence; optional {YY}/{YYYY}/{MM}/{DD}. Example preview: {preview}',
+        'Use {0} or {0000} for the sequence; optional {LOC} (location code), {YY}/{YYYY}/{MM}/{DD}. On location-scoped objects the sequence is per location. Example preview: {preview}',
       startingNumber: 'Starting Number',
       startingNumberHint:
         'Applies to new records only. Existing Name values are not rewritten.',
@@ -1249,9 +1323,20 @@ const messages = {
       invalidOptionsJson: 'Options must be valid JSON.',
       deleteHeader: 'Delete field',
       deleteMessage:
-        'Remove "{label}" ({api}) from the registry? The physical crm_schema column is kept (data safety).',
+        'Remove "{label}" ({api}) from the registry and drop the physical crm_schema column? This cannot be undone.',
       systemProtected: 'System field',
       cannotDeleteSystem: 'System fields cannot be deleted.',
+      cannotEditSystem: 'Only the Name system field can be edited.',
+      showSystemFields: 'Show system fields',
+      systemIdLockedHint:
+        'System Id is a UUID primary key. Only label, visibility, and field security can be changed.',
+      systemNameLockedHint:
+        'System Name: switch String / Auto Number and edit format. Required, read-only, unique, and indexed stay platform-owned.',
+      numberMin: 'Minimum',
+      numberMax: 'Maximum',
+      numberBoundNone: 'None',
+      numberBoundsHint:
+        'Optional. Leave blank for no limit. Enforced on create/update and in number inputs.',
       typeString: 'String',
       typeText: 'Text',
       maxLength: 'Length',
@@ -1386,6 +1471,11 @@ const messages = {
     objects: {
       new: 'New',
       showInternal: 'Show internal',
+      visibleColumns: 'Columns',
+      columnApiName: 'API Name',
+      columnDescription: 'Description',
+      columnGroup: 'Group',
+      columnUniqueGroups: 'Unique groups',
       columnAccountability: 'Activity Tracking',
       newObject: 'New Object',
       objectLabel: 'Object Label',
@@ -1401,7 +1491,7 @@ const messages = {
       deleteHeader: 'Delete object',
       deleteConfirmHeader: 'Confirm deletion',
       deleteWarning:
-        'You are about to delete "{label}" ({api}). The registry entry will be removed from Object Manager. The physical crm_schema table is kept (data safety).',
+        'You are about to delete "{label}" ({api}). The registry entry will be removed from Object Manager and the physical crm_schema table will be dropped (CASCADE). All row data in that table will be lost.',
       deleteStep1Hint:
         'This cannot be undone from the UI. Continue only if you are sure.',
       deleteTypePrompt: 'Type the API name to confirm deletion:',

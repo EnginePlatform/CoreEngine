@@ -102,13 +102,16 @@ services:
   # Sustainable Use License — see THIRD_PARTY.md. Do not white-label it or charge for access to it.
   n8n:
     profiles: ["automation"]
-    image: n8nio/n8n:1.72.1
+    image: n8nio/n8n:3.5.6
     environment:
       N8N_HOST: ${N8N_HOST:-localhost}
       N8N_PORT: 5678
       N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      # SSO Gateway fronts the editor on :15678 — trust X-Forwarded-* for push Origin.
+      N8N_PROXY_HOPS: ${N8N_PROXY_HOPS:-1}
+      N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:-http://127.0.0.1:15678/}
       # Loopback editor / host-BFF only. Do not publish 0.0.0.0:5678.
-      WEBHOOK_URL: ${N8N_WEBHOOK_PUBLIC_URL:-http://127.0.0.1:5678/}
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_PUBLIC_URL:-http://127.0.0.1:5678/}
       GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-UTC}
       # Persist across recreate — without this, stored SMTP/API credentials become unreadable.
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env before starting n8n}
@@ -252,7 +255,10 @@ services:
 
 volumes:
   coreengine_pg:
+  # Existing local data volume (workflows + owner). Keep name stable across recreate.
   coreengine_n8n:
+    external: true
+    name: coreengine_n8n_local
   coreengine_activepieces_pg:
   coreengine_activepieces_redis:
   coreengine_activepieces_cache:

@@ -1,6 +1,7 @@
 /**
  * Registry field + relation CRUD (Salesforce-style Fields & Relationships).
- * Physical crm_schema columns are applied via ddlSync when applyDdl is true.
+ * Physical crm_schema columns are applied via ddlSync when applyDdl is true;
+ * delete drops the physical column when dropPhysical is true (default).
  */
 import { query } from '../db/pool.js'
 import {
@@ -18,7 +19,12 @@ import {
   resolveCrmStorageConfig,
   shouldPromoteField,
 } from './crmStorage.js'
-import { applyDdlActions, planEntityDdlSync, type DdlAction } from './ddlSync.js'
+import {
+  applyDdlActions,
+  planDropColumn,
+  planEntityDdlSync,
+  type DdlAction,
+} from './ddlSync.js'
 import {
   applyUniqueIndexActions,
   planUniqueIndexActions,
@@ -1073,9 +1079,16 @@ const RETIRABLE_SYSTEM_FIELDS = new Set(['is_active', 'region_id'])
 export async function deleteRegistryField(
   entityApiName: string,
   fieldApiName: string,
-  options?: { applyDdl?: boolean; allowSystem?: boolean },
+  options?: {
+    applyDdl?: boolean
+    allowSystem?: boolean
+    /** DROP physical column (default true). Snapshot sync should pass false. */
+    dropPhysical?: boolean
+  },
 ): Promise<boolean> {
-  const entityId = await resolveEntityId(entityApiName)
+  const entity = await resolveEntityRow(entityApiName)
+  const entityId = entity.id
+  const dropPhysical = options?.dropPhysical !== false
   const rows = await query<{ id: string; is_system: boolean }>(
     `SELECT id::text AS id, is_system
      FROM public.fields
@@ -1092,6 +1105,9 @@ export async function deleteRegistryField(
       throw new Error(`Refusing to delete system field: ${fieldApiName}`)
     }
   }
+  if (fieldApiName === 'id') {
+    throw new Error('Refusing to delete id field')
+  }
 
   await query(`DELETE FROM public.fields WHERE id = $1::uuid`, [field.id])
   await bumpEntitySyncVersion(entityId)
@@ -1102,7 +1118,44 @@ export async function deleteRegistryField(
     clearUsersProfileColumnCache()
   }
 
-  // Do not DROP physical columns by default (data safety). applyDdl only refreshes indexes.
+  if (dropPhysical) {
+    if (isUsersAssetCollection(entityApiName)) {
+      if (!USERS_RESERVED_COLUMNS.has(fieldApiName)) {
+        await applyDdlActions([
+          planDropColumn({
+            entityApiName,
+            schema: 'public',
+            table: 'app_users',
+            column: fieldApiName,
+          }),
+        ])
+        clearUsersProfileColumnCache()
+      }
+    } else if (
+      shouldApplyTypedDdl(
+        entity.backend_target,
+        entity.backend_config,
+        entityApiName,
+      )
+    ) {
+      const storage = resolveCrmStorageConfig(
+        entity.backend_config,
+        entityApiName,
+      )
+      if (storage.storage === 'typed' && storage.table) {
+        await applyDdlActions([
+          planDropColumn({
+            entityApiName,
+            schema: storage.schema,
+            table: storage.table,
+            column: fieldApiName,
+          }),
+        ])
+      }
+    }
+  }
+
+  // applyDdl refreshes indexes after registry delete (and after optional DROP).
   if (options?.applyDdl) {
     if (isUsersAssetCollection(entityApiName)) {
       await applyDdlAndUniques(entityApiName)

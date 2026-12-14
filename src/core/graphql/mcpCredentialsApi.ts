@@ -34,6 +34,46 @@ async function parseError(response: Response): Promise<string> {
   return message || `HTTP ${response.status}`
 }
 
+export type McpSettingsDto = {
+  httpEnabled: boolean
+  schemaWriteEnabled: boolean
+  endpoint: string
+}
+
+export async function fetchMcpSettings(): Promise<McpSettingsDto> {
+  const response = await fetch(`${bffBaseUrl()}/api/v1/mcp/settings`, {
+    method: 'GET',
+    headers: await authHeaders(),
+    credentials: 'include',
+  })
+  if (!response.ok) throw new Error(await parseError(response))
+  const body = (await response.json()) as Partial<McpSettingsDto>
+  return {
+    httpEnabled: Boolean(body.httpEnabled),
+    schemaWriteEnabled: Boolean(body.schemaWriteEnabled),
+    endpoint: typeof body.endpoint === 'string' ? body.endpoint : '',
+  }
+}
+
+export async function patchMcpSettings(patch: {
+  httpEnabled?: boolean
+  schemaWriteEnabled?: boolean
+}): Promise<McpSettingsDto> {
+  const response = await fetch(`${bffBaseUrl()}/api/v1/mcp/settings`, {
+    method: 'PATCH',
+    headers: await authHeaders(),
+    credentials: 'include',
+    body: JSON.stringify(patch),
+  })
+  if (!response.ok) throw new Error(await parseError(response))
+  const body = (await response.json()) as Partial<McpSettingsDto>
+  return {
+    httpEnabled: Boolean(body.httpEnabled),
+    schemaWriteEnabled: Boolean(body.schemaWriteEnabled),
+    endpoint: typeof body.endpoint === 'string' ? body.endpoint : '',
+  }
+}
+
 export async function fetchMcpCredentials(): Promise<McpCredentialDto[]> {
   const response = await fetch(`${bffBaseUrl()}/api/v1/mcp/credentials`, {
     method: 'GET',

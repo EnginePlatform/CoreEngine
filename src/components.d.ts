@@ -31,6 +31,7 @@ declare module 'vue' {
     Menu: typeof import('openvue/menu')['default']
     Message: typeof import('openvue/message')['default']
     MultiSelect: typeof import('openvue/multiselect')['default']
+    OverlayBadge: typeof import('openvue/overlaybadge')['default']
     Panel: typeof import('openvue/panel')['default']
     PanelMenu: typeof import('openvue/panelmenu')['default']
     Password: typeof import('openvue/password')['default']

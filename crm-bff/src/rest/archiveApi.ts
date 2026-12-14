@@ -1,6 +1,6 @@
 /**
  * Proxy to sibling ArchiveEngine for cold history.
- * Region scope from verified identity only (never client body/query region).
+ * Location scope from verified identity only (never client body/query location).
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { requireAuthenticatedUser } from '../auth/accessGuards.js'
@@ -203,7 +203,7 @@ export async function registerArchiveRestApi(
 
     const scope = await resolveLocationScope(me)
     if (scope.mode === 'deny') {
-      return reply.status(403).send({ error: 'Region access denied' })
+      return reply.status(403).send({ error: 'Location access denied' })
     }
 
     const params = new URLSearchParams()
@@ -213,7 +213,7 @@ export async function registerArchiveRestApi(
     if (scope.mode === 'all') {
       params.set('accessAllLocations', 'true')
     } else if (scope.locationId) {
-      params.set('regionId', scope.locationId)
+      params.set('locationId', scope.locationId)
     }
 
     const proxied = await proxyArchive(`/archive/records?${params}`)
@@ -259,14 +259,14 @@ export async function registerArchiveRestApi(
 
     const scope = await resolveLocationScope(me)
     if (scope.mode === 'deny') {
-      return reply.status(403).send({ error: 'Region access denied' })
+      return reply.status(403).send({ error: 'Location access denied' })
     }
 
     const params = new URLSearchParams()
     if (scope.mode === 'all') {
       params.set('accessAllLocations', 'true')
     } else if (scope.locationId) {
-      params.set('regionId', scope.locationId)
+      params.set('locationId', scope.locationId)
     }
 
     const qs = params.toString()

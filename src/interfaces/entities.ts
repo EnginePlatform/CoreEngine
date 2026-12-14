@@ -78,6 +78,16 @@ export interface CollectionDefinition {
     accountability?: string | null
     /** Platform / internal object — hidden from pickers; Object Manager can opt in. */
     internal?: boolean
+    /** Rows are visible in every location (no Location isolation). */
+    share_across_locations?: boolean
+    /** SUPABASE | PLATFORM | HASURA | DIRECTUS. */
+    backend_target?: string | null
+    /** Default sensitivity for new fields (0 none, 1 restricted, 2 confidential). */
+    default_field_sensitivity?: number
+    /** Owner row security (`backend_config.rowLevelSecurity === 'owner'`). */
+    owner_row_security?: boolean
+    /** ArchiveEngine cold-archive enabled. */
+    archive_enabled?: boolean
     translations?: Array<{
       language?: string
       translation?: string

@@ -59,6 +59,8 @@ export interface ArchiveIncludeDto {
   entity?: string
   fields: string[]
   includeTemplateSnapshot?: boolean
+  /** Nested related parents (depth 1). */
+  nested?: ArchiveIncludeDto[]
 }
 
 export interface ArchiveConditionDto {
@@ -195,26 +197,45 @@ function normalizeArchiveConfig(raw: unknown): EntityArchiveConfigDto {
     parentFields: Array.isArray(row.parentFields)
       ? row.parentFields.map((f) => String(f)).filter(Boolean)
       : [],
-    includes: includesRaw
-      .filter((i) => i && typeof i === 'object')
-      .map((i) => {
-        const inc = i as Record<string, unknown>
-        const kind = String(inc.kind || '') as ArchiveIncludeKindDto
-        return {
-          kind,
-          source: String(inc.source || '').trim(),
-          entity:
-            typeof inc.entity === 'string' && inc.entity.trim()
-              ? inc.entity.trim()
-              : undefined,
-          fields: Array.isArray(inc.fields)
-            ? inc.fields.map((f) => String(f)).filter(Boolean)
-            : [],
-          includeTemplateSnapshot: inc.includeTemplateSnapshot === true,
-        }
-      })
-      .filter((i) => i.source && i.kind),
+    includes: normalizeIncludes(includesRaw, true),
   }
+}
+
+function normalizeIncludes(
+  includesRaw: unknown[],
+  allowNested: boolean,
+): ArchiveIncludeDto[] {
+  return includesRaw
+    .filter((i) => i && typeof i === 'object')
+    .map((i) => {
+      const inc = i as Record<string, unknown>
+      const kind = String(inc.kind || '') as ArchiveIncludeKindDto
+      const nestedRaw = Array.isArray(inc.nested) ? inc.nested : []
+      const row: ArchiveIncludeDto = {
+        kind,
+        source: String(inc.source || '').trim(),
+        entity:
+          typeof inc.entity === 'string' && inc.entity.trim()
+            ? inc.entity.trim()
+            : undefined,
+        fields: Array.isArray(inc.fields)
+          ? inc.fields.map((f) => String(f)).filter(Boolean)
+          : [],
+        includeTemplateSnapshot: inc.includeTemplateSnapshot === true,
+      }
+      if (
+        allowNested &&
+        (kind === 'related' || kind === 'party') &&
+        nestedRaw.length
+      ) {
+        const nested = normalizeIncludes(nestedRaw, false).filter(
+          (n) => n.kind === 'related' || n.kind === 'party',
+        )
+        if (nested.length) row.nested = nested
+      }
+      return row
+    })
+    .filter((i) => i.source && i.kind)
 }
 
 function normalizeRowLevelSecurity(raw: unknown): 'owner' | null {

@@ -1,5 +1,8 @@
 import type { FieldDefinition, RelationDefinition } from '@/interfaces'
-import { extractRelationFieldId } from '@/modules/entities/utils/recordDisplay'
+import {
+  extractRelationFieldId,
+  relatedPickerLabel,
+} from '@/modules/entities/utils/recordDisplay'
 
 export interface M2MSelectOption {
   label: string
@@ -52,16 +55,17 @@ export function m2mJunctionFieldName(
     : null
 }
 
-function optionLabel(value: unknown, fallbackId: string): string {
+function optionLabel(
+  value: unknown,
+  fallbackId: string,
+  template?: string,
+): string {
   if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>
-    const name =
-      record.name ??
-      record.label ??
-      record.title ??
-      record.display_name ??
-      record.email
-    if (name != null && String(name).trim()) return String(name)
+    const label = relatedPickerLabel(value as Record<string, unknown>, {
+      template,
+      displayField: 'name',
+    }).trim()
+    if (label) return label
   }
   return fallbackId
 }
@@ -70,8 +74,9 @@ function optionLabel(value: unknown, fallbackId: string): string {
 export function formatM2MDisplayValue(
   value: unknown,
   junctionField: string | null,
+  template?: string,
 ): string {
-  const options = m2mValueToOptions(value, junctionField)
+  const options = m2mValueToOptions(value, junctionField, template)
   if (!options.length) return '-'
   return options.map((option) => option.label).join(', ')
 }
@@ -80,6 +85,7 @@ export function formatM2MDisplayValue(
 export function m2mValueToOptions(
   value: unknown,
   junctionField: string | null,
+  template?: string,
 ): M2MSelectOption[] {
   if (!Array.isArray(value) || value.length === 0) return []
 
@@ -100,8 +106,9 @@ export function m2mValueToOptions(
         const id = String(record.value)
         if (seen.has(id)) continue
         seen.add(id)
+        const rawLabel = String(record.label ?? '').trim()
         options.push({
-          label: String(record.label ?? id),
+          label: rawLabel || optionLabel(record, id, template),
           value: record.value as string | number,
         })
         continue
@@ -117,7 +124,7 @@ export function m2mValueToOptions(
       if (seen.has(id)) continue
       seen.add(id)
       options.push({
-        label: optionLabel(relatedRaw, id),
+        label: optionLabel(relatedRaw, id, template),
         value: relatedId,
       })
       continue

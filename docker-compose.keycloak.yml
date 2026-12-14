@@ -10,8 +10,8 @@
 #   OIDC_REDIRECT_URI=http://localhost:4000/auth/oidc/callback
 #   OIDC_UI_ORIGIN=http://localhost:5173
 #
-# Admin console: http://localhost:8081 (admin / admin — change in production).
-# Dev user (matches provision email): admin@example.com / ChangeMeNow!
+# Admin console + app SSO: admin@example.com / 1 (same credentials).
+# Bootstrap username remains KEYCLOAK_ADMIN (default admin); email login enabled.
 # Configure MFA in Keycloak (Authentication → OTP / WebAuthn) — CoreEngine does not implement TOTP.
 
 services:
@@ -23,7 +23,7 @@ services:
       - --import-realm
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-1}
       KC_HTTP_PORT: 8080
       # Browser-facing issuer (host publish port). BFF uses OIDC_INTERNAL_ISSUER=http://keycloak:8080/...
       KC_HOSTNAME: http://localhost:${KEYCLOAK_PUBLISH_PORT:-8081}

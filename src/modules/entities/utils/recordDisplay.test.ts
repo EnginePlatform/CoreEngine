@@ -72,6 +72,22 @@ describe('relatedPickerLabel', () => {
     ).toBe('osipov.yuri@gmail.com')
   })
 
+  it('skips auto-number name and uses code when display template is code', () => {
+    expect(
+      relatedPickerLabel(
+        {
+          id: '9d8f8fe6-387a-46f4-b0cc-0f8bab046d00',
+          name: '0018',
+          code: 'CC-ALT',
+        },
+        {
+          template: '{{code}}',
+          displayField: 'name',
+        },
+      ),
+    ).toBe('CC-ALT')
+  })
+
   it('does not echo the raw id when only email is available', () => {
     const id = '9d8f8fe6-387a-46f4-b0cc-0f8bab046d00'
     expect(

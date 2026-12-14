@@ -21,8 +21,9 @@ const PURGE_SCHEDULE = {
 }
 
 /**
- * Ensure the standard "Hard delete old archived records" task exists
- * (disabled by default — admins opt in via Setup → Tasks).
+ * Ensure the standard "Hard delete old Recycle Bin records" task exists
+ * (disabled by default — admins opt in via Setup → Tasks). Soft-delete
+ * (`is_deleted`), not cold ArchiveEngine rows.
  */
 export async function ensurePlatformScheduledTasks(): Promise<void> {
   try {
@@ -32,14 +33,14 @@ export async function ensurePlatformScheduledTasks(): Promise<void> {
        ) VALUES (
          $1::uuid,
          'purge_archived_records',
-         'Hard delete old archived records',
+         'Hard delete old Recycle Bin records',
          'purge_archived_records',
          '0 3 * * *',
          $2::jsonb,
          'UTC',
          false,
          $3::jsonb,
-         'Permanently delete archived records older than the retention window (date_updated).',
+         'Permanently delete Recycle Bin (soft-deleted) records older than the retention window (date_updated).',
          NULL
        )
        ON CONFLICT (key) DO NOTHING`,

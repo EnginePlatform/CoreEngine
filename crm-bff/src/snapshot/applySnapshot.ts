@@ -244,7 +244,10 @@ async function applyEntityFields(entity: Record<string, unknown>): Promise<void>
   )
   for (const field of existing) {
     if (field.is_system || keep.has(field.api_name)) continue
-    await deleteRegistryField(apiName, field.api_name, { applyDdl: true })
+    await deleteRegistryField(apiName, field.api_name, {
+      applyDdl: true,
+      dropPhysical: false,
+    })
   }
 }
 
@@ -287,7 +290,7 @@ async function applyDdl(snapshot: ConfigSnapshot): Promise<void> {
   for (const row of live) {
     if (names.has(row.api_name)) continue
     try {
-      await deleteRegistryEntity(row.api_name)
+      await deleteRegistryEntity(row.api_name, { dropPhysical: false })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (/reserved|PLATFORM/i.test(message)) continue

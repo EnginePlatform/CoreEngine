@@ -35,6 +35,7 @@
     "registry:check-rest-snapshot": "node ./scripts/check-registry-rest-snapshot.mjs",
     "registry:set-entity-backend": "node --env-file=.env --env-file=supabase/.env ./scripts/set-entity-backend.mjs",
     "registry:migrate-entity-records": "npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./scripts/migrate-entity-records.mts",
+    "registry:ensure-location-lookup-fields": "npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./scripts/ensure-location-lookup-fields.mts",
     "registry:set-user-password": "npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./scripts/set-user-password.mts",
     "registry:rotate-dev-passwords": "npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./scripts/rotate-dev-passwords.mts",
     "registry:check-cutover": "npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./scripts/check-cutover.mts",

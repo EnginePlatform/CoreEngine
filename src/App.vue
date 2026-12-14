@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterView, useRoute } from 'vue-router'
+import { RouterView, useRoute, useRouter } from 'vue-router'
 import ConfirmDialog from 'openvue/confirmdialog'
 import Toast from 'openvue/toast'
 import Message from 'openvue/message'
@@ -12,13 +12,24 @@ import {
   isRolePreviewActive,
 } from '@/core/rolePreview'
 import { subscribeAutomationToasts } from '@/core/automationToasts'
+import {
+  createIncomingMessageAlertPoller,
+  incomingMessageRecordPath,
+  subscribeIncomingMessageAlerts,
+  type IncomingMessageAlert,
+} from '@/core/incomingMessageAlerts'
 import { useNarrowViewport } from '@/core/useNarrowViewport'
 import { useTranslation } from './core/translation'
 import { bffBaseUrl } from '@/core/graphql/filesProxy'
+import {
+  fetchPublicMaintenanceStatus,
+  type PublicMaintenanceStatus,
+} from '@/core/orgMaintenance'
 
 const { t } = useTranslation()
 const toast = useToast()
 const route = useRoute()
+const router = useRouter()
 const { isNarrow } = useNarrowViewport()
 const runtimeError = ref<string | null>(null)
 const sidebarRef = ref<InstanceType<typeof AppSidebar> | null>(null)
@@ -27,6 +38,11 @@ const navOpen = ref(false)
 const rolePreviewActive = ref(isRolePreviewActive())
 const sandboxEnvironment = ref(false)
 const rolePreviewLabel = ref(getRolePreviewDisplayLabel())
+const maintenanceStatus = ref<PublicMaintenanceStatus>({
+  enabled: false,
+  freezeWrites: false,
+  message: '',
+})
 const showGlobalChrome = computed(() => route.name !== 'login')
 const isSetupRoute = computed(() => route.path.startsWith('/setup'))
 const showAppSidebar = computed(() => showGlobalChrome.value && !isSetupRoute.value)
@@ -38,17 +54,56 @@ const rolePreviewBannerText = computed(() => {
     { role: rolePreviewLabel.value },
   )
 })
+const maintenanceBannerText = computed(() => {
+  if (!maintenanceStatus.value.enabled) return ''
+  const custom = maintenanceStatus.value.message.trim()
+  if (custom) return custom
+  return t(
+    'setup.maintenance.banner',
+    'Maintenance mode is on. Non-admin users are blocked{freeze}.',
+    {
+      freeze: maintenanceStatus.value.freezeWrites
+        ? t('setup.maintenance.bannerFreeze', '; writes are frozen')
+        : '',
+    },
+  )
+})
+
+let maintenancePollTimer: number | null = null
 
 onMounted(() => {
   const base = bffBaseUrl()
   void fetch(`${base}/health`)
     .then((response) => (response.ok ? response.json() : null))
-    .then((body: { environment?: string } | null) => {
-      sandboxEnvironment.value = body?.environment === 'sandbox'
-    })
+    .then(
+      (
+        body: {
+          environment?: string
+          maintenance?: {
+            enabled?: boolean
+            freezeWrites?: boolean
+            message?: string
+          }
+        } | null,
+      ) => {
+        sandboxEnvironment.value = body?.environment === 'sandbox'
+        maintenanceStatus.value = {
+          enabled: Boolean(body?.maintenance?.enabled),
+          freezeWrites: Boolean(body?.maintenance?.freezeWrites),
+          message: String(body?.maintenance?.message || ''),
+        }
+      },
+    )
     .catch(() => {
       sandboxEnvironment.value = false
     })
+  // Refresh periodically while signed in so Setup toggles show up without reload.
+  maintenancePollTimer = window.setInterval(() => {
+    if (!showGlobalChrome.value) return
+    void fetchPublicMaintenanceStatus().then((status) => {
+      maintenanceStatus.value = status
+    })
+  }, 15_000)
 })
 
 function handlePreviewActive(active: boolean): void {
@@ -81,6 +136,57 @@ watch(
 )
 
 let unsubscribeAutomationToasts: (() => void) | null = null
+let unsubscribeIncomingMessageAlerts: (() => void) | null = null
+let incomingMessageAlertPoller: ReturnType<
+  typeof createIncomingMessageAlertPoller
+> | null = null
+
+function incomingMessageToastDetail(alert: IncomingMessageAlert): string {
+  const subject =
+    alert.subject.trim() ||
+    t('app.incomingMessageNoSubject', '(no subject)')
+  const body = alert.bodyPreview.trim()
+  if (body) {
+    return t('app.incomingMessageToastDetail', '{subject}\n{body}', {
+      subject,
+      body,
+    })
+  }
+  return subject
+}
+
+function showIncomingMessageAlerts(alerts: IncomingMessageAlert[]): void {
+  for (const alert of alerts) {
+    const recordPath = incomingMessageRecordPath(alert.id)
+    toast.add({
+      severity: 'info',
+      summary: t('app.incomingMessageToastSummary', 'New incoming message'),
+      detail: incomingMessageToastDetail(alert),
+      life: 8000,
+      styleClass: 'incoming-message-toast',
+      contentStyleClass: 'incoming-message-toast__content',
+      // OpenVue forwards toast body clicks via Toast `:onClick` + message.onClick.
+      onClick: () => {
+        if (route.path !== recordPath) {
+          void router.push(recordPath)
+        }
+      },
+    } as Parameters<typeof toast.add>[0] & { onClick?: () => void })
+  }
+}
+
+/** OpenVue Toast only forwards clicks via the component `onClick` prop. */
+function onToastClick(event: {
+  originalEvent?: Event
+  message?: { onClick?: (payload: unknown) => void }
+}): void {
+  const target = event.originalEvent?.target
+  if (target instanceof Element && target.closest('button')) return
+  const handler = event.message?.onClick
+  if (typeof handler === 'function') {
+    handler(event)
+  }
+}
 
 onMounted(() => {
   unsubscribeAutomationToasts = subscribeAutomationToasts((messages) => {
@@ -96,11 +202,32 @@ onMounted(() => {
       })
     }
   })
+
+  unsubscribeIncomingMessageAlerts =
+    subscribeIncomingMessageAlerts(showIncomingMessageAlerts)
+  incomingMessageAlertPoller = createIncomingMessageAlertPoller()
+  if (showGlobalChrome.value) {
+    incomingMessageAlertPoller.start()
+  }
+})
+
+watch(showGlobalChrome, (show) => {
+  if (!incomingMessageAlertPoller) return
+  if (show) incomingMessageAlertPoller.start()
+  else incomingMessageAlertPoller.stop()
 })
 
 onUnmounted(() => {
   unsubscribeAutomationToasts?.()
   unsubscribeAutomationToasts = null
+  unsubscribeIncomingMessageAlerts?.()
+  unsubscribeIncomingMessageAlerts = null
+  incomingMessageAlertPoller?.stop()
+  incomingMessageAlertPoller = null
+  if (maintenancePollTimer != null) {
+    window.clearInterval(maintenancePollTimer)
+    maintenancePollTimer = null
+  }
 })
 
 onErrorCaptured((error) => {
@@ -113,7 +240,7 @@ onErrorCaptured((error) => {
 <template>
   <div class="app-root flex h-screen flex-col overflow-hidden">
     <ConfirmDialog />
-    <Toast />
+    <Toast :onClick="onToastClick" />
 
     <AppHeaderUtilities
       v-if="showGlobalChrome"
@@ -143,6 +270,21 @@ onErrorCaptured((error) => {
       />
 
       <div class="app-root__main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <Message
+          v-if="maintenanceBannerText"
+          severity="warn"
+          :closable="false"
+          class="app-chrome-banner"
+        >
+          {{ maintenanceBannerText }}
+          <RouterLink
+            v-if="isSetupRoute === false"
+            class="app-maintenance-link"
+            to="/setup/maintenance"
+          >
+            {{ t('setup.maintenance.bannerCta', 'Open Setup → Maintenance') }}
+          </RouterLink>
+        </Message>
         <Message
           v-if="rolePreviewActive"
           severity="warn"
@@ -182,5 +324,18 @@ onErrorCaptured((error) => {
   inset: 2.75rem 0 0;
   position: fixed;
   z-index: 44;
+}
+</style>
+
+<style>
+.incoming-message-toast {
+  cursor: pointer;
+}
+.incoming-message-toast__content {
+  white-space: pre-line;
+}
+.app-maintenance-link {
+  margin-left: 0.75rem;
+  text-decoration: underline;
 }
 </style>

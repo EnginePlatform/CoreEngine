@@ -1,5 +1,8 @@
 import { query } from '../db/pool.js'
 import {
+  entityHasLocationField,
+} from '../services/rowLevelSecurity.js'
+import {
   formatAutoNumber,
   readAutoNumberOptions,
 } from './autoNumberFormat.js'
@@ -13,6 +16,12 @@ export interface AutoNumberFieldMeta {
   apiName: string
   displayFormat: string
   startingNumber: number
+}
+
+export type ApplyAutoNumberOptions = {
+  /** Record location_id for per-location counters / {LOC}. */
+  locationId?: string | null
+  createdAt?: Date
 }
 
 export async function loadAutoNumberFields(
@@ -33,43 +42,66 @@ export async function loadAutoNumberFields(
   return out
 }
 
+function normalizeCounterLocationId(
+  locationId: string | null | undefined,
+): string | null {
+  const id = typeof locationId === 'string' ? locationId.trim() : ''
+  return id || null
+}
+
 /** Ensure counter row exists; bump next_value if startingNumber is higher. */
 export async function ensureAutoNumberCounter(
   fieldId: string,
   startingNumber: number,
+  locationId?: string | null,
 ): Promise<void> {
   const start = Math.max(0, Math.trunc(startingNumber))
+  const loc = normalizeCounterLocationId(locationId)
   await query(
-    `INSERT INTO public.field_auto_number_counters (field_id, next_value)
-     VALUES ($1::uuid, $2)
-     ON CONFLICT (field_id) DO UPDATE SET
+    `INSERT INTO public.field_auto_number_counters (field_id, location_id, next_value)
+     VALUES ($1::uuid, $2::uuid, $3)
+     ON CONFLICT (field_id, location_id) DO UPDATE SET
        next_value = GREATEST(
          public.field_auto_number_counters.next_value,
          EXCLUDED.next_value
        ),
        updated_at = now()`,
-    [fieldId, start],
+    [fieldId, loc, start],
   )
 }
 
 async function allocateNextNumber(
   fieldId: string,
   startingNumber: number,
+  locationId?: string | null,
 ): Promise<number> {
-  await ensureAutoNumberCounter(fieldId, startingNumber)
+  const loc = normalizeCounterLocationId(locationId)
+  await ensureAutoNumberCounter(fieldId, startingNumber, loc)
   const rows = await query<{ allocated: string }>(
     `UPDATE public.field_auto_number_counters
      SET next_value = next_value + 1,
          updated_at = now()
      WHERE field_id = $1::uuid
+       AND location_id IS NOT DISTINCT FROM $2::uuid
      RETURNING (next_value - 1)::text AS allocated`,
-    [fieldId],
+    [fieldId, loc],
   )
   const allocated = Number(rows[0]?.allocated)
   if (!Number.isFinite(allocated)) {
     throw new Error(`Failed to allocate auto number for field ${fieldId}`)
   }
   return Math.trunc(allocated)
+}
+
+async function loadLocationCode(
+  locationId: string | null,
+): Promise<string> {
+  if (!locationId) return ''
+  const rows = await query<{ code: string | null }>(
+    `SELECT code FROM public.app_locations WHERE id = $1::uuid LIMIT 1`,
+    [locationId],
+  )
+  return String(rows[0]?.code ?? '').trim()
 }
 
 /**
@@ -114,14 +146,30 @@ export async function stripAutoNumberWrites(
  * Assign Auto Number values on create. Non-empty client values are kept
  * (after stripAutoNumberWrites, that is mainly editable fields like
  * `doc_template:name`).
+ *
+ * When the entity is location-scoped (Share between locations Off), the
+ * sequence is per `locationId` and `{LOC}` resolves from that location's code.
  */
 export async function applyAutoNumbersOnCreate(
   entityApiName: string,
   patch: Record<string, unknown>,
-  createdAt: Date = new Date(),
+  createdAtOrOptions: Date | ApplyAutoNumberOptions = new Date(),
+  maybeOptions?: ApplyAutoNumberOptions,
 ): Promise<Record<string, unknown>> {
+  const options: ApplyAutoNumberOptions =
+    createdAtOrOptions instanceof Date
+      ? { ...(maybeOptions ?? {}), createdAt: createdAtOrOptions }
+      : createdAtOrOptions
+  const createdAt = options.createdAt ?? new Date()
+
   const fields = await loadAutoNumberFields(entityApiName)
   if (!fields.length) return { ...patch }
+
+  const locationScoped = await entityHasLocationField(entityApiName)
+  const counterLocationId = locationScoped
+    ? normalizeCounterLocationId(options.locationId)
+    : null
+  const locationCode = await loadLocationCode(counterLocationId)
 
   const next = { ...patch }
   for (const field of fields) {
@@ -132,11 +180,13 @@ export async function applyAutoNumbersOnCreate(
     const sequence = await allocateNextNumber(
       field.fieldId,
       field.startingNumber,
+      counterLocationId,
     )
     next[field.apiName] = formatAutoNumber(
       field.displayFormat,
       sequence,
       createdAt,
+      { locationCode },
     )
   }
   return next
@@ -152,6 +202,7 @@ export async function syncAutoNumberCounterFromOptions(
       : {},
   )
   if (!cfg.enabled) return
-  await ensureAutoNumberCounter(fieldId, cfg.startingNumber)
+  // Seed the global (NULL location) counter from Starting Number.
+  await ensureAutoNumberCounter(fieldId, cfg.startingNumber, null)
   clearComputedFieldMetaCache()
 }

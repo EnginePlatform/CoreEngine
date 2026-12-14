@@ -5,7 +5,7 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type Popover from 'openvue/popover'
 import { useToast } from 'openvue/usetoast'
@@ -22,8 +22,17 @@ import {
   resolveNavTarget,
 } from '@/core/navigation/navTargetRoute'
 import { currentUser } from '@/core/currentUser'
+import {
+  canReadEntity,
+  ensureEntityPermissions,
+} from '@/core/entityPermissions'
 import { fileAssetUrl } from '@/core/graphql/filesProxy'
 import { fetchAvailableLocations } from '@/core/graphql/locationContextApi'
+import {
+  INCOMING_MESSAGE_ENTITY,
+  incomingMessageUnreadListPath,
+  subscribeIncomingMessageUnreadCount,
+} from '@/core/incomingMessageAlerts'
 import { orgLogoFileId } from '@/core/orgLocale'
 import { getEffectiveSetupAccess } from '@/core/setupAccess'
 import { canUseBffAuth, logoutWithBff } from '@/core/auth/session'
@@ -72,6 +81,27 @@ const { context: favoriteContext } = useFavoriteContext()
 
 const favoriteToggleBusy = ref(false)
 const canOpenSetup = ref(false)
+const showIncomingInbox = ref(false)
+const incomingUnreadCount = ref(0)
+let unsubscribeIncomingUnread: (() => void) | null = null
+
+const incomingUnreadBadge = computed(() => {
+  const count = incomingUnreadCount.value
+  if (count <= 0) return ''
+  return count > 99 ? '99+' : String(count)
+})
+
+const incomingInboxTitle = computed(() => {
+  const count = incomingUnreadCount.value
+  if (count <= 0) {
+    return t('app.incomingMessagesInbox', 'Incoming messages')
+  }
+  return t(
+    'app.incomingMessagesInboxCount',
+    '{count} new incoming messages',
+    { count },
+  )
+})
 
 /** SF-style: fill/highlight the star when this page is already favorited. */
 const currentFavoriteLink = computed(() => {
@@ -175,6 +205,10 @@ function openSetup(): void {
   void router.push('/setup')
 }
 
+function openIncomingMessages(): void {
+  void router.push(incomingMessageUnreadListPath())
+}
+
 function openProfile(): void {
   const id = userId.value?.trim()
   if (!id) return
@@ -274,22 +308,33 @@ onMounted(async () => {
   void reload()
   // Region label must load with the header — selector lives in a lazy Popover.
   void loadCurrentLocationLabel()
+  unsubscribeIncomingUnread = subscribeIncomingMessageUnreadCount((count) => {
+    incomingUnreadCount.value = count
+  })
   try {
     const [user, setupAccess] = await Promise.all([
       currentUser(),
       getEffectiveSetupAccess(),
+      ensureEntityPermissions().then(() => undefined),
     ])
     userId.value = user.id
     const hasDisplayName = Boolean(user.label) && user.label !== user.id
     userName.value = hasDisplayName ? user.label : t('navigation.account', 'Account')
     userSubtitle.value = user.roleName || ''
     canOpenSetup.value = setupAccess.canOpenSetup
+    showIncomingInbox.value = canReadEntity(INCOMING_MESSAGE_ENTITY)
   } catch {
     userId.value = null
     userName.value = ''
     userSubtitle.value = ''
     canOpenSetup.value = false
+    showIncomingInbox.value = false
   }
+})
+
+onUnmounted(() => {
+  unsubscribeIncomingUnread?.()
+  unsubscribeIncomingUnread = null
 })
 
 defineExpose({ reload })
@@ -350,6 +395,41 @@ defineExpose({ reload })
     <div class="app-top-bar__spacer" />
 
     <div class="app-top-bar__actions">
+      <div
+        v-if="showIncomingInbox"
+        class="app-top-bar__inbox"
+      >
+        <OverlayBadge
+          v-if="incomingUnreadBadge"
+          :value="incomingUnreadBadge"
+          severity="danger"
+        >
+          <Button
+            type="button"
+            icon="pi pi-inbox"
+            text
+            rounded
+            severity="secondary"
+            class="app-top-bar__icon-btn"
+            :aria-label="incomingInboxTitle"
+            :title="incomingInboxTitle"
+            @click="openIncomingMessages"
+          />
+        </OverlayBadge>
+        <Button
+          v-else
+          type="button"
+          icon="pi pi-inbox"
+          text
+          rounded
+          severity="secondary"
+          class="app-top-bar__icon-btn"
+          :aria-label="incomingInboxTitle"
+          :title="incomingInboxTitle"
+          @click="openIncomingMessages"
+        />
+      </div>
+
       <div class="app-top-bar__favorites-control">
         <Button
           type="button"
@@ -639,6 +719,12 @@ defineExpose({ reload })
 .app-top-bar__icon-btn {
   height: 2.15rem;
   width: 2.15rem;
+}
+
+.app-top-bar__inbox {
+  align-items: center;
+  display: inline-flex;
+  margin-right: 0.15rem;
 }
 
 .app-top-bar__favorites-control {

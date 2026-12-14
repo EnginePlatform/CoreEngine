@@ -53,20 +53,21 @@ export async function createRegistryEntityViaGraphQL(
 }
 
 const DELETE_ENTITY = /* GraphQL */ `
-  mutation DeleteRegistryEntity($entity: String!) {
-    deleteRegistryEntity(entity: $entity)
+  mutation DeleteRegistryEntity($entity: String!, $dropPhysical: Boolean) {
+    deleteRegistryEntity(entity: $entity, dropPhysical: $dropPhysical)
   }
 `
 
 export async function deleteRegistryEntityViaGraphQL(
   entity: string,
+  dropPhysical = true,
 ): Promise<boolean> {
   if (!featureFlags.schemaFromGraphQL) {
     refuseLegacyFallback('deleteRegistryEntityViaGraphQL')
   }
   const data = await graphqlRequest<{ deleteRegistryEntity: boolean }>(
     DELETE_ENTITY,
-    { entity },
+    { entity, dropPhysical },
   )
   return Boolean(data.deleteRegistryEntity)
 }

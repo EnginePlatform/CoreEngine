@@ -221,7 +221,11 @@ function publicRateLimit(ctx: GraphQlAuthContext | undefined, bucket: string, li
 }
 
 /** Org settings every user's UI needs (locale/company header, upload limits); others are admin-only. */
-const USER_READABLE_ORG_SETTING_KEYS = new Set(['company_profile', 'files_upload'])
+const USER_READABLE_ORG_SETTING_KEYS = new Set([
+  'company_profile',
+  'files_upload',
+  'ops.maintenance',
+])
 const NON_ADMIN_USER_LIST_LIMIT = 50
 
 type LabelTranslation = { language?: string; label?: string }
@@ -2118,18 +2122,21 @@ export const resolvers = {
 
     deleteRegistryEntity: async (
       _: unknown,
-      args: { entity: string },
+      args: { entity: string; dropPhysical?: boolean | null },
       ctx: GraphQlAuthContext,
     ) => {
       const me = await requireAdminAccess(ctx)
       const entityApiName = String(args.entity || '').trim()
       if (!entityApiName) throw new Error('entity is required')
-      const ok = await deleteRegistryEntity(entityApiName)
+      const dropPhysical = args.dropPhysical !== false
+      const ok = await deleteRegistryEntity(entityApiName, { dropPhysical })
       await recordConfigAudit(me, {
         action: 'DELETE',
         resourceType: 'entity',
         resourceKey: entityApiName,
-        summary: `Soft-deleted entity ${entityApiName}`,
+        summary: dropPhysical
+          ? `Deleted entity ${entityApiName} (registry + physical table)`
+          : `Soft-deleted entity ${entityApiName} (registry only)`,
       })
       return ok
     },
@@ -2684,6 +2691,7 @@ export const resolvers = {
         entity: string
         field: string
         applyDdl?: boolean | null
+        dropPhysical?: boolean | null
       },
       ctx: GraphQlAuthContext,
     ) => {
@@ -2693,14 +2701,18 @@ export const resolvers = {
       if (!entityApiName || !fieldApiName) {
         throw new Error('entity and field are required')
       }
+      const dropPhysical = args.dropPhysical !== false
       const ok = await deleteRegistryField(entityApiName, fieldApiName, {
         applyDdl: Boolean(args.applyDdl),
+        dropPhysical,
       })
       await recordConfigAudit(me, {
         action: 'DELETE',
         resourceType: 'field',
         resourceKey: `${entityApiName}.${fieldApiName}`,
-        summary: `Deleted field ${entityApiName}.${fieldApiName}`,
+        summary: dropPhysical
+          ? `Deleted field ${entityApiName}.${fieldApiName} (registry + physical column)`
+          : `Deleted field ${entityApiName}.${fieldApiName} (registry only)`,
       })
       return ok
     },
@@ -2735,7 +2747,20 @@ export const resolvers = {
       const me = await requireAdminAccess(ctx)
       const key = String(args.key || '').trim()
       const beforeValue = await getOrgSetting(key)
-      await upsertOrgSetting(key, args.value ?? null)
+      if (key === 'ops.maintenance') {
+        const { setMaintenanceState, normalizeMaintenanceState } = await import(
+          '../services/maintenanceMode.js'
+        )
+        const normalized = normalizeMaintenanceState(args.value ?? null)
+        await setMaintenanceState({
+          enabled: normalized.enabled,
+          freezeWrites: normalized.freezeWrites,
+          message: normalized.message,
+          updatedBy: me.id,
+        })
+      } else {
+        await upsertOrgSetting(key, args.value ?? null)
+      }
       await recordConfigAudit(me, {
         action: beforeValue == null ? 'CREATE' : 'UPDATE',
         resourceType: 'org_setting',

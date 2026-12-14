@@ -55,8 +55,13 @@ import {
   treeTableSummary,
   sectionLabel,
 } from '@/core/fieldHelpers'
-import { getCachedRelations } from '@/modules/entities/services/collectionSchema'
 import {
+  fetchCollectionDisplayTemplate,
+  fetchFieldDisplayTemplate,
+  getCachedRelations,
+} from '@/modules/entities/services/collectionSchema'
+import {
+  findM2MRelation,
   formatM2MDisplayValue,
   m2mJunctionFieldName,
 } from '@/modules/entities/utils/m2mSchema'
@@ -172,6 +177,8 @@ const visibleFields = computed(() =>
 
 /** Junction FK field name per M2M layout field (related side). */
 const m2mJunctionByField = ref<Record<string, string | null>>({})
+/** Related-collection Display Template per M2M layout field. */
+const m2mTemplateByField = ref<Record<string, string | undefined>>({})
 
 watch(
   () =>
@@ -185,6 +192,7 @@ watch(
   ([entity, fieldKey]) => {
     if (!entity || !fieldKey) {
       m2mJunctionByField.value = {}
+      m2mTemplateByField.value = {}
       return
     }
     void hydrateM2MJunctionFields(entity)
@@ -196,17 +204,34 @@ async function hydrateM2MJunctionFields(entity: string): Promise<void> {
   const m2mFields = visibleFields.value.filter(isM2MMultiSelectField)
   if (!m2mFields.length) {
     m2mJunctionByField.value = {}
+    m2mTemplateByField.value = {}
     return
   }
   try {
     const relations = (await getCachedRelations()) as RelationDefinition[]
     const next: Record<string, string | null> = {}
-    for (const field of m2mFields) {
-      next[field.field] = m2mJunctionFieldName(entity, field.field, relations)
-    }
+    const templates: Record<string, string | undefined> = {}
+    await Promise.all(
+      m2mFields.map(async (field) => {
+        next[field.field] = m2mJunctionFieldName(entity, field.field, relations)
+        const fromLayout = field.relatedCollection?.trim() || ''
+        const relation = findM2MRelation(entity, field.field, relations)
+        const relatedCollection =
+          fromLayout || relation?.related_collection?.trim() || ''
+        const [fieldTemplate, collectionTemplate] = await Promise.all([
+          fetchFieldDisplayTemplate(entity, field.field),
+          relatedCollection
+            ? fetchCollectionDisplayTemplate(relatedCollection)
+            : Promise.resolve(undefined),
+        ])
+        templates[field.field] = fieldTemplate || collectionTemplate
+      }),
+    )
     m2mJunctionByField.value = next
+    m2mTemplateByField.value = templates
   } catch {
     m2mJunctionByField.value = {}
+    m2mTemplateByField.value = {}
   }
 }
 
@@ -214,6 +239,7 @@ function m2mDisplayValue(field: LayoutFieldMetadata): string {
   return formatM2MDisplayValue(
     props.modelValue[field.field],
     m2mJunctionByField.value[field.field] ?? null,
+    m2mTemplateByField.value[field.field],
   )
 }
 

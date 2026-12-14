@@ -15,11 +15,14 @@ import {
   createMcpCredential,
   fetchMcpCredentials,
   fetchMcpPendingActions,
+  fetchMcpSettings,
+  patchMcpSettings,
   rejectMcpPendingAction,
   revokeMcpCredential,
   type McpCredentialDto,
   type McpCredentialScope,
   type McpPendingActionDto,
+  type McpSettingsDto,
 } from '@/core/graphql/mcpCredentialsApi'
 import { useTranslation } from '@/core/translation'
 import SetupPageHeader from '../components/setup/SetupPageHeader.vue'
@@ -30,11 +33,13 @@ const toast = useToast()
 
 const loading = ref(false)
 const saving = ref(false)
+const savingSettings = ref(false)
 const decidingId = ref<string | null>(null)
 const isAdmin = ref(false)
 const rows = ref<McpCredentialDto[]>([])
 const pendingRows = ref<McpPendingActionDto[]>([])
 const recentPendingRows = ref<McpPendingActionDto[]>([])
+const settings = ref<McpSettingsDto | null>(null)
 const dialogVisible = ref(false)
 const tokenVisible = ref(false)
 const createdToken = ref('')
@@ -112,13 +117,16 @@ async function load(): Promise<void> {
       rows.value = []
       pendingRows.value = []
       recentPendingRows.value = []
+      settings.value = null
       return
     }
-    const [credentials, pending, recent] = await Promise.all([
+    const [nextSettings, credentials, pending, recent] = await Promise.all([
+      fetchMcpSettings(),
       fetchMcpCredentials(),
       fetchMcpPendingActions({ status: 'pending' }),
       fetchMcpPendingActions({ status: null }),
     ])
+    settings.value = nextSettings
     rows.value = credentials
     pendingRows.value = pending
     recentPendingRows.value = recent
@@ -128,6 +136,44 @@ async function load(): Promise<void> {
     showError(err, t('setup.mcp.loadError', 'Failed to load MCP credentials'))
   } finally {
     loading.value = false
+  }
+}
+
+async function toggleHttpEnabled(value: boolean): Promise<void> {
+  savingSettings.value = true
+  try {
+    settings.value = await patchMcpSettings({ httpEnabled: value })
+    toast.add({
+      severity: 'success',
+      summary: t('common.success', 'Success'),
+      detail: value
+        ? t('setup.mcp.httpEnabledOn', 'MCP HTTP endpoint enabled.')
+        : t('setup.mcp.httpEnabledOff', 'MCP HTTP endpoint disabled.'),
+      life: 3000,
+    })
+  } catch (err) {
+    showError(err, t('setup.mcp.settingsError', 'Failed to update MCP settings'))
+  } finally {
+    savingSettings.value = false
+  }
+}
+
+async function toggleSchemaWriteEnabled(value: boolean): Promise<void> {
+  savingSettings.value = true
+  try {
+    settings.value = await patchMcpSettings({ schemaWriteEnabled: value })
+    toast.add({
+      severity: 'success',
+      summary: t('common.success', 'Success'),
+      detail: value
+        ? t('setup.mcp.schemaWriteOn', 'MCP schema/layout writes enabled.')
+        : t('setup.mcp.schemaWriteOff', 'MCP schema/layout writes disabled.'),
+      life: 3000,
+    })
+  } catch (err) {
+    showError(err, t('setup.mcp.settingsError', 'Failed to update MCP settings'))
+  } finally {
+    savingSettings.value = false
   }
 }
 
@@ -385,6 +431,57 @@ onMounted(() => {
     </div>
 
     <template v-else-if="isAdmin">
+      <section class="mcp-settings mb-4">
+        <h3 class="text-lg mb-2">
+          {{ t('setup.mcp.settingsHeading', 'Server') }}
+        </h3>
+        <p class="text-color-secondary mb-3">
+          {{
+            t(
+              'setup.mcp.settingsHint',
+              'Enable the Streamable HTTP endpoint for Cursor/Claude. Takes effect immediately — no BFF restart.',
+            )
+          }}
+        </p>
+        <div class="flex flex-column gap-3">
+          <div class="flex align-items-center justify-content-between gap-3 flex-wrap">
+            <div>
+              <div class="font-medium">
+                {{ t('setup.mcp.httpEnabled', 'MCP HTTP endpoint') }}
+              </div>
+              <div v-if="settings?.endpoint" class="text-color-secondary text-sm mono">
+                {{ settings.endpoint }}
+              </div>
+            </div>
+            <ToggleSwitch
+              :model-value="Boolean(settings?.httpEnabled)"
+              :disabled="savingSettings || !settings"
+              @update:model-value="toggleHttpEnabled"
+            />
+          </div>
+          <div class="flex align-items-center justify-content-between gap-3 flex-wrap">
+            <div>
+              <div class="font-medium">
+                {{ t('setup.mcp.schemaWriteEnabled', 'Allow schema / layout write tools') }}
+              </div>
+              <div class="text-color-secondary text-sm">
+                {{
+                  t(
+                    'setup.mcp.schemaWriteHint',
+                    'Still queues for human approval. Requires schema scope on the credential.',
+                  )
+                }}
+              </div>
+            </div>
+            <ToggleSwitch
+              :model-value="Boolean(settings?.schemaWriteEnabled)"
+              :disabled="savingSettings || !settings"
+              @update:model-value="toggleSchemaWriteEnabled"
+            />
+          </div>
+        </div>
+      </section>
+
       <h3 class="text-lg mb-2">
         {{ t('setup.mcp.pendingHeading', 'Pending approvals') }}
       </h3>

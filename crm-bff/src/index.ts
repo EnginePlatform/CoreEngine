@@ -75,6 +75,10 @@ import { registerMcpCredentialsApi } from './rest/mcpCredentialsApi.js'
 import { registerMcpPendingActionsApi } from './rest/mcpPendingActionsApi.js'
 import { registerEnginesApi } from './rest/enginesApi.js'
 import { registerSnapshotApi } from './rest/snapshotApi.js'
+import {
+  assertMaintenanceAllowsWrites,
+  getMaintenanceState,
+} from './services/maintenanceMode.js'
 import { healthBody } from './snapshot/environment.js'
 import { describePlatformMail } from './mail/platformMail.js'
 
@@ -275,7 +279,12 @@ app.route({
 
 app.get('/health', async () => {
   const result = await pool.query('SELECT 1 AS ok')
-  return healthBody(result.rows[0]?.ok === 1)
+  const maintenance = await getMaintenanceState()
+  return healthBody(result.rows[0]?.ok === 1, process.env, {
+    enabled: maintenance.enabled,
+    freezeWrites: maintenance.freezeWrites,
+    message: maintenance.message,
+  })
 })
 
 /** request.ip honours X-Forwarded-For only from proxies allowed by TRUST_PROXY. */
@@ -651,6 +660,19 @@ function sendSafeHttpError(
   status = 502,
 ) {
   const message = error instanceof Error ? error.message : fallback
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : ''
+  const statusCode =
+    error && typeof error === 'object' && 'statusCode' in error
+      ? Number((error as { statusCode?: unknown }).statusCode)
+      : NaN
+  if (code === 'MAINTENANCE_MODE' || code === 'MAINTENANCE_WRITES_FROZEN') {
+    return reply
+      .status(Number.isFinite(statusCode) ? statusCode : 503)
+      .send({ error: message, code })
+  }
   if (
     /permission denied|authentication required|password change required/i.test(
       message,
@@ -670,6 +692,7 @@ app.post('/files', async (request, reply) => {
   let me
   try {
     me = await requireAuthenticatedUser(authContextFromFastify(request))
+    await assertMaintenanceAllowsWrites()
   } catch (error) {
     return sendSafeHttpError(reply, request, error, 'Upload failed')
   }
@@ -711,6 +734,7 @@ app.patch<{
 }>('/files/:id', async (request, reply) => {
   try {
     const me = await requireAuthenticatedUser(authContextFromFastify(request))
+    await assertMaintenanceAllowsWrites()
     await assertFileWritable(me, request.params.id)
     const data = await updateFileRecord(request.params.id, request.body ?? {})
     return reply.send(data)
@@ -728,6 +752,7 @@ app.post<{
 }>('/files/:id/link', async (request, reply) => {
   try {
     const me = await requireAuthenticatedUser(authContextFromFastify(request))
+    await assertMaintenanceAllowsWrites()
     const parentCollection = String(request.body?.parent_collection || '').trim()
     const parentRecordId = String(request.body?.parent_record_id || '').trim()
     if (!parentCollection || !parentRecordId) {
@@ -756,6 +781,7 @@ app.delete<{
 }>('/files/:id', async (request, reply) => {
   try {
     const me = await requireAuthenticatedUser(authContextFromFastify(request))
+    await assertMaintenanceAllowsWrites()
     const parentCollection = String(request.query.parent_collection || '').trim()
     const parentRecordId = String(request.query.parent_record_id || '').trim()
     if (parentCollection && parentRecordId) {

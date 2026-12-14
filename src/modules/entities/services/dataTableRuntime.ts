@@ -34,6 +34,7 @@ import { translateCollection, translateField } from '@/core/translation'
 import { resolveRecordKey } from '@/core/utils/object'
 import { findRelationForField, normalizeSpecial } from '../utils/fieldMapper'
 import {
+  findM2MRelation,
   formatM2MDisplayValue,
   isFieldM2M,
   m2mJunctionFieldName,
@@ -132,6 +133,7 @@ interface PreparedDataTableContext {
   resolvedPaths: ResolvedDataTableFieldPath[]
   m2oMetadata: M2OMetadata
   m2mJunctionByField: Map<string, string>
+  m2mTemplatesByField: Map<string, string>
   choiceLabels: Map<string, Map<string, string>>
   requestFields: string[]
   dateFormats: Map<string, string>
@@ -177,6 +179,7 @@ export async function fetchDataTableRuntime(
     dateFormats,
     m2oMetadata,
     m2mJunctionByField,
+    m2mTemplatesByField,
     choiceLabels,
     resolvedPaths,
     formulas,
@@ -261,6 +264,7 @@ export async function fetchDataTableRuntime(
         dateFormats,
         resolvedPaths,
         m2mJunctionByField,
+        m2mTemplatesByField,
       )
     })
 
@@ -388,14 +392,15 @@ export function getM2OMetadata(
   return { templates, collections }
 }
 
-/** M2M alias fields on the list: junction FK name for expand + label render. */
+/** M2M alias fields on the list: junction FK name + related collection for labels. */
 export function getM2MMetadata(
   collection: string,
   columnKeys: string[],
   fields: FieldDefinition[],
   relations: RelationDefinition[],
-): Map<string, string> {
+): { junctionByField: Map<string, string>; collections: Map<string, string> } {
   const junctionByField = new Map<string, string>()
+  const collections = new Map<string, string>()
 
   for (const fieldName of columnKeys) {
     if (isNestedFieldPath(fieldName)) continue
@@ -406,9 +411,38 @@ export function getM2MMetadata(
     if (!junctionField) continue
     junctionByField.set(field.field, junctionField)
     if (fieldName !== field.field) junctionByField.set(fieldName, junctionField)
+    const relation = findM2MRelation(collection, field.field, relations)
+    const related =
+      relation?.related_collection?.trim() ||
+      relation?.meta?.many_collection?.trim() ||
+      ''
+    if (related) {
+      collections.set(field.field, related)
+      if (fieldName !== field.field) collections.set(fieldName, related)
+    }
   }
 
-  return junctionByField
+  return { junctionByField, collections }
+}
+
+async function resolveM2MDisplayTemplates(metadata: {
+  junctionByField: Map<string, string>
+  collections: Map<string, string>
+}): Promise<Map<string, string>> {
+  const templates = new Map<string, string>()
+  const relatedCollections = [...new Set(metadata.collections.values())]
+  const templatesByCollection = new Map<string, string>()
+  await Promise.all(
+    relatedCollections.map(async (collection) => {
+      const template = await fetchCollectionDisplayTemplate(collection)
+      if (template) templatesByCollection.set(collection, template)
+    }),
+  )
+  for (const [field, relatedCollection] of metadata.collections) {
+    const template = templatesByCollection.get(relatedCollection)
+    if (template) templates.set(field, template)
+  }
+  return templates
 }
 
 async function applyRelatedCollectionDisplayTemplates(
@@ -484,6 +518,7 @@ export function renderDataTableRowValues(
   _dateFormats: Map<string, string> = new Map(),
   resolvedPaths: ResolvedDataTableFieldPath[] = [],
   m2mJunctionByField: Map<string, string> = new Map(),
+  m2mTemplatesByField: Map<string, string> = new Map(),
 ): Record<string, unknown> {
   const rendered = { ...row }
 
@@ -518,7 +553,11 @@ export function renderDataTableRowValues(
 
   for (const [field, junctionField] of m2mJunctionByField) {
     const rowKey = resolveRecordKey(row, field) ?? field
-    const label = formatM2MDisplayValue(row[rowKey], junctionField)
+    const label = formatM2MDisplayValue(
+      row[rowKey],
+      junctionField,
+      m2mTemplatesByField.get(field) ?? m2mTemplatesByField.get(rowKey),
+    )
     rendered[field] = label === '-' ? null : label
     if (rowKey !== field) rendered[rowKey] = rendered[field]
   }
@@ -594,12 +633,13 @@ async function prepareDataTableContext(
     relatedFieldsByCollection,
   )
   const m2oMetadata = getM2OMetadata(options.collection, columnKeys, fields, relations)
-  const m2mJunctionByField = getM2MMetadata(
+  const m2mMetadata = getM2MMetadata(
     options.collection,
     columnKeys,
     fields,
     relations,
   )
+  const m2mJunctionByField = m2mMetadata.junctionByField
   // M2M columns keep relatedCollection off the grid so cells are not linked as M2O.
   for (const column of columns) {
     if (m2mJunctionByField.has(column.field)) {
@@ -607,6 +647,7 @@ async function prepareDataTableContext(
     }
   }
   await applyRelatedCollectionDisplayTemplates(m2oMetadata, columns)
+  const m2mTemplatesByField = await resolveM2MDisplayTemplates(m2mMetadata)
   const choiceLabels = await getChoiceLabels(resolvedPaths)
   const extraFields = ['id', ...(parentRelation ? [parentRelation.field] : [])]
   if (hasDeletedField(fields)) {
@@ -663,6 +704,7 @@ async function prepareDataTableContext(
     resolvedPaths,
     m2oMetadata,
     m2mJunctionByField,
+    m2mTemplatesByField,
     choiceLabels,
     requestFields,
     dateFormats,

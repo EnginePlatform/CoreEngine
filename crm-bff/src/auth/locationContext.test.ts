@@ -8,6 +8,8 @@ vi.mock('../db/pool.js', () => ({
 import { query } from '../db/pool.js'
 import {
   applyLocationContext,
+  resolveActiveHomeLocationId,
+  resolveCreateLocationStamp,
   resolveLocationScope,
 } from './locationContext.js'
 
@@ -96,5 +98,50 @@ describe('regionContext', () => {
       locationId: 'home',
     })
     expect(queryMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('create stamp uses scoped home location', async () => {
+    queryMock.mockResolvedValueOnce([{ id: 'home' }] as never)
+    await expect(
+      resolveCreateLocationStamp(me({ id: 'u1', locationId: 'home' }), null),
+    ).resolves.toBe('home')
+  })
+
+  it('create stamp for all-locations prefers client, then Default', async () => {
+    await expect(
+      resolveCreateLocationStamp(
+        me({ id: 'a1', accessAllLocations: true }),
+        'loc-client',
+      ),
+    ).resolves.toBe('loc-client')
+
+    queryMock
+      .mockResolvedValueOnce([{ id: 'loc-default' }] as never) // Default by name
+    await expect(
+      resolveCreateLocationStamp(
+        me({ id: 'a1', accessAllLocations: true, locationId: null }),
+        null,
+      ),
+    ).resolves.toBe('loc-default')
+  })
+
+  it('create stamp for all-locations uses assigned owner home before Default', async () => {
+    queryMock
+      .mockResolvedValueOnce([{ location_id: 'milan' }] as never) // app_users home
+      .mockResolvedValueOnce([{ id: 'milan' }] as never) // location active
+    await expect(
+      resolveCreateLocationStamp(
+        me({ id: 'integration', accessAllLocations: true, locationId: null }),
+        null,
+        { assignedOwnerId: 'sales-1' },
+      ),
+    ).resolves.toBe('milan')
+  })
+
+  it('resolveActiveHomeLocationId returns null for inactive home', async () => {
+    queryMock
+      .mockResolvedValueOnce([{ location_id: 'stale' }] as never)
+      .mockResolvedValueOnce([] as never)
+    await expect(resolveActiveHomeLocationId('sales-1')).resolves.toBeNull()
   })
 })

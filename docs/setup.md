@@ -3,7 +3,7 @@
 Quick try-out is in the root [`README.md`](../README.md). This page covers full Docker, local npm, environment variables, scripts, and CI.
 
 **Support:** community best-effort, no SLA — [`SUPPORT.md`](../SUPPORT.md).  
-**Upgrades:** [`upgrading.md`](./upgrading.md). **Backups:** [`backup-restore.md`](./backup-restore.md).  
+**Upgrades:** [`upgrading.md`](./upgrading.md). **Backups:** [`backup-restore.md`](./backup-restore.md) (Setup → **Maintenance** + EngineConsole Data Maintenance).  
 **Security:** [`security.md`](./security.md). **OIDC:** [`oidc-sso.md`](./oidc-sso.md).
 
 ## Quick start — lightweight (recommended try-out)

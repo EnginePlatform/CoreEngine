@@ -801,6 +801,7 @@
       "icon": "pi pi-inbox",
       "group": "Sales",
       "displayTemplate": "{{name}}",
+      "retireFields": ["status"],
       "fields": [
         {
           "apiName": "subject",
@@ -821,22 +822,12 @@
           }
         },
         {
-          "apiName": "status",
-          "label": "Status",
-          "type": "STRING",
-          "interface": "select-dropdown",
+          "apiName": "is_new",
+          "label": "Is New",
+          "type": "BOOLEAN",
+          "interface": "boolean",
           "options": {
-            "choices": [
-              {
-                "text": "New",
-                "value": "new"
-              },
-              {
-                "text": "Read",
-                "value": "read"
-              }
-            ],
-            "default": "new"
+            "default": true
           }
         },
         {
@@ -936,17 +927,17 @@
         "automations": [
           {
             "id": "incoming_message_mark_read_on_open",
-            "name": "Mark read on open",
+            "name": "Clear Is New on open",
             "enabled": true,
             "sort": 10,
             "triggers": ["open"],
             "logic": "and",
             "conditions": [
-              { "field": "status", "operator": "_eq", "value": "new" }
+              { "field": "is_new", "operator": "_eq", "value": true }
             ],
             "requireChanged": [],
             "setFields": {
-              "status": "read"
+              "is_new": false
             },
             "actions": []
           }

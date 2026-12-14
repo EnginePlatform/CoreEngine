@@ -44,9 +44,11 @@ import {
   applyO2MNestedWrites,
   peelO2MAliasFields,
 } from './o2mNestedWrite.js'
+import { assertMaintenanceAllowsWrites } from '../../services/maintenanceMode.js'
 import { applyFormulasOnWrite, stripRollupWrites } from '../../computed/applyFormulas.js'
 import { sanitizeHtmlFieldWrites } from '../../computed/sanitizeHtmlFields.js'
 import { assertStringFieldLengths } from '../../computed/assertStringFieldLengths.js'
+import { assertNumericFieldBounds } from '../../computed/assertNumericFieldBounds.js'
 import { assertAppointmentTimeOrder } from '../../computed/assertAppointmentTimeOrder.js'
 import { assertListOffsetAllowed } from '../../rest/listQueryPolicy.js'
 import {
@@ -90,7 +92,7 @@ import {
   readRecordLocationId,
   ROW_LOCATION_FIELD,
 } from '../../services/rowLevelSecurity.js'
-import { resolveLocationScope } from '../../auth/locationContext.js'
+import { resolveCreateLocationStamp } from '../../auth/locationContext.js'
 import {
   assertInheritOwnerParentImmutable,
   resolveEffectiveCreateOwnerId,
@@ -223,25 +225,23 @@ async function stripClientRegionField(
   return next
 }
 
-/** Stamp / validate region_id on create for region-scoped entities. */
+/** Stamp / validate location_id on create for location-scoped entities. */
 async function resolveCreateRegionId(
   entityApiName: string,
   me: MeUser | null | undefined,
   data: Record<string, unknown>,
+  assignedOwnerId?: string | null,
 ): Promise<string | null> {
   if (!(await entityHasLocationField(entityApiName))) return null
-  const scope = await resolveLocationScope(me)
-  if (scope.mode === 'scoped' && scope.locationId) return scope.locationId
-  if (scope.mode === 'all') {
-    const fromClient = readRecordLocationId(data)
-    if (!fromClient) {
-      throw new Error(
-        `Permission denied: create on ${entityApiName} (region_id required)`,
-      )
-    }
-    return fromClient
-  }
-  throw new Error(`Permission denied: create on ${entityApiName}`)
+  const stamped = await resolveCreateLocationStamp(
+    me,
+    readRecordLocationId(data),
+    { assignedOwnerId },
+  )
+  if (stamped) return stamped
+  throw new Error(
+    `Permission denied: create on ${entityApiName} (location_id required)`,
+  )
 }
 
 /**
@@ -1212,6 +1212,7 @@ export async function createRecord(
   fields: string[] | null | undefined,
   options: RecordWriteOptions,
 ): Promise<Record<string, unknown>> {
+  await assertMaintenanceAllowsWrites()
   if (isUsersAssetCollection(entity)) {
     throw new Error(
       'Create users via Setup → Users (records API cannot create login users)',
@@ -1246,13 +1247,34 @@ export async function createRecord(
   const withFormulas = await applyFormulasOnWrite(apiName, withDefaults, null)
   const autoNumberFields = await loadAutoNumberFields(apiName)
   const maxAttempts = autoNumberFields.length > 0 ? 5 : 1
+
+  // Resolve owner + location before Auto Number so location-scoped entities
+  // allocate per-location sequences and {LOC} can use the location code.
+  const ownerStampId = recordOwnerStampId(options)
+  const auditStampId = recordAuditStampId(options)
+  const ownerUserId = await resolveEffectiveCreateOwnerId(
+    apiName,
+    withFormulas,
+    options.access,
+    ownerStampId,
+    requestedOwnerId,
+  )
+  // When Modify-all assigns owner_id (inbox create), stamp the owner's home
+  // location so location-scoped recipients can read their own rows.
   const stampRegionId = isSystemRecordAccess(options.access)
     ? readRecordLocationId(withoutClientRegion)
-    : await resolveCreateRegionId(apiName, createMe, withoutClientRegion)
+    : await resolveCreateRegionId(
+        apiName,
+        createMe,
+        withoutClientRegion,
+        requestedOwnerId ? ownerUserId : null,
+      )
 
   let lastError: unknown = null
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const withAutoNumbers = await applyAutoNumbersOnCreate(apiName, withFormulas)
+    const withAutoNumbers = await applyAutoNumbersOnCreate(apiName, withFormulas, {
+      locationId: stampRegionId,
+    })
     const automationResult = await applyRecordAutomations(
       apiName,
       withAutoNumbers,
@@ -1260,20 +1282,10 @@ export async function createRecord(
       'create',
     )
     await assertStringFieldLengths(apiName, automationResult.patch)
+    await assertNumericFieldBounds(apiName, automationResult.patch)
     assertAppointmentTimeOrder(apiName, automationResult.patch)
     const m2a = await peelM2AAliasFields(apiName, automationResult.patch)
     const o2m = await peelO2MAliasFields(apiName, m2a.parentData)
-    // Under View-as-role: owner uses sample `me.id`; Created By uses real
-    // `actorUserId` so System fields match the Activity log.
-    const ownerStampId = recordOwnerStampId(options)
-    const auditStampId = recordAuditStampId(options)
-    const ownerUserId = await resolveEffectiveCreateOwnerId(
-      apiName,
-      o2m.parentData,
-      options.access,
-      ownerStampId,
-      requestedOwnerId,
-    )
     const parentData = await stampAuditUsers(
       apiName,
       o2m.parentData,
@@ -1336,6 +1348,7 @@ export async function updateRecord(
   fields: string[] | null | undefined,
   options: RecordWriteOptions,
 ): Promise<Record<string, unknown>> {
+  await assertMaintenanceAllowsWrites()
   if (isUsersAssetCollection(entity)) {
     // Defense in depth: users profile writes need update ACL (self or admin),
     // not only field-sensitivity checks inside assertWriteAllowed.
@@ -1415,6 +1428,7 @@ export async function updateRecord(
     'update',
   )
   await assertStringFieldLengths(apiName, automationResult.patch)
+  await assertNumericFieldBounds(apiName, automationResult.patch)
   // Merge existing times so a partial patch still validates the resulting range.
   assertAppointmentTimeOrder(apiName, {
     starts_at:
@@ -1572,6 +1586,7 @@ export async function softDeleteRecord(
   visited: Set<string> = new Set(),
   options: RecordWriteOptions = { access: SYSTEM_RECORD_ACCESS },
 ): Promise<Record<string, unknown>> {
+  await assertMaintenanceAllowsWrites()
   if (isUsersAssetCollection(entity)) {
     throw new Error(
       'Deactivate users via Setup → Users (records API cannot archive login users)',
@@ -1684,6 +1699,7 @@ export async function restoreRecord(
   visited: Set<string> = new Set(),
   access: RecordAccess = SYSTEM_RECORD_ACCESS,
 ): Promise<Record<string, unknown>> {
+  await assertMaintenanceAllowsWrites()
   if (isUsersAssetCollection(entity)) {
     throw new Error(
       'Reactivate users via Setup → Users (records API cannot restore login users)',
@@ -1744,6 +1760,7 @@ export async function hardDeleteRecord(
   id: string,
   access: RecordAccess = SYSTEM_RECORD_ACCESS,
 ): Promise<boolean> {
+  await assertMaintenanceAllowsWrites()
   if (isUsersAssetCollection(entity)) {
     throw new Error(
       'Delete users via Setup → Users (records API cannot hard-delete login users)',

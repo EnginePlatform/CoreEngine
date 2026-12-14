@@ -23,6 +23,8 @@ export type DdlActionType =
   | 'ENSURE_SCHEMA'
   | 'CREATE_TABLE'
   | 'ADD_COLUMN'
+  | 'DROP_COLUMN'
+  | 'DROP_TABLE'
   | 'COERCE_FK_TEXT'
   | 'COERCE_COLUMN_TYPE'
   | 'CREATE_INDEX'
@@ -605,7 +607,12 @@ function buildCreateTableSql(
   promoted: CrmPromotedField[],
   schema: string,
   table: string,
-  envelope: { includeStatus: boolean; includeDeleted: boolean; includeActive: boolean },
+  envelope: {
+    includeStatus: boolean
+    includeDeleted: boolean
+    includeArchived: boolean
+    includeActive: boolean
+  },
 ): string {
   const relation = crmQualifiedTable({ schema, table }, entityApiName)
   const cols = [
@@ -613,6 +620,9 @@ function buildCreateTableSql(
     ...(envelope.includeStatus ? [`status text NOT NULL DEFAULT 'published'`] : []),
     ...(envelope.includeDeleted
       ? ['is_deleted boolean NOT NULL DEFAULT false']
+      : []),
+    ...(envelope.includeArchived
+      ? ['is_archived boolean NOT NULL DEFAULT false']
       : []),
     ...(envelope.includeActive ? ['is_active boolean NOT NULL DEFAULT true'] : []),
     `data jsonb NOT NULL DEFAULT '{}'::jsonb`,
@@ -778,7 +788,12 @@ function planEnvelopeColumns(
   schema: string,
   table: string,
   byName: Map<string, string>,
-  envelope: { includeStatus: boolean; includeDeleted: boolean; includeActive: boolean },
+  envelope: {
+    includeStatus: boolean
+    includeDeleted: boolean
+    includeArchived: boolean
+    includeActive: boolean
+  },
 ): DdlAction[] {
   const relation = crmQualifiedTable({ schema, table }, entityApiName)
   const specs: Array<{ name: string; ddl: string; include: boolean }> = [
@@ -802,6 +817,11 @@ function planEnvelopeColumns(
       name: 'is_deleted',
       ddl: 'boolean NOT NULL DEFAULT false',
       include: envelope.includeDeleted,
+    },
+    {
+      name: 'is_archived',
+      ddl: 'boolean NOT NULL DEFAULT false',
+      include: envelope.includeArchived,
     },
     {
       name: 'is_active',
@@ -838,7 +858,11 @@ export function planStandardIndexes(
   schema: string,
   table: string,
   existingIndexes: Set<string> | null,
-  options?: { hasStatusColumn?: boolean; hasDeletedColumn?: boolean },
+  options?: {
+    hasStatusColumn?: boolean
+    hasDeletedColumn?: boolean
+    hasArchivedColumn?: boolean
+  },
 ): DdlAction[] {
   const relation = crmQualifiedTable({ schema, table }, entityApiName)
   const actions: DdlAction[] = []
@@ -855,7 +879,7 @@ export function planStandardIndexes(
     })
   }
 
-  const pushEnvelopeIndex = (column: 'status' | 'is_deleted') => {
+  const pushEnvelopeIndex = (column: 'status' | 'is_deleted' | 'is_archived') => {
     const idxName = locationScoped
       ? `${prefix}_loc_${column}_idx`
       : `${prefix}_${column}_idx`
@@ -868,6 +892,7 @@ export function planStandardIndexes(
   }
   if (options?.hasStatusColumn) pushEnvelopeIndex('status')
   if (options?.hasDeletedColumn) pushEnvelopeIndex('is_deleted')
+  if (options?.hasArchivedColumn) pushEnvelopeIndex('is_archived')
   const updatedIdx = `${sanitizeIdentPart(entityApiName)}_updated_idx`
   pushIndex(
     updatedIdx,
@@ -1052,6 +1077,7 @@ export async function planEntityDdlSync(
   const envelopeFlags = {
     includeStatus: await entityHasRegistryField(entityApiName, 'status'),
     includeDeleted: await entityHasRegistryField(entityApiName, 'is_deleted'),
+    includeArchived: await entityHasRegistryField(entityApiName, 'is_archived'),
     includeActive: await entityHasRegistryField(entityApiName, 'is_active'),
   }
 
@@ -1068,6 +1094,7 @@ export async function planEntityDdlSync(
       ...planStandardIndexes(entityApiName, promoted, schema, table, null, {
         hasStatusColumn: envelopeFlags.includeStatus,
         hasDeletedColumn: envelopeFlags.includeDeleted,
+        hasArchivedColumn: envelopeFlags.includeArchived,
       }),
     )
     // New table: stamp sensitivity comments for every promoted column.
@@ -1089,6 +1116,7 @@ export async function planEntityDdlSync(
       ...promoted.map((field) => field.apiName),
       ...(envelopeFlags.includeStatus ? ['status'] : []),
       ...(envelopeFlags.includeDeleted ? ['is_deleted'] : []),
+      ...(envelopeFlags.includeArchived ? ['is_archived'] : []),
       ...(envelopeFlags.includeActive ? ['is_active'] : []),
     ])
     actions.push(
@@ -1119,6 +1147,9 @@ export async function planEntityDdlSync(
   const hasDeletedColumn =
     byName.has('is_deleted') ||
     envelope.some((action) => action.fieldApiName === 'is_deleted')
+  const hasArchivedColumn =
+    byName.has('is_archived') ||
+    envelope.some((action) => action.fieldApiName === 'is_archived')
   const existingIndexes = await listIndexNames(schema, table)
   const triggerName = `trg_${sanitizeIdentPart(entityApiName)}_updated_at`
   const hasTrigger = await triggerExists(schema, table, triggerName)
@@ -1179,6 +1210,7 @@ export async function planEntityDdlSync(
     ...planStandardIndexes(entityApiName, promoted, schema, table, existingIndexes, {
       hasStatusColumn,
       hasDeletedColumn,
+      hasArchivedColumn,
     }),
   )
 
@@ -1219,6 +1251,39 @@ export async function planEntityDdlSync(
   )
 
   return actions
+}
+
+/** Plan DROP COLUMN IF EXISTS for a typed table (or public.app_users). */
+export function planDropColumn(params: {
+  entityApiName: string
+  schema: string
+  table: string
+  column: string
+}): DdlAction {
+  const relation = `${quoteIdent(params.schema)}.${quoteIdent(params.table)}`
+  const column = quoteIdent(params.column)
+  return {
+    type: 'DROP_COLUMN',
+    entityApiName: params.entityApiName,
+    fieldApiName: params.column,
+    sql: `ALTER TABLE ${relation} DROP COLUMN IF EXISTS ${column}`,
+    message: `Drop column ${params.schema}.${params.table}.${params.column}`,
+  }
+}
+
+/** Plan DROP TABLE IF EXISTS … CASCADE for a typed crm_schema table. */
+export function planDropTable(params: {
+  entityApiName: string
+  schema: string
+  table: string
+}): DdlAction {
+  const relation = `${quoteIdent(params.schema)}.${quoteIdent(params.table)}`
+  return {
+    type: 'DROP_TABLE',
+    entityApiName: params.entityApiName,
+    sql: `DROP TABLE IF EXISTS ${relation} CASCADE`,
+    message: `Drop table ${params.schema}.${params.table}`,
+  }
 }
 
 /** Apply planned DDL actions. Skips comment-only `-- skip` SQL. */

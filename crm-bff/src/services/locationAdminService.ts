@@ -3,6 +3,8 @@ import { query } from '../db/pool.js'
 import { clearRowLevelSecurityCache } from './rowLevelSecurity.js'
 
 export interface AppLocationProfile {
+  /** Short Auto Number prefix ({LOC}), e.g. ML for Milan. */
+  code: string | null
   address: Record<string, unknown> | null
   logo: string | null
   /** Catalog region id (crm_schema.region / record id). */
@@ -33,6 +35,7 @@ interface AppLocationRow {
   id: string
   name: string
   is_active: boolean
+  code: string | null
   address: unknown
   logo: string | null
   region: string | null
@@ -41,8 +44,11 @@ interface AppLocationRow {
   note: string | null
 }
 
-const LOCATION_COLUMNS_SQL = `r.id::text AS id, r.name, r.is_active, r.address,
-       r.logo::text AS logo, r.region::text AS region, r.phone, r.email, r.note`
+const LOCATION_COLUMNS_SQL = `r.id::text AS id, r.name, r.is_active, r.code,
+       r.address, r.logo::text AS logo, r.region::text AS region, r.phone, r.email, r.note`
+
+const LOCATION_CODE_MAX = 16
+const LOCATION_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -54,6 +60,22 @@ function normalizeText(value: unknown): string | null {
   if (value === undefined || value === null) return null
   const text = String(value).trim()
   return text || null
+}
+
+/** Uppercase short code for Auto Number {LOC}; empty clears. */
+function normalizeLocationCode(value: unknown): string | null {
+  const text = normalizeText(value)
+  if (!text) return null
+  const code = text.toUpperCase()
+  if (code.length > LOCATION_CODE_MAX) {
+    throw new Error(`Location code must be at most ${LOCATION_CODE_MAX} characters`)
+  }
+  if (!LOCATION_CODE_PATTERN.test(code)) {
+    throw new Error(
+      'Location code must start with a letter or digit (A–Z, 0–9, _, -)',
+    )
+  }
+  return code
 }
 
 function normalizeEmail(value: unknown): string | null {
@@ -122,6 +144,7 @@ function asAddress(value: unknown): Record<string, unknown> | null {
 
 function mapProfile(row: AppLocationRow): AppLocationProfile {
   return {
+    code: row.code || null,
     address: asAddress(row.address),
     logo: row.logo || null,
     region: row.region || null,
@@ -144,6 +167,22 @@ async function assertLocationNameAvailable(
     exceptLocationId ? [name, exceptLocationId] : [name],
   )
   if (rows[0]) throw new Error(`Location name already in use: ${name}`)
+}
+
+async function assertLocationCodeAvailable(
+  code: string | null,
+  exceptLocationId?: string,
+): Promise<void> {
+  if (!code) return
+  const rows = await query<{ id: string }>(
+    exceptLocationId
+      ? `SELECT id::text AS id FROM public.app_locations
+         WHERE lower(code) = lower($1) AND id <> $2::uuid LIMIT 1`
+      : `SELECT id::text AS id FROM public.app_locations
+         WHERE lower(code) = lower($1) LIMIT 1`,
+    exceptLocationId ? [code, exceptLocationId] : [code],
+  )
+  if (rows[0]) throw new Error(`Location code already in use: ${code}`)
 }
 
 export async function listAppLocationsAdmin(): Promise<AppLocationAdmin[]> {
@@ -171,17 +210,20 @@ export async function createAppLocation(
   const name = normalizeName(input.name)
   if (!name) throw new Error('Location name is required')
   await assertLocationNameAvailable(name)
+  const code = normalizeLocationCode(input.code)
+  await assertLocationCodeAvailable(code)
   const id = randomUUID()
   const isActive = input.isActive !== false
   const address = normalizeAddress(input.address)
   await query(
     `INSERT INTO public.app_locations
-       (id, name, is_active, address, logo, region, phone, email, note)
-     VALUES ($1::uuid, $2, $3, $4::jsonb, $5::uuid, $6::uuid, $7, $8, $9)`,
+       (id, name, is_active, code, address, logo, region, phone, email, note)
+     VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6::uuid, $7::uuid, $8, $9, $10)`,
     [
       id,
       name,
       isActive,
+      code,
       address ? JSON.stringify(address) : null,
       normalizeFileId(input.logo),
       normalizeCatalogRegionId(input.region),
@@ -224,6 +266,12 @@ export async function updateAppLocation(
       ? Boolean(input.isActive)
       : Boolean(current.is_active)
 
+  const nextCode =
+    input.code !== undefined
+      ? normalizeLocationCode(input.code)
+      : currentProfile.code
+  await assertLocationCodeAvailable(nextCode, locationId)
+
   const nextAddress =
     input.address !== undefined
       ? normalizeAddress(input.address)
@@ -231,13 +279,14 @@ export async function updateAppLocation(
 
   await query(
     `UPDATE public.app_locations
-     SET name = $2, is_active = $3, address = $4::jsonb, logo = $5::uuid,
-         region = $6::uuid, phone = $7, email = $8, note = $9, updated_at = now()
+     SET name = $2, is_active = $3, code = $4, address = $5::jsonb, logo = $6::uuid,
+         region = $7::uuid, phone = $8, email = $9, note = $10, updated_at = now()
      WHERE id = $1::uuid`,
     [
       locationId,
       nextName,
       nextActive,
+      nextCode,
       nextAddress ? JSON.stringify(nextAddress) : null,
       input.logo !== undefined ? normalizeFileId(input.logo) : currentProfile.logo,
       input.region !== undefined
@@ -290,6 +339,7 @@ export function locationInputFromRecordData(
   if ('is_active' in data) {
     input.isActive = data.is_active == null ? null : Boolean(data.is_active)
   }
+  if ('code' in data) input.code = data.code as string | null
   if ('address' in data) input.address = data.address as AppLocationProfile['address']
   if ('logo' in data) input.logo = data.logo as AppLocationProfile['logo']
   if ('region' in data) input.region = data.region as AppLocationProfile['region']

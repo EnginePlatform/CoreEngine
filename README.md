@@ -66,7 +66,7 @@ chmod +x ./scripts/install-minimal.sh
 ./scripts/install-minimal.sh --domain sales --with-ui
 ```
 
-**What `--domain sales` ships:** platform kernel + Documents pack (Document Templates objects, empty of sample templates) + Sales pack schema, roles (**Sales Rep** / **Sales Manager** / **Pricing Manager**), layouts, and demo data — accounts & contacts, opportunities (with line items), catalog (item groups / items / price groups / item prices), a sample campaign with promotions, and a few inbox messages. No quote rows in the seed. Use `--domain none` for kernel + Documents only.
+**What `--domain sales` ships:** platform kernel + Documents pack (Document Templates objects, empty of sample templates) + Sales pack schema, roles (**Sales Rep** / **Sales Manager** / **Pricing Manager**), layouts, and demo data — accounts & contacts, opportunities (with line items), catalog (item groups / items / price groups / item prices), a sample campaign with promotions, Message outbox + Incoming message inbox (`is_new`), and a few inbox messages. No quote rows in the seed. Messaging runbook: [`supabase/domains/sales/README.md`](supabase/domains/sales/README.md). Use `--domain none` for kernel + Documents only.
 
 - BFF: http://localhost:4000/health — UI (with `--with-ui`): http://localhost:8080  
 - Login: `admin@example.com` (password printed by provision)
@@ -117,7 +117,7 @@ npm run ui             # http://127.0.0.1:4100
 | [`docs/activepieces/README.md`](docs/activepieces/README.md) | Activepieces (MIT) — minimal Compose (`restart: always`); headless seed `registry:seed-activepieces-flows` (CE JWT + project variables; no Platform API keys) |
 | [`docs/n8n-bff-flows.md`](docs/n8n-bff-flows.md) | Setup → External Flows + GraphQL write-back (n8n / Activepieces) |
 | [`docs/mcp.md`](docs/mcp.md) | Opt-in BFF MCP: `ce_mcp_…` (default read), which writes need approval, prompt-injection warning, FLS, HTTPS, in-process rate limit |
-| [`docs/engines.md`](docs/engines.md) | Optional Engines (Schedule / Archive / Environment); Setup → Engines catalog |
+| [`docs/engines.md`](docs/engines.md) | Optional Engines (Schedule / Archive / Environment); ops in EngineConsole |
 | [`docs/environment-snapshot.md`](docs/environment-snapshot.md) | EnvironmentEngine: BFF snapshot API, `APP_ENV=sandbox`, sibling `CoreEngine-env` (seed / diff / config-only deploy) |
 | [`docs/booking-connector.md`](docs/booking-connector.md) | ScheduleEngine `/api/v1/booking/*` — enable, region stamp, **limitations** (trusted hub, advisory lock, caps) |
 | [`docs/upgrading.md`](docs/upgrading.md) | Pull → migrate → rebuild; Regions Default backfill + admin all-regions grant; region profile / composite indexes |
@@ -132,5 +132,5 @@ npm run ui             # http://127.0.0.1:4100
 **External Flows:** [`docs/n8n-bff-flows.md`](docs/n8n-bff-flows.md) · SSRF / secret key rotation in [`docs/security.md`](docs/security.md).  
 **MCP:** [`docs/mcp.md`](docs/mcp.md) (built-in server, off by default, same permissions as the UI).  
 **Backend security audit:** `npm run audit:backend` ([`scripts/audit-backend.mjs`](scripts/audit-backend.mjs), allowlists in [`audit-backend.config.json`](audit-backend.config.json); CI job on every PR).  
-**Engines:** [`docs/engines.md`](docs/engines.md) · Setup → Engines.  
+**Engines:** [`docs/engines.md`](docs/engines.md) · ops in EngineConsole.  
 **EnvironmentEngine:** [`docs/environment-snapshot.md`](docs/environment-snapshot.md) · sibling [`CoreEngine-env`](../CoreEngine-env) (`npm run ui`).
