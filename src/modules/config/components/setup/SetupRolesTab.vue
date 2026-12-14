@@ -39,6 +39,7 @@ type PermissionFlag =
   | 'canExport'
   | 'canViewAll'
   | 'canModifyAll'
+  | 'canViewAllLocations'
 
 interface PermissionMatrixRow {
   entityApiName: string
@@ -52,6 +53,7 @@ interface PermissionMatrixRow {
   canExport: boolean
   canViewAll: boolean
   canModifyAll: boolean
+  canViewAllLocations: boolean
   maxReadSensitivity: number
   maxEditSensitivity: number
 }
@@ -123,6 +125,7 @@ function buildMatrix(
       canExport: Boolean(granted?.canExport),
       canViewAll: Boolean(granted?.canViewAll || granted?.canModifyAll),
       canModifyAll: Boolean(granted?.canModifyAll),
+      canViewAllLocations: Boolean(granted?.canViewAllLocations),
       maxReadSensitivity: clampSensitivity(granted?.maxReadSensitivity),
       maxEditSensitivity: clampSensitivity(granted?.maxEditSensitivity),
     }
@@ -132,6 +135,11 @@ function buildMatrix(
 function setModifyAll(row: PermissionMatrixRow, value: boolean): void {
   row.canModifyAll = value
   if (value) row.canViewAll = true
+}
+
+function setViewAllLocations(row: PermissionMatrixRow, value: boolean): void {
+  row.canViewAllLocations = value
+  if (value) row.canRead = true
 }
 
 function setReadSensitivity(row: PermissionMatrixRow, value: number): void {
@@ -181,6 +189,7 @@ function openCreate(): void {
     row.canExport = true
     row.canViewAll = false
     row.canModifyAll = false
+    row.canViewAllLocations = false
   }
   dialogVisible.value = true
 }
@@ -213,9 +222,10 @@ function setAll(action: 'all' | 'none' | 'read'): void {
       row.canDelete = true
       row.canImport = true
       row.canExport = true
-      // View/Modify All stay off — managers opt in per object for owner RLS.
+      // View/Modify All / All locations stay off — managers opt in per object.
       row.canViewAll = false
       row.canModifyAll = false
+      row.canViewAllLocations = false
     } else if (action === 'none') {
       row.canCreate = false
       row.canRead = false
@@ -225,6 +235,7 @@ function setAll(action: 'all' | 'none' | 'read'): void {
       row.canExport = false
       row.canViewAll = false
       row.canModifyAll = false
+      row.canViewAllLocations = false
       row.maxReadSensitivity = SENSITIVITY_NONE
       row.maxEditSensitivity = SENSITIVITY_NONE
     } else {
@@ -236,6 +247,7 @@ function setAll(action: 'all' | 'none' | 'read'): void {
       row.canExport = false
       row.canViewAll = false
       row.canModifyAll = false
+      row.canViewAllLocations = false
       row.maxEditSensitivity = SENSITIVITY_NONE
     }
   }
@@ -256,10 +268,15 @@ function toggleColumn(flag: PermissionFlag): void {
   for (const row of filteredMatrix.value) {
     if (flag === 'canModifyAll') {
       setModifyAll(row, enable)
+    } else if (flag === 'canViewAllLocations') {
+      setViewAllLocations(row, enable)
     } else {
       row[flag] = enable
       if (flag === 'canViewAll' && !enable) {
         row.canModifyAll = false
+      }
+      if (flag === 'canRead' && !enable) {
+        row.canViewAllLocations = false
       }
     }
   }
@@ -298,6 +315,7 @@ async function save(): Promise<void> {
           canExport: row.canExport,
           canViewAll: row.canModifyAll || row.canViewAll,
           canModifyAll: row.canModifyAll,
+          canViewAllLocations: row.canViewAllLocations,
           maxReadSensitivity: row.maxReadSensitivity,
           maxEditSensitivity: Math.min(row.maxEditSensitivity, row.maxReadSensitivity),
         })),
@@ -662,8 +680,14 @@ onMounted(() => {
               </template>
               <template #body="{ data }">
                 <Checkbox
-                  v-model="data.canRead"
+                  :model-value="data.canRead"
                   binary
+                  @update:model-value="
+                    (v: boolean) => {
+                      data.canRead = Boolean(v)
+                      if (!v) data.canViewAllLocations = false
+                    }
+                  "
                 />
               </template>
             </Column>
@@ -820,6 +844,35 @@ onMounted(() => {
                   :model-value="data.canModifyAll"
                   binary
                   @update:model-value="setModifyAll(data, Boolean($event))"
+                />
+              </template>
+            </Column>
+            <Column style="width: 7.5rem; text-align: center">
+              <template #header>
+                <button
+                  type="button"
+                  class="setup-roles-col-toggle"
+                  v-tooltip.bottom="
+                    t(
+                      'setup.roles.canViewAllLocationsHint',
+                      'Read rows from every location on this object (not only home location). Still needs Read. Does not allow create/update/delete outside home location. Independent of View all and Access all locations.',
+                    )
+                  "
+                  @click="toggleColumn('canViewAllLocations')"
+                >
+                  <Checkbox
+                    :model-value="columnAllEnabled('canViewAllLocations')"
+                    binary
+                    readonly
+                  />
+                  <span>{{ t('setup.roles.canViewAllLocations', 'All locations') }}</span>
+                </button>
+              </template>
+              <template #body="{ data }">
+                <Checkbox
+                  :model-value="data.canViewAllLocations"
+                  binary
+                  @update:model-value="setViewAllLocations(data, Boolean($event))"
                 />
               </template>
             </Column>

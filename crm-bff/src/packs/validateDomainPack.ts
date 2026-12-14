@@ -198,7 +198,11 @@ export function validateDomainPack(input: unknown): PackValidationResult {
       if (!String(role.name ?? '').trim()) {
         push(errors, 'error', `${path}.name`, 'role name is required')
       }
-      for (const key of ['canViewAllOn', 'canModifyAllOn'] as const) {
+      for (const key of [
+        'canViewAllOn',
+        'canModifyAllOn',
+        'canViewAllLocationsOn',
+      ] as const) {
         const list = role[key]
         if (list == null) continue
         if (!Array.isArray(list)) {

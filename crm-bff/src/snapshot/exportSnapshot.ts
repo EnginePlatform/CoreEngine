@@ -68,12 +68,14 @@ async function exportRoles(): Promise<ConfigSnapshot['roles']> {
     can_export: boolean
     can_view_all: boolean
     can_modify_all: boolean
+    can_view_all_locations: boolean
     max_read_sensitivity: number | null
     max_edit_sensitivity: number | null
   }>(
     `SELECT role_id::text AS role_id, entity_api_name,
             can_create, can_read, can_update, can_delete,
             can_import, can_export, can_view_all, can_modify_all,
+            COALESCE(can_view_all_locations, false) AS can_view_all_locations,
             max_read_sensitivity, max_edit_sensitivity
      FROM public.role_permissions
      ORDER BY entity_api_name`,
@@ -82,16 +84,18 @@ async function exportRoles(): Promise<ConfigSnapshot['roles']> {
   for (const row of perms) {
     const list = byRole.get(row.role_id) ?? []
     const canModifyAll = Boolean(row.can_modify_all)
+    const canViewAllLocations = Boolean(row.can_view_all_locations)
     list.push({
       entityApiName: row.entity_api_name,
       canCreate: Boolean(row.can_create),
-      canRead: Boolean(row.can_read),
+      canRead: Boolean(row.can_read) || canViewAllLocations,
       canUpdate: Boolean(row.can_update),
       canDelete: Boolean(row.can_delete),
       canImport: Boolean(row.can_import),
       canExport: Boolean(row.can_export),
       canViewAll: canModifyAll || Boolean(row.can_view_all),
       canModifyAll,
+      canViewAllLocations,
       maxReadSensitivity: Number(row.max_read_sensitivity ?? 0),
       maxEditSensitivity: Number(row.max_edit_sensitivity ?? 0),
     })

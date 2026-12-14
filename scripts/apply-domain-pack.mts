@@ -166,6 +166,8 @@ interface PackRole {
   canViewAllOn?: string[]
   /** After full_pack seed, set can_modify_all (implies view all) on these api_names. */
   canModifyAllOn?: string[]
+  /** After full_pack seed, set can_view_all_locations (read-only cross-site) on these api_names. */
+  canViewAllLocationsOn?: string[]
 }
 
 interface PackLayout {
@@ -713,14 +715,20 @@ for (const role of rolesDoc.roles ?? []) {
   if (role.permissions === 'full_pack' || role.permissions == null) {
     await seedFullPermissionsForRole(roleId)
   }
-  if (role.canViewAllOn?.length || role.canModifyAllOn?.length) {
+  if (
+    role.canViewAllOn?.length ||
+    role.canModifyAllOn?.length ||
+    role.canViewAllLocationsOn?.length
+  ) {
     await setRoleOwnerBypassOnEntities(roleId, {
       canViewAllOn: role.canViewAllOn,
       canModifyAllOn: role.canModifyAllOn,
+      canViewAllLocationsOn: role.canViewAllLocationsOn,
     })
     console.log(
       `    owner bypass: viewAll=${(role.canViewAllOn ?? []).join(',') || '-'} ` +
-        `modifyAll=${(role.canModifyAllOn ?? []).join(',') || '-'}`,
+        `modifyAll=${(role.canModifyAllOn ?? []).join(',') || '-'} ` +
+        `viewAllLocations=${(role.canViewAllLocationsOn ?? []).join(',') || '-'}`,
     )
   }
 }

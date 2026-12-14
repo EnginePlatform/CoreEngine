@@ -14,6 +14,7 @@ export interface EntityPermissionFlags {
   canExport: boolean
   canViewAll: boolean
   canModifyAll: boolean
+  canViewAllLocations: boolean
 }
 
 /**
@@ -42,6 +43,7 @@ const READ_ONLY_ACCESS: EntityPermissionFlags = {
   canExport: false,
   canViewAll: false,
   canModifyAll: false,
+  canViewAllLocations: false,
 }
 
 const FULL_ACCESS: EntityPermissionFlags = {
@@ -53,6 +55,7 @@ const FULL_ACCESS: EntityPermissionFlags = {
   canExport: true,
   canViewAll: true,
   canModifyAll: true,
+  canViewAllLocations: true,
 }
 
 const NO_ACCESS: EntityPermissionFlags = {
@@ -64,6 +67,7 @@ const NO_ACCESS: EntityPermissionFlags = {
   canExport: false,
   canViewAll: false,
   canModifyAll: false,
+  canViewAllLocations: false,
 }
 
 let cache: Map<string, EntityPermissionFlags> | null = null
@@ -93,6 +97,7 @@ function applyPermissionRows(rows: EntityPermissionDto[]): void {
       canExport: Boolean(row.canExport),
       canViewAll: Boolean(row.canViewAll),
       canModifyAll: Boolean(row.canModifyAll),
+      canViewAllLocations: Boolean(row.canViewAllLocations),
     })
   }
   cache = next
@@ -257,6 +262,12 @@ export function canModifyAllEntity(collection: string | null | undefined): boole
   return getEntityPermission(collection).canModifyAll
 }
 
+export function canViewAllLocationsEntity(
+  collection: string | null | undefined,
+): boolean {
+  return getEntityPermission(collection).canViewAllLocations
+}
+
 /**
  * Reactive CRUD flags for a collection. Loads the role matrix once and refreshes
  * when the collection changes or the permission cache is cleared.
@@ -303,6 +314,7 @@ export function useEntityPermissions(
     canExport: computed(() => flags.value.canExport),
     canViewAll: computed(() => flags.value.canViewAll),
     canModifyAll: computed(() => flags.value.canModifyAll),
+    canViewAllLocations: computed(() => flags.value.canViewAllLocations),
     refresh,
   }
 }

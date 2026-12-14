@@ -2515,6 +2515,7 @@ export const resolvers = {
           canExport: boolean
           canViewAll?: boolean | null
           canModifyAll?: boolean | null
+          canViewAllLocations?: boolean | null
           maxReadSensitivity?: number | null
           maxEditSensitivity?: number | null
         }>

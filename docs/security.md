@@ -12,7 +12,7 @@ Vulnerability reporting: [`SECURITY.md`](../SECURITY.md). Support: [`SUPPORT.md`
 | **Object ACL** | May this role Create / Read / Update / Delete / Import / Export this object? | Setup → Roles | BFF `assertEntityPermission` |
 | **Field sensitivity** | Which columns may this role see or edit? | Setup → Fields + Roles (Sensitive read/edit) | BFF FLS redaction / write deny |
 | **Owner row security** | Which **rows** may this user reach? | Setup → Entity parameters + Roles View all / Modify all; optional same-role / **Teams** peer **read** | BFF owner / `resolveReadPeerOwnerIds` filters |
-| **Location scope** | Which **sites** may this user reach? | Setup → Locations + Users home `location_id` / **Access all locations** | BFF `resolveLocationScope` (fail closed; no request header) |
+| **Location scope** | Which **sites** may this user reach? | Setup → Locations + Users home `location_id` / **Access all locations**; optional role **All locations** (read-only, per object) | BFF `resolveLocationScope` + role `canViewAllLocations` (fail closed; no request header) |
 | **Layouts / nav** | What does the UI show? | Role Block / Record / list layouts, nav apps | UX only (on top of the layers above) |
 
 ## Common SMB patterns
@@ -40,7 +40,7 @@ Vulnerability reporting: [`SECURITY.md`](../SECURITY.md). Support: [`SUPPORT.md`
 ## Object-level ACL
 
 - Per-role Create / Read / Update / Delete / Import / Export — **enforced by the BFF**. Without Read, the object is unreachable even if a layout or nav item points at it.
-- Setup → Roles also grants optional **View all** / **Modify all** per object (only meaningful when owner row security is on).
+- Setup → Roles also grants optional **View all** / **Modify all** per object (only meaningful when owner row security is on), and **All locations** (read-only cross-site on location-scoped objects; independent of owner View all).
 - **Setup / registry** mutations require **admin** (`requireAdminAccess`), with one deliberate delegation: **`upsertLayoutSetting` / `deleteLayoutSetting`** allow non-admins who have **`canAuthorReports`** to edit **report** layouts (`groupKey=report`, `subGroup=full`) for **their own role** only (`authorizeLayoutSettingUpsert` / `authorizeLayoutSettingDelete`). All other layout groups and every other Setup mutation stay admin-only. Successful changes append to **`config_audits`** (GraphQL `configAudits`) — entities, fields, roles, permissions, users, layouts, **automations**, **org settings**.
 
 ## Field-level security (sensitivity)
@@ -96,7 +96,7 @@ Keep Confidential data on objects with tight object ACL / owner RLS. Config hist
 | **Object ACL** | Per-role CRUD matrix. Missing Read blocks the object on API paths. |
 | **Field tiers** | Sensitivity `0` / `1` / `2` + per-role max read/edit. Production refuses to start if sensitivity columns are missing. |
 | **Owner row security** | Opt-in `owner_id` + optional read-share / same-role / **Teams peer read** (`resolveReadPeerOwnerIds`). Managers: View all / Modify all. Bulk leaver transfer + inherit-owner cascade. Update/delete stay owner-only unless View/Modify all. |
-| **Locations** | System `location_id` stamped/filtered from verified identity (`app_users.location_id` / audited `access_all_locations`; fail closed). Independent of Owner RLS. Omitted when Setup **Share between locations** / document objects. Not the legacy `rowLevelFilterByUserRegion` pack flag. |
+| **Locations** | System `location_id` stamped/filtered from verified identity (`app_users.location_id` / audited `access_all_locations`; fail closed). Role **All locations** (`canViewAllLocations`) = read-only cross-site per object. Empty/null row Location = shared globally. Independent of Owner RLS. Omitted when Setup **Share between locations** / document objects. See [`locations.md`](./locations.md). |
 | **Static backend audit** | `npm run audit:backend` ([`scripts/audit-backend.mjs`](../scripts/audit-backend.mjs)) checks GraphQL/REST guards, known FLS leak paths, and common lints. Allowlists: [`audit-backend.config.json`](../audit-backend.config.json). Runs in CI (`backend-audit` job). Heuristic safety net — not a penetration test. |
 | **Document render** | Worker thread + hard kill on timeout; V8 heap/stack `resourceLimits`; `DOC_RENDER_*` caps. Uses published `@docengine/pdf-renderer`. Default CI: `crm-bff` `npm run test:docengine-render` with `DOCENGINE_REAL_RENDER=1` (real PDF/HTML vs lockfile pin; stubs only via opt-in `workflow_dispatch`). |
 | **Hasura / Directus** | Optional record backends — keep admin consoles / secrets off public networks. Clients talk to the BFF only. Directus: nested/dotted filters through owner-secured related objects are refused (no related-row owner filter). Prefer Supabase/Hasura when owner RLS + relation filters are required. |

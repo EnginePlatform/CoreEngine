@@ -917,7 +917,7 @@ const messages = {
     },
     roles: {
       title: 'Ролі',
-      hint: 'Групи користувачів з CRUD, Import / Export, чутливістю полів і опційними View All / Modify All для owner row security.',
+      hint: 'Групи користувачів з CRUD, Import / Export, чутливістю полів, опційними View All / Modify All для owner row security і All locations для міжлокаційного читання.',
       new: 'Нова роль',
       edit: 'Редагувати роль',
       loading: 'Завантаження ролей...',
@@ -951,6 +951,9 @@ const messages = {
       canModifyAll: 'Modify all',
       canModifyAllHint:
         'Редагувати або видаляти будь-який рядок на об’єктах з Owner row security. Включає View all. Потрібні Update / Delete.',
+      canViewAllLocations: 'All locations',
+      canViewAllLocationsHint:
+        'Читати рядки з усіх локацій на цьому об’єкті (не лише домашня). Потрібен Read. Не дозволяє create/update/delete поза домашньою локацією. Незалежно від View all і Access all locations.',
       sensitiveRead: 'Читання чутливих',
       sensitiveReadHint:
         'Найвищий рівень чутливості полів, який ця роль бачить в об’єкті. Поля вище цього рівня API ніколи не повертає.',

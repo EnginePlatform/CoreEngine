@@ -328,6 +328,8 @@ export interface RolePermissionDto {
   canViewAll: boolean
   /** Bypass owner RLS for update/delete (still needs canUpdate/canDelete). */
   canModifyAll: boolean
+  /** Bypass location filter for reads (still needs canRead). */
+  canViewAllLocations: boolean
   /** Highest field sensitivity tier readable (0 none, 1 restricted, 2 confidential). */
   maxReadSensitivity: number
   /** Highest field sensitivity tier editable; never above read. */
@@ -352,6 +354,7 @@ const ROLE_PERMISSIONS_QUERY = /* GraphQL */ `
       canExport
       canViewAll
       canModifyAll
+      canViewAllLocations
       maxReadSensitivity
       maxEditSensitivity
     }
@@ -383,6 +386,7 @@ const REPLACE_ROLE_PERMISSIONS = /* GraphQL */ `
       canExport
       canViewAll
       canModifyAll
+      canViewAllLocations
       maxReadSensitivity
       maxEditSensitivity
     }

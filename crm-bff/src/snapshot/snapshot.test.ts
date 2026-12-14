@@ -98,6 +98,7 @@ describe('permission snapshot', () => {
         canExport: true,
         canViewAll: false,
         canModifyAll: false,
+        canViewAllLocations: false,
         maxReadSensitivity: 1,
         maxEditSensitivity: 0,
       },

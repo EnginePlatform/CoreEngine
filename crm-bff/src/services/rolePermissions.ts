@@ -51,6 +51,12 @@ export interface RolePermissionRow {
    * Still requires can_update / can_delete. Implies canViewAll for RLS.
    */
   canModifyAll: boolean
+  /**
+   * Bypass location filter for **reads** on this entity (still needs can_read).
+   * Independent of owner View all and of user access_all_locations.
+   * Does not allow create/update/delete outside the user’s home location.
+   */
+  canViewAllLocations: boolean
   /** Highest fields.sensitivity tier this role may read (0 = none). */
   maxReadSensitivity: number
   /** Highest fields.sensitivity tier this role may edit; never above read. */
@@ -67,6 +73,7 @@ export interface RolePermissionInput {
   canExport: boolean
   canViewAll?: boolean | null
   canModifyAll?: boolean | null
+  canViewAllLocations?: boolean | null
   maxReadSensitivity?: number | null
   maxEditSensitivity?: number | null
 }
@@ -77,10 +84,17 @@ export type RoleOwnerBypass = {
   modifyAll: boolean
 }
 
+/** Location-scope bypass (read-only) for a role on one entity. */
+export type RoleLocationBypass = {
+  viewAllLocations: boolean
+}
+
+type CachedEntityBypass = RoleOwnerBypass & RoleLocationBypass
+
 const OWNER_BYPASS_CACHE_TTL_MS = 30_000
 const ownerBypassCache = new Map<
   string,
-  { byEntity: Map<string, RoleOwnerBypass>; expiresAt: number }
+  { byEntity: Map<string, CachedEntityBypass>; expiresAt: number }
 >()
 
 export function clearRoleOwnerBypassCache(): void {
@@ -99,6 +113,7 @@ export function fullAccessPermissionRow(entityApiName: string): RolePermissionRo
     canExport: true,
     canViewAll: true,
     canModifyAll: true,
+    canViewAllLocations: true,
     maxReadSensitivity: MAX_SENSITIVITY,
     maxEditSensitivity: MAX_SENSITIVITY,
   }
@@ -136,11 +151,13 @@ export async function listRolePermissions(
     can_export: boolean
     can_view_all: boolean
     can_modify_all: boolean
+    can_view_all_locations: boolean
     max_read_sensitivity: number | null
     max_edit_sensitivity: number | null
   }>(
     `SELECT entity_api_name, can_create, can_read, can_update, can_delete,
             can_import, can_export, can_view_all, can_modify_all,
+            can_view_all_locations,
             max_read_sensitivity, max_edit_sensitivity
      FROM public.role_permissions
      WHERE role_id = $1::uuid
@@ -150,16 +167,18 @@ export async function listRolePermissions(
 
   return rows.map((row) => {
     const canModifyAll = Boolean(row.can_modify_all)
+    const canViewAllLocations = Boolean(row.can_view_all_locations)
     return {
       entityApiName: row.entity_api_name,
       canCreate: Boolean(row.can_create),
-      canRead: Boolean(row.can_read),
+      canRead: Boolean(row.can_read) || canViewAllLocations,
       canUpdate: Boolean(row.can_update),
       canDelete: Boolean(row.can_delete),
       canImport: Boolean(row.can_import),
       canExport: Boolean(row.can_export),
       canViewAll: canModifyAll || Boolean(row.can_view_all),
       canModifyAll,
+      canViewAllLocations,
       maxReadSensitivity: clampSensitivity(row.max_read_sensitivity),
       maxEditSensitivity: clampSensitivity(row.max_edit_sensitivity),
     }
@@ -178,16 +197,18 @@ export async function replaceRolePermissions(
     .map((row) => {
       const maxRead = clampSensitivity(row.maxReadSensitivity)
       const canModifyAll = Boolean(row.canModifyAll)
+      const canViewAllLocations = Boolean(row.canViewAllLocations)
       return {
         entityApiName: String(row.entityApiName || '').trim(),
         canCreate: Boolean(row.canCreate),
-        canRead: Boolean(row.canRead),
+        canRead: Boolean(row.canRead) || canViewAllLocations,
         canUpdate: Boolean(row.canUpdate),
         canDelete: Boolean(row.canDelete),
         canImport: Boolean(row.canImport),
         canExport: Boolean(row.canExport),
         canModifyAll,
         canViewAll: canModifyAll || Boolean(row.canViewAll),
+        canViewAllLocations,
         maxReadSensitivity: maxRead,
         maxEditSensitivity: Math.min(clampSensitivity(row.maxEditSensitivity), maxRead),
       }
@@ -216,16 +237,17 @@ export async function replaceRolePermissions(
         !row.canImport &&
         !row.canExport &&
         !row.canViewAll &&
-        !row.canModifyAll
+        !row.canModifyAll &&
+        !row.canViewAllLocations
       ) {
         continue
       }
       await tx(
         `INSERT INTO public.role_permissions (
            role_id, entity_api_name, can_create, can_read, can_update, can_delete,
-           can_import, can_export, can_view_all, can_modify_all,
+           can_import, can_export, can_view_all, can_modify_all, can_view_all_locations,
            max_read_sensitivity, max_edit_sensitivity
-         ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+         ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           appRoleId,
           row.entityApiName,
@@ -237,6 +259,7 @@ export async function replaceRolePermissions(
           row.canExport,
           row.canViewAll,
           row.canModifyAll,
+          row.canViewAllLocations,
           row.maxReadSensitivity,
           row.maxEditSensitivity,
         ],
@@ -271,14 +294,16 @@ export async function seedFullPermissionsForRole(roleId: string): Promise<void> 
 }
 
 /**
- * After full_pack seed, set View all / Modify all on selected entities
- * (domain packs: Sales Manager sees every rep’s owned rows).
+ * After full_pack seed, set View all / Modify all / View all locations on
+ * selected entities (domain packs: Sales Manager sees every rep’s owned rows;
+ * catalog readers see every site).
  */
 export async function setRoleOwnerBypassOnEntities(
   roleId: string,
   options: {
     canViewAllOn?: string[] | null
     canModifyAllOn?: string[] | null
+    canViewAllLocationsOn?: string[] | null
   },
 ): Promise<void> {
   const appRoleId = await resolveAppRoleId(roleId)
@@ -299,18 +324,30 @@ export async function setRoleOwnerBypassOnEntities(
         .filter(Boolean),
     ]),
   ]
-  if (!viewAll.length && !modifyAll.length) return
+  const viewAllLocations = [
+    ...new Set(
+      (options.canViewAllLocationsOn ?? [])
+        .map((name) => String(name || '').trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ]
+  if (!viewAll.length && !modifyAll.length && !viewAllLocations.length) return
 
-  for (const entityApiName of viewAll) {
+  const entities = [...new Set([...viewAll, ...viewAllLocations])]
+  for (const entityApiName of entities) {
     const canModifyAll = modifyAll.includes(entityApiName)
+    const canViewAll = viewAll.includes(entityApiName) || canModifyAll
+    const canViewAllLocations = viewAllLocations.includes(entityApiName)
     await query(
       `UPDATE public.role_permissions
-       SET can_view_all = true,
-           can_modify_all = $3,
+       SET can_view_all = CASE WHEN $3 THEN true ELSE can_view_all END,
+           can_modify_all = CASE WHEN $4 THEN true ELSE can_modify_all END,
+           can_view_all_locations = CASE WHEN $5 THEN true ELSE can_view_all_locations END,
+           can_read = CASE WHEN $5 THEN true ELSE can_read END,
            updated_at = now()
        WHERE role_id = $1::uuid
          AND entity_api_name = $2`,
-      [appRoleId, entityApiName, canModifyAll],
+      [appRoleId, entityApiName, canViewAll, canModifyAll, canViewAllLocations],
     )
   }
   clearRoleOwnerBypassCache()
@@ -408,6 +445,43 @@ function entityScopeKey(entity: string): string {
     .toLowerCase()
 }
 
+async function loadRoleEntityBypassCache(
+  roleRef: string,
+): Promise<Map<string, CachedEntityBypass>> {
+  const cached = ownerBypassCache.get(roleRef)
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.byEntity
+  }
+
+  const rows = await query<{
+    entity_api_name: string
+    can_view_all: boolean
+    can_modify_all: boolean
+    can_view_all_locations: boolean
+  }>(
+    `SELECT p.entity_api_name, p.can_view_all, p.can_modify_all,
+            COALESCE(p.can_view_all_locations, false) AS can_view_all_locations
+     FROM public.app_roles r
+     JOIN public.role_permissions p ON p.role_id = r.id
+     WHERE r.backend_role_id = $1 OR r.id::text = $1`,
+    [roleRef],
+  )
+  const byEntity = new Map<string, CachedEntityBypass>()
+  for (const row of rows) {
+    const modifyAll = Boolean(row.can_modify_all)
+    byEntity.set(entityScopeKey(row.entity_api_name), {
+      modifyAll,
+      viewAll: modifyAll || Boolean(row.can_view_all),
+      viewAllLocations: Boolean(row.can_view_all_locations),
+    })
+  }
+  ownerBypassCache.set(roleRef, {
+    byEntity,
+    expiresAt: Date.now() + OWNER_BYPASS_CACHE_TTL_MS,
+  })
+  return byEntity
+}
+
 /**
  * View All / Modify All for owner RLS. Admins are handled by callers.
  * Cached briefly per role; cleared when the matrix is saved.
@@ -424,38 +498,40 @@ export async function resolveRoleOwnerBypass(
   const entity = String(entityApiName || '').trim()
   if (!roleRef || !entity) return none
 
-  const cached = ownerBypassCache.get(roleRef)
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.byEntity.get(entityScopeKey(entity)) ?? none
-  }
-
   try {
-    const rows = await query<{
-      entity_api_name: string
-      can_view_all: boolean
-      can_modify_all: boolean
-    }>(
-      `SELECT p.entity_api_name, p.can_view_all, p.can_modify_all
-       FROM public.app_roles r
-       JOIN public.role_permissions p ON p.role_id = r.id
-       WHERE r.backend_role_id = $1 OR r.id::text = $1`,
-      [roleRef],
-    )
-    const byEntity = new Map<string, RoleOwnerBypass>()
-    for (const row of rows) {
-      const modifyAll = Boolean(row.can_modify_all)
-      byEntity.set(entityScopeKey(row.entity_api_name), {
-        modifyAll,
-        viewAll: modifyAll || Boolean(row.can_view_all),
-      })
-    }
-    ownerBypassCache.set(roleRef, {
-      byEntity,
-      expiresAt: Date.now() + OWNER_BYPASS_CACHE_TTL_MS,
-    })
-    return byEntity.get(entityScopeKey(entity)) ?? none
+    const byEntity = await loadRoleEntityBypassCache(roleRef)
+    const row = byEntity.get(entityScopeKey(entity))
+    if (!row) return none
+    return { viewAll: row.viewAll, modifyAll: row.modifyAll }
   } catch (error) {
     // Pre-migration DBs lack the columns — treat as no bypass.
+    if ((error as { code?: string } | null)?.code === '42703') return none
+    throw error
+  }
+}
+
+/**
+ * View all locations (read-only) for location-scoped objects.
+ * Admins are **not** implied — they still need access_all_locations (or this
+ * flag via role preview). Cached with owner bypass; cleared on matrix save.
+ */
+export async function resolveRoleLocationBypass(
+  me: MeUser | null | undefined,
+  entityApiName: string,
+): Promise<RoleLocationBypass> {
+  const none: RoleLocationBypass = { viewAllLocations: false }
+  if (!me?.id) return none
+  // Platform admins use access_all_locations, not this matrix flag.
+  if (me.adminAccess || me.roleAdminAccess) return none
+  const roleRef = String(me.roleId || '').trim()
+  const entity = String(entityApiName || '').trim()
+  if (!roleRef || !entity) return none
+
+  try {
+    const byEntity = await loadRoleEntityBypassCache(roleRef)
+    const row = byEntity.get(entityScopeKey(entity))
+    return { viewAllLocations: Boolean(row?.viewAllLocations) }
+  } catch (error) {
     if ((error as { code?: string } | null)?.code === '42703') return none
     throw error
   }

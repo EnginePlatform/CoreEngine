@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MeUser } from '../adapters/usersAdapter.js'
 
 const resolveRoleOwnerBypass = vi.fn()
+const resolveRoleLocationBypass = vi.fn()
 const loadPromotedFields = vi.fn()
 const resolveLocationScope = vi.fn()
 const resolveRecordsStore = vi.fn()
@@ -14,6 +15,8 @@ const assertReadableQuery = vi.fn()
 
 vi.mock('./rolePermissions.js', () => ({
   resolveRoleOwnerBypass: (...args: unknown[]) => resolveRoleOwnerBypass(...args),
+  resolveRoleLocationBypass: (...args: unknown[]) =>
+    resolveRoleLocationBypass(...args),
   assertMeEntityPermission: (...args: unknown[]) =>
     assertMeEntityPermission(...args),
 }))
@@ -119,6 +122,8 @@ describe('region isolation (region-B vs region-A row)', () => {
       viewAll: false,
       modifyAll: false,
     })
+    resolveRoleLocationBypass.mockReset()
+    resolveRoleLocationBypass.mockResolvedValue({ viewAllLocations: false })
     loadPromotedFields.mockReset()
     loadPromotedFields.mockResolvedValue([{ apiName: ROW_LOCATION_FIELD }])
     resolveLocationScope.mockReset()
@@ -179,18 +184,23 @@ describe('region isolation (region-B vs region-A row)', () => {
     ).rejects.toThrow('Permission denied')
   })
 
-  it('relatedOwnerFilterIfNeeded restricts related hops to region-B', async () => {
+  it('relatedOwnerFilterIfNeeded restricts related hops to region-B (or null)', async () => {
     await expect(relatedOwnerFilterIfNeeded('patient', meB())).resolves.toEqual(
       {
         _and: [
           { [ROW_OWNER_FIELD]: { _eq: 'user-b' } },
-          { [ROW_LOCATION_FIELD]: { _eq: 'reg-b' } },
+          {
+            _or: [
+              { [ROW_LOCATION_FIELD]: { _eq: 'reg-b' } },
+              { [ROW_LOCATION_FIELD]: { _null: true } },
+            ],
+          },
         ],
       },
     )
   })
 
-  it('relatedOwnerSqlIfNeeded ANDs location into EXISTS SQL', async () => {
+  it('relatedOwnerSqlIfNeeded ANDs location (or null) into EXISTS SQL', async () => {
     const frag = await relatedOwnerSqlIfNeeded(
       'patient',
       meB(),
@@ -200,17 +210,26 @@ describe('region isolation (region-B vs region-A row)', () => {
     )
     expect(frag).not.toBeNull()
     expect(frag!.sql).toContain('r.location_id')
+    expect(frag!.sql).toMatch(/IS NULL OR/)
     expect(frag!.params).toContain('reg-b')
   })
 
-  it('applyOwnerFilterIfNeeded (rollups) ANDs location into the child filter', async () => {
+  it('applyOwnerFilterIfNeeded (rollups) ANDs location (or null) into the child filter', async () => {
     const filter = { parent_id: { _eq: 'p1' } }
     await expect(
       applyOwnerFilterIfNeeded('visit', { me: meB() }, filter),
     ).resolves.toEqual({
       _and: [
         {
-          _and: [filter, { [ROW_LOCATION_FIELD]: { _eq: 'reg-b' } }],
+          _and: [
+            filter,
+            {
+              _or: [
+                { [ROW_LOCATION_FIELD]: { _eq: 'reg-b' } },
+                { [ROW_LOCATION_FIELD]: { _null: true } },
+              ],
+            },
+          ],
         },
         { [ROW_OWNER_FIELD]: { _eq: 'user-b' } },
       ],

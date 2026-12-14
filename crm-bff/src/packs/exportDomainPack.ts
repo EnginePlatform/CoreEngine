@@ -347,13 +347,19 @@ export async function exportDomainPack(
       entity_api_name: string
       can_view_all: boolean
       can_modify_all: boolean
+      can_view_all_locations: boolean
     }>(
       `SELECT entity_api_name,
               COALESCE(can_view_all, false) AS can_view_all,
-              COALESCE(can_modify_all, false) AS can_modify_all
+              COALESCE(can_modify_all, false) AS can_modify_all,
+              COALESCE(can_view_all_locations, false) AS can_view_all_locations
        FROM public.role_permissions
        WHERE role_id = $1::uuid
-         AND (COALESCE(can_view_all, false) OR COALESCE(can_modify_all, false))
+         AND (
+           COALESCE(can_view_all, false)
+           OR COALESCE(can_modify_all, false)
+           OR COALESCE(can_view_all_locations, false)
+         )
        ORDER BY entity_api_name`,
       [row.id],
     )
@@ -363,6 +369,9 @@ export async function exportDomainPack(
     const canModifyAllOn = bypassRows
       .filter((r) => r.can_modify_all)
       .map((r) => r.entity_api_name)
+    const canViewAllLocationsOn = bypassRows
+      .filter((r) => r.can_view_all_locations)
+      .map((r) => r.entity_api_name)
     const out: Record<string, unknown> = {
       name: row.name,
       isAdmin: false,
@@ -370,6 +379,9 @@ export async function exportDomainPack(
     }
     if (canViewAllOn.length) out.canViewAllOn = canViewAllOn
     if (canModifyAllOn.length) out.canModifyAllOn = canModifyAllOn
+    if (canViewAllLocationsOn.length) {
+      out.canViewAllLocationsOn = canViewAllLocationsOn
+    }
     roles.push(out)
   }
 

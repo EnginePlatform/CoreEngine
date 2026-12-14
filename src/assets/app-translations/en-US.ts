@@ -946,7 +946,7 @@ const messages = {
     },
     roles: {
       title: 'Roles',
-      hint: 'User groups with object CRUD, Import / Export, field sensitivity, and optional View All / Modify All for owner row security.',
+      hint: 'User groups with object CRUD, Import / Export, field sensitivity, optional View All / Modify All for owner row security, and All locations for cross-site read.',
       new: 'New role',
       edit: 'Edit role',
       loading: 'Loading roles...',
@@ -980,6 +980,9 @@ const messages = {
       canModifyAll: 'Modify all',
       canModifyAllHint:
         'Edit or delete any row on objects with Owner row security. Implies View all. Still needs Update / Delete.',
+      canViewAllLocations: 'All locations',
+      canViewAllLocationsHint:
+        'Read rows from every location on this object (not only home location). Still needs Read. Does not allow create/update/delete outside home location. Independent of View all and Access all locations.',
       sensitiveRead: 'Sensitive read',
       sensitiveReadHint:
         'Highest field sensitivity this role can see on the object. Fields above it are never returned by the API.',

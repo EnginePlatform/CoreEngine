@@ -8,7 +8,10 @@ import {
 } from '../adapters/records/relations.js'
 import { loadPromotedFields } from '../schema/crmStorage.js'
 import { resolveLocationScope } from '../auth/locationContext.js'
-import { resolveRoleOwnerBypass } from './rolePermissions.js'
+import {
+  resolveRoleLocationBypass,
+  resolveRoleOwnerBypass,
+} from './rolePermissions.js'
 import { bumpCacheEpoch, readCacheEpoch } from './cacheEpoch.js'
 
 /**
@@ -31,12 +34,15 @@ import { bumpCacheEpoch, readCacheEpoch } from './cacheEpoch.js'
  * (`rowLevelReadAlsoIfSameTeam`). Union peers in that resolver only —
  * do not add a second filter path in facades.
  *
- * Region (system `region_id` when present) is enforced in the same helpers
+ * Location (system `location_id` when present) is enforced in the same helpers
  * ({@link applyOwnerFilterIfNeeded}, {@link assertOwnerAccessIfNeeded},
  * {@link relatedOwnerFilterIfNeeded}, {@link relatedOwnerSqlIfNeeded}).
  * Scope comes from verified identity only (`resolveLocationScope`).
- * Admins are **not** an implicit all-regions bypass — only
- * `access_all_locations` or SYSTEM skips region filter/assert.
+ * Admins are **not** an implicit all-locations bypass — only
+ * `access_all_locations`, SYSTEM, or role **View all locations** (read-only,
+ * per object) skips location filter/assert on reads.
+ * Null/empty `location_id` means shared with every location (visible to
+ * scoped callers as well as all-locations).
  *
  * Enforcement surface (keep in sync when adding loaders):
  * - Facade: `findManyRecords` / `findOneRecord` / update / delete / `aggregateRecords`
@@ -549,18 +555,33 @@ export function mergeOwnerFilter(
   return { _and: [filter, owner] }
 }
 
-/** AND `region_id = regionId` into a filter (fail-closed when region is required). */
+/**
+ * Scoped location match: home location **or** null `location_id`
+ * (null = shared with all locations).
+ */
+export function locationScopeMatchFilter(
+  locationId: string,
+): Record<string, unknown> {
+  return {
+    _or: [
+      { [ROW_LOCATION_FIELD]: { _eq: locationId } },
+      { [ROW_LOCATION_FIELD]: { _null: true } },
+    ],
+  }
+}
+
+/** AND location scope into a filter (fail-closed when location is required). */
 export function mergeLocationFilter(
   filter: Record<string, unknown> | null | undefined,
   locationId: string,
 ): Record<string, unknown> {
-  const region = { [ROW_LOCATION_FIELD]: { _eq: locationId } }
+  const location = locationScopeMatchFilter(locationId)
   if (!filter || typeof filter !== 'object' || Array.isArray(filter)) {
-    return region
+    return location
   }
   const keys = Object.keys(filter)
-  if (!keys.length) return region
-  return { _and: [filter, region] }
+  if (!keys.length) return location
+  return { _and: [filter, location] }
 }
 
 export async function entityHasLocationField(
@@ -570,9 +591,18 @@ export async function entityHasLocationField(
   return promoted.some((field) => field.apiName === ROW_LOCATION_FIELD)
 }
 
+async function roleBypassesLocationForRead(
+  me: MeUser | null | undefined,
+  entityApiName: string,
+): Promise<boolean> {
+  if (!me) return false
+  return (await resolveRoleLocationBypass(me, entityApiName)).viewAllLocations
+}
+
 /**
- * Region filter from verified identity. Fail closed when deny.
- * Admin is not an implicit all-regions bypass.
+ * Location filter from verified identity. Fail closed when deny.
+ * Admin is not an implicit all-locations bypass. Role View all locations
+ * skips the filter for list/get/aggregate (read) when the user is scoped.
  */
 export async function applyLocationFilterIfNeeded(
   entityApiName: string,
@@ -584,6 +614,12 @@ export async function applyLocationFilterIfNeeded(
   const me = access.me
   const scope = await resolveLocationScope(me)
   if (scope.mode === 'all') return filter
+  if (
+    scope.mode === 'scoped' &&
+    (await roleBypassesLocationForRead(me, entityApiName))
+  ) {
+    return filter
+  }
   if (scope.mode === 'deny' || !scope.locationId) {
     throw new Error(`Permission denied: read on ${entityApiName}`)
   }
@@ -591,8 +627,9 @@ export async function applyLocationFilterIfNeeded(
 }
 
 /**
- * After loading a row by id: enforce region scope for non-system callers.
- * No-op when entity has no region_id or caller has access_all_locations.
+ * After loading a row by id: enforce location scope for non-system callers.
+ * No-op when entity has no location_id, caller has access_all_locations, or
+ * (read only) role View all locations.
  */
 export async function assertLocationAccessIfNeeded(
   entityApiName: string,
@@ -608,6 +645,13 @@ export async function assertLocationAccessIfNeeded(
   }
   const scope = await resolveLocationScope(me)
   if (scope.mode === 'all') return
+  if (
+    action === 'read' &&
+    scope.mode === 'scoped' &&
+    (await roleBypassesLocationForRead(me, entityApiName))
+  ) {
+    return
+  }
   if (scope.mode === 'deny' || !scope.locationId) {
     throw new Error(`Permission denied: ${action} on ${entityApiName}`)
   }
@@ -615,8 +659,10 @@ export async function assertLocationAccessIfNeeded(
 }
 
 /**
- * Related-row region predicate (Directus/Hasura filter shape).
- * null = no region restriction; deny filter when scope is closed.
+ * Related-row location predicate (Directus/Hasura filter shape).
+ * null = no location restriction; deny filter when scope is closed.
+ * Scoped callers also see rows with null `location_id` (shared globally).
+ * Role View all locations skips the related location predicate.
  */
 export async function relatedLocationFilterIfNeeded(
   entityApiName: string,
@@ -626,10 +672,16 @@ export async function relatedLocationFilterIfNeeded(
   if (!(await entityHasLocationField(entityApiName))) return null
   const scope = await resolveLocationScope(me)
   if (scope.mode === 'all') return null
+  if (
+    scope.mode === 'scoped' &&
+    (await roleBypassesLocationForRead(me, entityApiName))
+  ) {
+    return null
+  }
   if (scope.mode === 'deny' || !scope.locationId) {
     return { [ROW_LOCATION_FIELD]: { _eq: '__rls_deny__' } }
   }
-  return { [ROW_LOCATION_FIELD]: { _eq: scope.locationId } }
+  return locationScopeMatchFilter(scope.locationId)
 }
 
 /**
@@ -653,7 +705,8 @@ export function readRecordLocationId(
 }
 
 /**
- * Require record.region_id === identity region (scoped callers).
+ * Require record.location_id matches identity location, or is null/empty
+ * (shared with all locations). Scoped callers only.
  */
 export function assertRecordLocation(
   me: MeUser,
@@ -661,12 +714,14 @@ export function assertRecordLocation(
   record: Record<string, unknown>,
   action: 'read' | 'update' | 'delete' = 'read',
 ): void {
-  const myRegion = readMeLocationId(me)
-  if (!myRegion) {
+  const myLocation = readMeLocationId(me)
+  if (!myLocation) {
     throw new Error(`Permission denied: ${action} on ${entityApiName}`)
   }
-  const rowRegion = readRecordLocationId(record)
-  if (rowRegion && rowRegion === myRegion) return
+  const rowLocation = readRecordLocationId(record)
+  // Null/empty location_id = shared globally (visible in every location).
+  if (!rowLocation) return
+  if (rowLocation === myLocation) return
   throw new Error(`Permission denied: ${action} on ${entityApiName}`)
 }
 
@@ -1026,13 +1081,22 @@ export async function relatedOwnerSqlIfNeeded(
 
   if (await entityHasLocationField(entityApiName)) {
     const scope = await resolveLocationScope(me)
-    if (scope.mode === 'deny' || (scope.mode === 'scoped' && !scope.locationId)) {
-      return { sql: 'FALSE', params: [] }
-    }
-    if (scope.mode === 'scoped' && scope.locationId) {
-      andParts.push(`(${tableAlias}.${ROW_LOCATION_FIELD})::text = $${nextParam}`)
-      params.push(scope.locationId)
-      nextParam += 1
+    const skipLocation =
+      scope.mode === 'all' ||
+      (scope.mode === 'scoped' &&
+        (await roleBypassesLocationForRead(me, entityApiName)))
+    if (!skipLocation) {
+      if (scope.mode === 'deny' || (scope.mode === 'scoped' && !scope.locationId)) {
+        return { sql: 'FALSE', params: [] }
+      }
+      if (scope.mode === 'scoped' && scope.locationId) {
+        // Null location_id = shared with all locations.
+        andParts.push(
+          `((${tableAlias}.${ROW_LOCATION_FIELD}) IS NULL OR (${tableAlias}.${ROW_LOCATION_FIELD})::text = $${nextParam})`,
+        )
+        params.push(scope.locationId)
+        nextParam += 1
+      }
     }
   }
 
