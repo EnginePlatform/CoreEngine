@@ -9,18 +9,36 @@ export interface M2MSelectOption {
   value: string | number
 }
 
+function relationKeysEqual(left: string | null | undefined, right: string): boolean {
+  if (!left) return false
+  const normalize = (value: string) =>
+    value.replace(/[_\s-]/g, '').toLowerCase()
+  const a = normalize(left)
+  const b = normalize(right)
+  if (a === b) return true
+  // profile ↔ profile_id (common Setup FK naming)
+  const stripId = (value: string) =>
+    value.endsWith('id') && value.length > 2 ? value.slice(0, -2) : value
+  const sa = stripId(a)
+  const sb = stripId(b)
+  return sa.length > 0 && sa === sb
+}
+
 export function findM2MRelation(
   collection: string,
   field: string,
   relations: RelationDefinition[],
 ): RelationDefinition | undefined {
   return relations.find((relation) => {
-    if (relation.collection === collection && relation.field === field) {
+    if (
+      relationKeysEqual(relation.collection, collection) &&
+      relationKeysEqual(relation.field, field)
+    ) {
       return true
     }
     return (
-      relation.meta?.one_collection === collection &&
-      relation.meta?.one_field === field
+      relationKeysEqual(relation.meta?.one_collection, collection) &&
+      relationKeysEqual(relation.meta?.one_field, field)
     )
   })
 }
@@ -39,7 +57,7 @@ export function isFieldM2M(
     relation.meta?.many_collection &&
       relation.meta?.junction_field &&
       relation.meta?.many_field &&
-      relation.meta?.one_field === field,
+      relationKeysEqual(relation.meta?.one_field, field),
   )
 }
 
@@ -52,6 +70,30 @@ export function m2mJunctionFieldName(
   const junctionField = relation?.meta?.junction_field
   return typeof junctionField === 'string' && junctionField.trim()
     ? junctionField.trim()
+    : null
+}
+
+export function m2mJunctionCollectionName(
+  collection: string,
+  field: string,
+  relations: RelationDefinition[],
+): string | null {
+  const relation = findM2MRelation(collection, field, relations)
+  const junctionCollection = relation?.meta?.many_collection
+  return typeof junctionCollection === 'string' && junctionCollection.trim()
+    ? junctionCollection.trim()
+    : null
+}
+
+export function m2mParentFkFieldName(
+  collection: string,
+  field: string,
+  relations: RelationDefinition[],
+): string | null {
+  const relation = findM2MRelation(collection, field, relations)
+  const parentFk = relation?.meta?.many_field
+  return typeof parentFk === 'string' && parentFk.trim()
+    ? parentFk.trim()
     : null
 }
 

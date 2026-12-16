@@ -94,25 +94,42 @@ export function resolveColumnFieldPath(
     }
   }
 
-  if (parts.length !== 2) return null
+  // Walk M2O hops: contact.account.price_group.name → value on price_group.name
+  const resolvedSegments: string[] = [rootField]
+  let valueCollection =
+    rootRelation?.related_collection ??
+    rootDefinition.schema?.foreign_key_table ??
+    ''
+  if (!valueCollection) return null
 
-  const nestedSegment = parts[1]
-  const relatedCollection =
-    rootRelation?.related_collection ?? rootDefinition.schema?.foreign_key_table
-  if (!relatedCollection) return null
+  let nestedDefinition: FieldDefinition | undefined
+  let leafRelation = rootRelation
 
-  const relatedFields = relatedFieldsByCollection[relatedCollection] ?? []
-  const nestedDefinition = relatedFields.find((field) =>
-    keysEqual(field.field, nestedSegment),
-  )
+  for (let index = 1; index < parts.length; index += 1) {
+    const segment = parts[index]
+    const levelFields = relatedFieldsByCollection[valueCollection] ?? []
+    const definition = levelFields.find((field) => keysEqual(field.field, segment))
+    if (!definition) return null
+
+    nestedDefinition = definition
+    resolvedSegments.push(definition.field)
+    leafRelation = findRelationForField(definition, relations)
+
+    const isLast = index === parts.length - 1
+    if (isLast) break
+
+    const nextCollection =
+      leafRelation?.related_collection ?? definition.schema?.foreign_key_table
+    if (!nextCollection) return null
+    valueCollection = nextCollection
+  }
+
   if (!nestedDefinition) return null
 
-  const nestedField = nestedDefinition.field
-  const nestedRelation = findRelationForField(nestedDefinition, relations)
-  const nestedRelatedCollection = nestedRelation?.related_collection ?? undefined
+  const nestedRelatedCollection = leafRelation?.related_collection ?? undefined
   const component = mapFieldTypeToComponent(
     nestedDefinition,
-    nestedRelation,
+    leafRelation,
   ) as PrimeVueComponentType | null
   const template = fieldDisplayTemplate(nestedDefinition)
   const isDateType = ['date', 'dateTime', 'timestamp'].includes(nestedDefinition.type)
@@ -124,19 +141,18 @@ export function resolveColumnFieldPath(
     : []
 
   return {
-    path: `${rootField}.${nestedField}`,
+    path: resolvedSegments.join('.'),
     rootField,
-    nestedField,
+    nestedField: nestedDefinition.field,
     rootDefinition,
     nestedDefinition,
-    valueCollection: relatedCollection,
+    valueCollection,
     relatedCollection: nestedRelatedCollection,
     component: component ?? undefined,
     template,
     format,
-    requestFields: buildNestedRequestFields(
-      rootField,
-      nestedField,
+    requestFields: buildPathRequestFields(
+      resolvedSegments,
       template,
       nestedRelatedCollection,
       nestedTargetFields,
@@ -144,6 +160,7 @@ export function resolveColumnFieldPath(
   }
 }
 
+/** @deprecated Prefer {@link buildPathRequestFields} for multi-hop paths. */
 export function buildNestedRequestFields(
   rootField: string,
   nestedField: string,
@@ -151,22 +168,48 @@ export function buildNestedRequestFields(
   nestedRelatedCollection?: string,
   nestedCollectionFields: FieldDefinition[] = [],
 ): string[] {
-  const fields = new Set<string>([
-    rootField,
-    `${rootField}.id`,
-    `${rootField}.${nestedField}`,
-  ])
+  return buildPathRequestFields(
+    [rootField, ...nestedField.split('.').filter(Boolean)],
+    template,
+    nestedRelatedCollection,
+    nestedCollectionFields,
+  )
+}
 
-  if (nestedRelatedCollection && nestedCollectionFields.length > 0) {
-    fields.add(`${rootField}.${nestedField}.id`)
+/** Request fields for a dotted column path (any M2O depth). */
+export function buildPathRequestFields(
+  segments: string[],
+  template?: string,
+  leafRelatedCollection?: string,
+  leafRelatedFields: FieldDefinition[] = [],
+): string[] {
+  const parts = segments.map((part) => part.trim()).filter(Boolean)
+  if (!parts.length) return []
+
+  const fields = new Set<string>()
+  fields.add(parts[0]!)
+  fields.add(`${parts[0]}.id`)
+
+  for (let index = 1; index < parts.length; index += 1) {
+    const prefix = parts.slice(0, index + 1).join('.')
+    fields.add(prefix)
+    // Intermediate M2O hops need `.id` for expand; leaf scalar does not.
+    if (index < parts.length - 1) {
+      fields.add(`${prefix}.id`)
+    }
+  }
+
+  const leafPath = parts.join('.')
+  if (leafRelatedCollection && leafRelatedFields.length > 0) {
+    fields.add(`${leafPath}.id`)
     fields.add(
-      `${rootField}.${nestedField}.${relatedRecordDisplayField(nestedCollectionFields)}`,
+      `${leafPath}.${relatedRecordDisplayField(leafRelatedFields)}`,
     )
   }
 
   if (template) {
     for (const templateField of extractTemplateFields(template)) {
-      fields.add(`${rootField}.${templateField}`)
+      fields.add(`${leafPath}.${templateField}`)
     }
   }
 
@@ -184,27 +227,40 @@ export function collectNestedPathRelatedCollections(
   for (const path of paths) {
     if (!isNestedFieldPath(path)) continue
 
-    const rootDefinition = fields.find((field) =>
-      keysEqual(field.field, rootFieldName(path)),
-    )
-    if (!rootDefinition) continue
+    const parts = path.split('.').filter(Boolean)
+    if (parts.length < 2) continue
 
-    const rootRelation = findRelationForField(rootDefinition, relations)
-    const relatedCollection =
-      rootRelation?.related_collection ?? rootDefinition.schema?.foreign_key_table
-    if (relatedCollection) collections.add(relatedCollection)
+    let currentFields = fields
+    let currentCollection: string | null = null
 
-    const nestedSegment = path.split('.')[1]
-    if (!nestedSegment || !relatedCollection) continue
+    for (let index = 0; index < parts.length - 1; index += 1) {
+      const segment = parts[index]!
+      const definition = currentFields.find((field) =>
+        keysEqual(field.field, segment),
+      )
+      if (!definition) break
 
-    const nestedDefinition = (relatedFieldsByCollection[relatedCollection] ?? []).find(
-      (field) => keysEqual(field.field, nestedSegment),
-    )
-    if (!nestedDefinition) continue
+      const related =
+        findRelationForField(definition, relations)?.related_collection ??
+        definition.schema?.foreign_key_table
+      if (!related) break
 
-    const nestedRelation = findRelationForField(nestedDefinition, relations)
-    if (nestedRelation?.related_collection) {
-      collections.add(nestedRelation.related_collection)
+      collections.add(related)
+      currentCollection = related
+      currentFields = relatedFieldsByCollection[related] ?? []
+    }
+
+    // Final segment may itself be M2O (e.g. account.price_group).
+    if (currentCollection && parts.length >= 2) {
+      const leafSegment = parts[parts.length - 1]!
+      const leafDefinition = (
+        relatedFieldsByCollection[currentCollection] ?? []
+      ).find((field) => keysEqual(field.field, leafSegment))
+      const leafRelated =
+        leafDefinition &&
+        (findRelationForField(leafDefinition, relations)?.related_collection ??
+          leafDefinition.schema?.foreign_key_table)
+      if (leafRelated) collections.add(leafRelated)
     }
   }
 

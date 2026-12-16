@@ -12,7 +12,10 @@ export type FieldTreeNode = TreeNode & {
   children?: FieldTreeNode[]
 }
 
-/** Relation aliases stay hidden; live rollup ALIAS fields are selectable. */
+/** M2O hops from the root collection (contact → account → price_group = 2). */
+export const MAX_NESTED_FIELD_TREE_DEPTH = 2
+
+/** Relation aliases stay hidden; live rollup / M2M ALIAS fields are selectable. */
 function isSelectableField(field: FieldDefinition): boolean {
   if (field.type !== 'alias') return true
   const options = field.meta?.options
@@ -27,6 +30,7 @@ function isSelectableField(field: FieldDefinition): boolean {
   }
   const iface = String(field.meta?.interface ?? '').toLowerCase()
   return (
+    iface.includes('list-m2m') ||
     iface.includes('calculated') ||
     iface.includes('formula') ||
     iface.includes('computed') ||
@@ -41,6 +45,28 @@ export function fieldSelectOptions(fields: FieldDefinition[]): FieldOption[] {
       label: field.meta?.note?.trim() || humanizeFieldName(field.field),
       value: field.field,
     }))
+}
+
+/**
+ * When two options share the same display label (e.g. item_group.parent and
+ * item_group.parent_group both labeled "Parent group"), append the field api
+ * name so the picker stays unambiguous.
+ */
+export function disambiguateFieldOptionLabels(options: FieldOption[]): FieldOption[] {
+  const counts = new Map<string, number>()
+  for (const option of options) {
+    const key = option.label.trim().toLowerCase()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return options.map((option) => {
+    const key = option.label.trim().toLowerCase()
+    if ((counts.get(key) ?? 0) < 2) return option
+    if (option.label.includes(`(${option.value})`)) return option
+    return {
+      ...option,
+      label: `${option.label} (${option.value})`,
+    }
+  })
 }
 
 export function nestedFieldOptions(
@@ -67,36 +93,75 @@ export function nestedFieldOptions(
     })
 }
 
+export type RelatedCollectionResolver = (
+  field: FieldDefinition,
+  owningCollection: string,
+) => string
+
+export interface BuildFieldTreeOptions {
+  /** Collection that owns `fields` (root of this tree level). */
+  owningCollection: string
+  parentPath?: string
+  parentLabel?: string
+  /** Current M2O hop depth (0 = root entity fields). */
+  depth?: number
+  /** Max M2O hops to expand (default {@link MAX_NESTED_FIELD_TREE_DEPTH}). */
+  maxDepth?: number
+}
+
+/**
+ * Build an expandable field tree. M2O fields nest their related entity fields
+ * up to `maxDepth` hops so paths like `account.price_group.name` are selectable.
+ */
 export function buildFieldTreeNodes(
   fields: FieldDefinition[],
   nestedFieldsByCollection: Record<string, FieldDefinition[]>,
-  relatedCollectionForField: (field: FieldDefinition) => string,
+  relatedCollectionForField: RelatedCollectionResolver,
+  options: BuildFieldTreeOptions,
 ): FieldTreeNode[] {
+  const owningCollection = options.owningCollection
+  const parentPath = options.parentPath ?? ''
+  const parentLabel = options.parentLabel ?? ''
+  const depth = options.depth ?? 0
+  const maxDepth = options.maxDepth ?? MAX_NESTED_FIELD_TREE_DEPTH
+
   return fields
     .filter(isSelectableField)
     .map((field) => {
       const [base] = fieldSelectOptions([field])
       if (!base) return null
 
-      const relatedCollection = relatedCollectionForField(field)
-      const nestedFields = relatedCollection
-        ? fieldSelectOptions(nestedFieldsByCollection[relatedCollection] ?? [])
-        : []
+      const path = parentPath ? `${parentPath}.${base.value}` : base.value
+      const labelPath = parentLabel ? `${parentLabel} / ${base.label}` : base.label
+      const relatedCollection = relatedCollectionForField(field, owningCollection)
+      const canDescend = Boolean(relatedCollection) && depth < maxDepth
+
+      let children: FieldTreeNode[] | undefined
+      if (canDescend && relatedCollection) {
+        const childFields = nestedFieldsByCollection[relatedCollection] ?? []
+        children = buildFieldTreeNodes(
+          childFields,
+          nestedFieldsByCollection,
+          relatedCollectionForField,
+          {
+            owningCollection: relatedCollection,
+            parentPath: path,
+            parentLabel: labelPath,
+            depth: depth + 1,
+            maxDepth,
+          },
+        )
+      }
 
       const node: FieldTreeNode = {
-        key: base.value,
+        key: path,
         label: base.label,
-        data: base,
-        leaf: nestedFields.length === 0,
-        children: nestedFields.map((nestedField) => ({
-          key: `${field.field}.${nestedField.value}`,
-          label: nestedField.label,
-          data: {
-            label: `${base.label} / ${nestedField.label}`,
-            value: `${field.field}.${nestedField.value}`,
-          },
-          leaf: true,
-        })),
+        data: {
+          label: labelPath,
+          value: path,
+        },
+        leaf: !children?.length,
+        ...(children?.length ? { children } : {}),
       }
 
       return node

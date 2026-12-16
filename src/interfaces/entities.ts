@@ -198,6 +198,8 @@ export interface MessageTimelineSettings {
   outgoingCompactLayoutId?: string | null
   /** Compact Layout Setting id for incoming bubbles. */
   incomingCompactLayoutId?: string | null
+  /** When true, show Compact Layout field labels inside timeline bubbles. */
+  showCompactLabels?: boolean
   /** Visible rows on the record page widget. */
   maxItems?: number
   /** When true and {@link outgoingDraftField} is set, omit draft rows. */
@@ -205,7 +207,7 @@ export interface MessageTimelineSettings {
 }
 
 export const DEFAULT_MESSAGE_TIMELINE_SETTINGS: Required<
-  Pick<MessageTimelineSettings, 'maxItems' | 'hideDrafts'>
+  Pick<MessageTimelineSettings, 'maxItems' | 'hideDrafts' | 'showCompactLabels'>
 > &
   MessageTimelineSettings = {
   outgoingCollection: '',
@@ -217,6 +219,7 @@ export const DEFAULT_MESSAGE_TIMELINE_SETTINGS: Required<
   outgoingDraftField: '',
   outgoingCompactLayoutId: null,
   incomingCompactLayoutId: null,
+  showCompactLabels: false,
   maxItems: 10,
   hideDrafts: true,
 }
@@ -232,7 +235,9 @@ function trimSettingOrNull(value: unknown): string | null {
 
 export function normalizeMessageTimelineSettings(
   settings?: MessageTimelineSettings | null,
-): Required<Pick<MessageTimelineSettings, 'maxItems' | 'hideDrafts'>> & {
+): Required<
+  Pick<MessageTimelineSettings, 'maxItems' | 'hideDrafts' | 'showCompactLabels'>
+> & {
   outgoingCollection: string
   incomingCollection: string
   outgoingParentField: string
@@ -258,6 +263,7 @@ export function normalizeMessageTimelineSettings(
     outgoingDraftField: trimSetting(settings?.outgoingDraftField),
     outgoingCompactLayoutId: trimSettingOrNull(settings?.outgoingCompactLayoutId),
     incomingCompactLayoutId: trimSettingOrNull(settings?.incomingCompactLayoutId),
+    showCompactLabels: settings?.showCompactLabels === true,
     maxItems,
     hideDrafts: settings?.hideDrafts !== false,
   }

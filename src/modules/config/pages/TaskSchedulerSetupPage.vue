@@ -9,6 +9,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useConfirm } from 'openvue/useconfirm'
 import { useToast } from 'openvue/usetoast'
 import { formatLocalizedDateTime } from '@/core/dateFormatting'
+import { orgTimeZone } from '@/core/orgLocale'
 import { featureFlags } from '@/core/graphql/featureFlags'
 import { readCurrentUserBridge } from '@/core/graphql/currentUserApi'
 import {
@@ -41,7 +42,7 @@ function hintTooltip(value: string) {
 }
 
 const taskParamsHintDefault =
-  'generate_slots: { "range": "next_month" }. verify_database: { "entity": "optional" }. call_connection: { "connectionKey": "sync_promo_prices", "payload": {} }. maintain_recent_views: { "retentionDays": 90, "maxPerUserCollection": 200 }. dispatch_due_messages: { "connectionKey": "dispatch_outbound_message", "limit": 50 }. purge_archived_records: { "retentionDays": 90, "limitPerEntity": 500 }.'
+  'generate_slots: { "range": "next_month" }. verify_database: { "entity": "optional" }. call_connection: { "connectionKey": "sync_promo_prices", "payload": {} }. maintain_recent_views: { "retentionDays": 90, "maxPerUserCollection": 200 }. dispatch_due_messages: { "connectionKey": "dispatch_outbound_message", "limit": 50 }. purge_archived_records: { "retentionDays": 90, "limitPerEntity": 500 }. activate_new_prices: { "activeGroupsOnly": true }.'
 const confirm = useConfirm()
 const toast = useToast()
 
@@ -98,12 +99,17 @@ const JOB_TYPES = [
       limitPerEntity: 500,
     },
   },
+  {
+    id: 'activate_new_prices',
+    params: {
+      activeGroupsOnly: true,
+    },
+  },
 ] as const
 
 const form = reactive({
   name: '',
   jobType: 'generate_slots',
-  timezone: 'UTC',
   enabled: false,
   description: '',
   paramsText: '{\n  "range": "next_month"\n}',
@@ -111,6 +117,8 @@ const form = reactive({
   payloadText: '{\n}',
   rules: [defaultScheduleRule()] as ScheduleRule[],
 })
+
+const companyTimeZone = computed(() => orgTimeZone.value || 'UTC')
 
 const isCallConnectionJob = computed(
   () => form.jobType === 'call_connection' || form.jobType === 'send_notification',
@@ -275,6 +283,9 @@ function jobTypeLabel(jobType: string): string {
   if (jobType === 'purge_archived_records') {
     return t('setup.tasks.jobPurgeArchivedRecords', 'Hard delete old Recycle Bin records')
   }
+  if (jobType === 'activate_new_prices') {
+    return t('setup.tasks.jobActivateNewPrices', 'Activate new item prices')
+  }
   return jobType
 }
 
@@ -353,7 +364,6 @@ function openCreate(): void {
   editingId.value = null
   form.name = ''
   form.jobType = 'generate_slots'
-  form.timezone = 'UTC'
   form.enabled = false
   form.description = ''
   form.paramsText = defaultParamsText('generate_slots')
@@ -372,7 +382,6 @@ function openEdit(task: GraphQlScheduledTask): void {
       : task.jobType
   form.name = task.name
   form.jobType = jobType
-  form.timezone = task.timezone || 'UTC'
   form.enabled = task.enabled
   form.description = task.description || ''
   const params = { ...(task.params ?? {}) }
@@ -442,7 +451,7 @@ async function save(): Promise<void> {
       name: form.name.trim(),
       jobType,
       schedule: { rules: form.rules },
-      timezone: form.timezone.trim() || 'UTC',
+      timezone: companyTimeZone.value,
       enabled: form.enabled,
       params,
       description: form.description.trim() || null,
@@ -661,7 +670,7 @@ onMounted(() => {
         <template #body="{ data }">
           <div class="flex flex-col gap-1">
             <span class="text-muted-color text-[0.8rem]">{{ scheduleLabel(data) }}</span>
-            <span class="text-muted-color text-[0.8rem]">{{ data.timezone }}</span>
+            <span class="text-muted-color text-[0.8rem]">{{ companyTimeZone }}</span>
           </div>
         </template>
       </Column>
@@ -991,14 +1000,21 @@ onMounted(() => {
         </section>
 
         <section class="setup-task-panel">
-          <label class="setup-task-field" for="task-tz">
-            {{ t('setup.tasks.timezone', 'Timezone') }}
-            <InputText
-              id="task-tz"
-              v-model="form.timezone"
-              fluid
-            />
-          </label>
+          <div class="setup-task-field">
+            <span class="setup-task-field__label inline-flex items-center gap-1">
+              {{ t('setup.tasks.timezone', 'Timezone') }}
+              <button
+                type="button"
+                class="setup-task-hint"
+                :aria-label="t('common.moreInfo', 'More information')"
+                v-tooltip.bottom="hintTooltip(t(
+                  'setup.tasks.timezoneHint',
+                  'Uses Setup → Company Information → Default Time Zone for all tasks.',
+                ))"
+              />
+            </span>
+            <p class="setup-task-field__value m-0">{{ companyTimeZone }}</p>
+          </div>
           <label class="setup-task-check">
             <ToggleSwitch
               v-model="form.enabled"
@@ -1258,6 +1274,12 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+}
+
+.setup-task-field__value {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--task-ink);
 }
 
 .setup-task-check {

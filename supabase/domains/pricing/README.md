@@ -10,10 +10,10 @@ Commercial Sales overview (CRM portal + this pack): [`../sales/README.md`](../sa
 |--------|---------|
 | `item_group` | Catalog hierarchy |
 | `item` | Product / service (`base_price`, `group`) |
-| `price_group` | Price list / facility price group |
+| `price_group` | Price list / facility price group (`new_price_activation_date` for staged list-price go-live) |
 | `campaign` | Master marketing campaign (name, optional dates, description) |
 | `promotion` | Dated rules under a campaign (fixed price or % off `item_price.price`) |
-| `item_price` | List `price`, job-maintained `promo_price`, and applied `promotion` |
+| `item_price` | List `price`, pending `new_price`, job-maintained `promo_price`, and applied `promotion` |
 
 Roles: **Pricing Manager** (full CRUD on pack entities). Administrator comes from the kernel.
 
@@ -55,7 +55,12 @@ Or after kernel-only provision:
 npm run platform:apply-pack -- pricing
 ```
 
-After apply, create a scheduled task with job type **Sync promo prices** (hourly recommended) so `promo_price` and `promotion` stay current. Related-transfer lookups can keep using `price` or switch `valueField` to `promo_price` in Setup — pack does not change existing mappings.
+After apply:
+
+- Enable Setup → Tasks **Promo Price updates** (`call_connection` / `sync_promo_prices`, Activepieces) so `promo_price` and `promotion` stay current.
+- Optionally enable **Activate new item prices** (`activate_new_prices`) so Price Groups with `new_price_activation_date = today` copy `item_price.new_price` → `price` (see [`../sales/README.md`](../sales/README.md#new-list-prices-pending--active)). Task schedules use Company **Default Time Zone**.
+
+Related-transfer lookups can keep using `price` or switch `valueField` to `promo_price` in Setup — pack does not change existing mappings.
 
 ## Export
 

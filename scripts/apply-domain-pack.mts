@@ -641,6 +641,7 @@ for (const entity of packEntities) {
     if (!fieldApi) continue
     const removed = await deleteRegistryField(apiName, fieldApi, {
       allowSystem: true,
+      dropPhysical: true,
     })
     if (removed) console.log(`    retire field: ${apiName}.${fieldApi}`)
   }

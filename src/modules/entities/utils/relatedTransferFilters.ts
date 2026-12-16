@@ -203,8 +203,13 @@ export function lookupFilterTokens(value: unknown): string[] {
 
 export function collectLookupFilterTokens(value: unknown, tokens: Set<string>): void {
   if (typeof value === 'string') {
-    if (/^\$(parent|source)\.([A-Za-z0-9_.-]+)$/.test(value.trim())) {
-      tokens.add(value.trim())
+    const trimmed = value.trim()
+    if (
+      trimmed === '$CURRENT_USER' ||
+      /^\$CURRENT_USER\.([A-Za-z0-9_.-]+)$/.test(trimmed) ||
+      /^\$(parent|source)\.([A-Za-z0-9_.-]+)$/.test(trimmed)
+    ) {
+      tokens.add(trimmed)
     }
     return
   }

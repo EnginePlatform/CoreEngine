@@ -5524,6 +5524,12 @@
             "component": "InputNumber"
           },
           {
+            "id": "fld_new_price_activation_date_compact",
+            "field": "new_price_activation_date",
+            "label": "New price activation date",
+            "component": "DatePicker"
+          },
+          {
             "id": "fld_42fb1d8b45f8",
             "field": "is_active",
             "label": "Is Active",
@@ -5583,11 +5589,14 @@
             "displayType": "detailButton",
             "bulkUpdateRelated": {
               "formula": "{{source}} * (1 - {{prompt}} / 100)",
-              "sourcePath": "item.base_price",
+              "sourcePath": "base_price",
               "promptLabel": "Set discount (%)",
               "targetField": "new_price",
               "successMessage": "Related records updated.",
+              "sourceLinkField": "item",
               "confirmBeforeRun": true,
+              "sourceCollection": "item",
+              "activeSourcesOnly": true,
               "relatedCollection": "item_price",
               "refreshRecordAfterRun": true
             }
@@ -5600,14 +5609,11 @@
             "displayType": "detailButton",
             "bulkUpdateRelated": {
               "formula": "{{source}}",
-              "sourcePath": "base_price",
+              "sourcePath": "new_price",
               "promptLabel": "",
-              "targetField": "new_price",
+              "targetField": "price",
               "successMessage": "Related records updated.",
-              "sourceLinkField": "item",
               "confirmBeforeRun": true,
-              "sourceCollection": "item",
-              "activeSourcesOnly": true,
               "relatedCollection": "item_price",
               "refreshRecordAfterRun": true
             }
@@ -5770,6 +5776,13 @@
                     "component": "InputNumber"
                   },
                   {
+                    "id": "fld_new_price_activation_date",
+                    "span": 6,
+                    "field": "new_price_activation_date",
+                    "label": "New price activation date",
+                    "component": "DatePicker"
+                  },
+                  {
                     "id": "fld_42fb1d8b45f8",
                     "span": 6,
                     "field": "is_active",
@@ -5817,6 +5830,13 @@
             "header": "Discount",
             "enabled": true,
             "component": "InputNumber",
+            "inlineEditable": true
+          },
+          {
+            "field": "new_price_activation_date",
+            "header": "New price activation date",
+            "enabled": true,
+            "component": "DatePicker",
             "inlineEditable": true
           },
           {

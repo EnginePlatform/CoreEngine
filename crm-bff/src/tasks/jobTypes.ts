@@ -4,6 +4,7 @@ import { maintainRecentRecordViews } from '../services/recentRecordsService.js'
 import { runSchemaDriftCheck } from '../sync/schemaSyncService.js'
 import { monthRangeIso, nextDaysRangeIso } from './cron.js'
 import { resolveConnectionKey } from './connectionKey.js'
+import { activateNewPrices } from './activateNewPrices.js'
 import { dispatchDueMessages } from './dispatchDueMessages.js'
 import { purgeArchivedRecords } from './purgeArchivedRecords.js'
 
@@ -16,6 +17,7 @@ export const JOB_TYPES = [
   'maintain_recent_views',
   'dispatch_due_messages',
   'purge_archived_records',
+  'activate_new_prices',
 ] as const
 
 export type JobType = (typeof JOB_TYPES)[number]
@@ -128,6 +130,10 @@ export async function executeJobType(
   if (jobType === 'purge_archived_records') {
     const result = await purgeArchivedRecords(params)
     return { ...result }
+  }
+
+  if (jobType === 'activate_new_prices') {
+    return activateNewPrices(params, timeZone)
   }
 
   throw new Error(`Unsupported job type "${jobType}"`)

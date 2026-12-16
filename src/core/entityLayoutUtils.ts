@@ -19,6 +19,7 @@ import {
 } from '@/core/relationHelpers'
 import { isRegisteredCustomBlock } from '@/core/customBlocks/registry'
 import { extractRelationFieldId } from '@/modules/entities/utils/recordDisplay'
+import { resolveFieldDefaultToken } from '@/core/fieldDefaultTokens'
 
 const FILES_ASSET_COLLECTION = 'files'
 
@@ -170,7 +171,11 @@ export function fieldDefaultValue(
 
   if (value === undefined || value === null) return undefined
 
-  return normalizeDefaultValue(field, value)
+  const resolved = resolveFieldDefaultToken(value, definition?.type)
+  if (resolved === null) return null
+  if (resolved === undefined) return undefined
+
+  return normalizeDefaultValue(field, resolved)
 }
 
 export function normalizeDefaultValue(

@@ -345,7 +345,7 @@
         },
         {
           "apiName": "parent",
-          "label": "Parent group",
+          "label": "Parent",
           "type": "UUID",
           "interface": "select-dropdown-m2o",
           "relationKind": "M2O",
@@ -1439,6 +1439,15 @@
           "label": "Discount",
           "type": "INTEGER",
           "interface": "input"
+        },
+        {
+          "apiName": "new_price_activation_date",
+          "label": "New price activation date",
+          "type": "DATE",
+          "interface": "datetime",
+          "options": {
+            "includeTime": false
+          }
         }
       ]
     },

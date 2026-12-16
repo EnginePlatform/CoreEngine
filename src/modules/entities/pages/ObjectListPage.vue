@@ -449,11 +449,14 @@ const treeItemsReady = computed(
 
 const canDragTreeItems = computed(() => {
   const field = treeSettings.value?.main.groupField?.trim() || ''
+  const primaryKey = treeSettings.value?.main.primaryKey?.trim() || 'id'
   // Nested group FK paths are display/filter only — drag would need to update a related record.
+  // groupField === primaryKey is a misconfigured self-ref (would rewrite the PK).
   return Boolean(
     listLayout.value === 'tree' &&
       field &&
-      !field.includes('.'),
+      !field.includes('.') &&
+      field !== primaryKey,
   )
 })
 

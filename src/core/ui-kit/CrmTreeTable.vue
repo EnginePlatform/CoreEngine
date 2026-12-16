@@ -26,6 +26,7 @@ import {
 } from '@/modules/entities/utils/recordDisplay'
 import { nestRelationFilter } from '@/core/listFilterUtils'
 import {
+  TREE_ITEM_DRAG_MIME,
   TREE_UNASSIGNED_GROUP_KEY,
   isTreeUnassignedGroupKey,
 } from '@/core/hierarchyTree'
@@ -219,12 +220,15 @@ const canReparentGroups = computed(() =>
 
 const canMoveItems = computed(() => {
   const groupField = props.settings?.main.groupField?.trim() || ''
+  const primaryKey = props.settings?.main.primaryKey?.trim() || 'id'
   // Nested paths (item.item_group) are read-only for drag — the FK lives on the related record.
+  // groupField === primaryKey (misconfigured self-ref) would try to rewrite the PK.
   return Boolean(
     !props.disabled &&
       !moving.value &&
       groupField &&
-      !groupField.includes('.'),
+      !groupField.includes('.') &&
+      groupField !== primaryKey,
   )
 })
 
@@ -442,9 +446,13 @@ function startItemDrag(payload: {
   const id = props.settings
     ? recordId(payload.row, props.settings.main.primaryKey)
     : null
-  payload.event.dataTransfer?.setData('text/plain', id === null ? 'item' : String(id))
-  if (payload.event.dataTransfer) {
-    payload.event.dataTransfer.effectAllowed = 'move'
+  const transfer = payload.event.dataTransfer
+  if (transfer) {
+    transfer.effectAllowed = 'move'
+    const token = id === null ? 'item' : String(id)
+    // Prefer a private MIME so Tree node drags (`text` = "data") are not mistaken for items.
+    transfer.setData(TREE_ITEM_DRAG_MIME, token)
+    transfer.setData('text/plain', token)
   }
 }
 
@@ -456,15 +464,25 @@ function hasItemDragPayload(event: DragEvent): boolean {
   if (draggedItem.value) return true
   const types = event.dataTransfer?.types
   if (!types) return false
-  return Array.from(types).includes('text/plain')
+  const list = Array.from(types)
+  // During dragover, getData is often empty — detect our MIME in types only.
+  if (list.includes(TREE_ITEM_DRAG_MIME)) return true
+  // Legacy / CrmDataTable row drags still use text/plain. Ignore Tree's "data" sentinel
+  // when we can read it (drop); during dragover text/plain alone is ambiguous.
+  return false
 }
 
 function resolveDraggedItem(event: DragEvent): Record<string, unknown> | null {
   if (draggedItem.value) return draggedItem.value
   const settings = props.settings
   if (!settings) return null
-  const raw = event.dataTransfer?.getData('text/plain')?.trim()
-  if (!raw || raw === 'item' || raw === 'row') return null
+  const raw =
+    event.dataTransfer?.getData(TREE_ITEM_DRAG_MIME)?.trim() ||
+    event.dataTransfer?.getData('text/plain')?.trim() ||
+    event.dataTransfer?.getData('text')?.trim() ||
+    ''
+  // OpenVue Tree sets text to "data" on node drag — never treat that as a record id.
+  if (!raw || raw === 'item' || raw === 'row' || raw === 'data') return null
   return { [settings.main.primaryKey]: raw }
 }
 

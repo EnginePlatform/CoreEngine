@@ -1266,7 +1266,7 @@ export function planDropColumn(params: {
     type: 'DROP_COLUMN',
     entityApiName: params.entityApiName,
     fieldApiName: params.column,
-    sql: `ALTER TABLE ${relation} DROP COLUMN IF EXISTS ${column}`,
+    sql: `ALTER TABLE ${relation} DROP COLUMN IF EXISTS ${column} CASCADE`,
     message: `Drop column ${params.schema}.${params.table}.${params.column}`,
   }
 }

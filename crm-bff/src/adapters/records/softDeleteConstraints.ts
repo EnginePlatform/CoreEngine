@@ -84,7 +84,13 @@ function formatRestrictMessage(
     const noun = b.count === 1 ? 'record' : 'records'
     return `${b.count} ${b.entityLabel} ${noun} (via ${b.fieldLabel})`
   })
-  return `Cannot archive ${parentEntityApiName}: still referenced by ${parts.join('; ')}.`
+  const hintObjects = [...new Set(blockers.map((b) => b.entityLabel))].join(', ')
+  return (
+    `Cannot archive ${parentEntityApiName}: still referenced by ${parts.join('; ')}. ` +
+    `Those lookups still use Restrict — in Object Manager open ${hintObjects}, ` +
+    `edit the lookup to ${parentEntityApiName}, set Delete Constraint to Cascade ` +
+    `(or Set Null), Apply schema, then retry.`
+  )
 }
 
 async function countActiveChildren(

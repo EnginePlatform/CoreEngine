@@ -25,6 +25,8 @@ import {
 } from '@/modules/entities/services/collectionSchema'
 import { humanizeFieldName } from '@/modules/entities/utils/recordDisplay'
 import {
+  bulkInsertAllowedSourceCollections,
+  isBulkInsertSourceSkipField,
   keysEqual,
   relatedCollectionForCollectionField,
   relationField,
@@ -42,6 +44,7 @@ import {
   type FilterPair,
 } from '@/core/relatedTransferFilterPairs'
 import {
+  disambiguateFieldOptionLabels,
   fieldSelectOptions,
   nestedFieldOptions,
   type FieldOption,
@@ -111,10 +114,12 @@ const sourceItemGroupFieldOptions = computed(() =>
 )
 const groupParentFieldOptions = computed(() => [
   { label: t('bulkInsertBuilder.noHierarchy', 'No hierarchy'), value: '' },
-  ...m2oFieldOptionsForCollection(
-    settings.value.source.groupCollection ?? '',
-    sourceGroupFields.value,
-    settings.value.source.groupCollection ?? '',
+  ...disambiguateFieldOptionLabels(
+    m2oFieldOptionsForCollection(
+      settings.value.source.groupCollection ?? '',
+      sourceGroupFields.value,
+      settings.value.source.groupCollection ?? '',
+    ),
   ),
 ])
 const sourceColumnOptions = computed(() => sourceNestedFieldOptions.value)
@@ -122,17 +127,21 @@ const sourceCollectionOptions = computed(() => {
   const targetCollection = settings.value.target.collection
   if (!targetCollection) return []
 
-  // Direct M2O targets on the current object (e.g. visit_item.Item → item).
+  const parentField = resolveTargetParentField()
+
+  // Business M2O targets only (e.g. order_item.item → item). Skip audit /
+  // location / region / parent so peers of users/order do not flood the list.
   const m2oTargets = uniqueFields(
     targetFields.value
-      .filter((field) =>
-        isFieldM2O(
+      .filter((field) => {
+        if (isBulkInsertSourceSkipField(field.field, parentField)) return false
+        return isFieldM2O(
           targetCollection,
           field.field,
           targetFields.value,
           relationDefinitions.value,
-        ),
-      )
+        )
+      })
       .map((field) =>
         relatedCollectionForCollectionField(
           relationDefinitions.value,
@@ -143,27 +152,15 @@ const sourceCollectionOptions = computed(() => {
       .filter(Boolean),
   )
 
-  if (m2oTargets.length === 0) return []
-
-  // Also include peer collections that point at the same M2O targets
-  // (e.g. item_variant.Item → item).
-  const allowedCollections = new Set(m2oTargets)
-  for (const relation of relationDefinitions.value) {
-    const many = relationManyCollection(relation)
-    const one = relationRelatedCollection(relation)
-    if (
-      !many ||
-      !one ||
-      keysEqual(many, targetCollection) ||
-      !m2oTargets.some((target) => keysEqual(target, one))
-    ) {
-      continue
-    }
-    allowedCollections.add(many)
-  }
+  const allowedCollections = bulkInsertAllowedSourceCollections(
+    relationDefinitions.value,
+    targetCollection,
+    m2oTargets,
+  )
+  if (allowedCollections.length === 0) return []
 
   return collections.value.filter((option) =>
-    Array.from(allowedCollections).some((collection) => keysEqual(collection, option.value)),
+    allowedCollections.some((collection) => keysEqual(collection, option.value)),
   )
 })
 const optionalMappingSourceOptions = computed(() => [

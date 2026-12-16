@@ -23,6 +23,9 @@ import type {
 } from '@/interfaces'
 import type { PaletteItem } from '@/modules/entities/utils/fieldPalette'
 import PaletteSkeleton from './PaletteSkeleton.vue'
+import CompactPaletteFieldTree, {
+  type CompactPaletteTreeNode,
+} from './CompactPaletteFieldTree.vue'
 import FilesSettingsDesigner from './FilesSettingsDesigner.vue'
 import M2ASettingsDesigner from './M2ASettingsDesigner.vue'
 import LayoutShowIfEditor from './LayoutShowIfEditor.vue'
@@ -55,6 +58,7 @@ import { resolvePrimeVueComponent } from '@/core/primevue'
 import { isDateComponent } from '@/core/dateFormatting'
 import {
   buildLivePalette,
+  buildNestedParentPalette,
   buildRelatedObjectPalette,
   collectionExistsInRegistry,
   getCachedCollectionFields,
@@ -145,6 +149,8 @@ function onBuilderSplitterResizeEnd(): void {
 /** Full field list from registry schema (clone source for unassigned fields). */
 const allPaletteItems = ref<PaletteItem[]>([])
 const allRelatedObjectItems = ref<PaletteItem[]>([])
+/** Compact layouts only — one-hop M2O nested fields (e.g. Delivery / Name). */
+const allNestedParentItems = ref<PaletteItem[]>([])
 const customPaletteItems = computed<PaletteItem[]>(() => [
   {
     id: `attachments-${collectionName.value}`,
@@ -355,25 +361,50 @@ function matchesPaletteQuery(item: PaletteItem): boolean {
   )
 }
 
+/** Compact layout palette: Blocks + Fields only (no Custom / related objects). */
+const isCompactLayoutBuilder = computed(() => props.showBlockLayoutsPalette)
+
+const COMPACT_HIDDEN_AVAILABLE_FIELDS = new Set([
+  'id',
+  'is_deleted',
+  'is_archived',
+])
+
+const compactRegisterFields = computed(() =>
+  allPaletteItems.value.filter(
+    (item) =>
+      !COMPACT_HIDDEN_AVAILABLE_FIELDS.has(
+        String(item.fieldKey || '').trim().toLowerCase(),
+      ),
+  ),
+)
+
 const paletteSections = computed(() => {
   const sections: Array<{ id: string; label: string; items: PaletteItem[] }> = []
-  if (props.showBlockLayoutsPalette) {
+  if (isCompactLayoutBuilder.value) {
     sections.push({
       id: 'blockLayouts',
       label: t('recordPage.tab.pageLayouts', 'Block Layouts'),
       items: blockLayoutPaletteItems.value,
     })
-  }
-  sections.push(
-    {
+    sections.push({
       id: 'fields',
-      label: t(
-        'formBuilder.paletteRegister',
-        '{collection} (register)',
-        { collection: collectionName.value },
-      ),
-      items: allPaletteItems.value,
-    },
+      label: t('formBuilder.fields', 'Fields'),
+      // Root register fields only — nested M2O paths render as expandable tree.
+      items: compactRegisterFields.value,
+    })
+    return sections
+  }
+  sections.push({
+    id: 'fields',
+    label: t(
+      'formBuilder.paletteRegister',
+      '{collection} (register)',
+      { collection: collectionName.value },
+    ),
+    items: allPaletteItems.value,
+  })
+  sections.push(
     {
       id: 'relatedObjects',
       label: t('formBuilder.availableRelatedObject', 'Available related object'),
@@ -387,6 +418,106 @@ const paletteSections = computed(() => {
   )
   return sections
 })
+
+const compactExpandedKeys = ref<Record<string, boolean>>({})
+
+const compactAssignedFieldItems = computed(() => {
+  if (!isCompactLayoutBuilder.value) return [] as PaletteItem[]
+  const keys = assignedFieldKeys.value
+  return [
+    ...compactRegisterFields.value.filter((item) => keys.has(item.fieldKey)),
+    ...allNestedParentItems.value.filter((item) => keys.has(item.fieldKey)),
+  ].filter(matchesPaletteQuery)
+})
+
+function compactShortLabel(item: PaletteItem): string {
+  const fromLabel = String(item.label || '')
+    .split(' / ')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (fromLabel.length) return fromLabel[fromLabel.length - 1] ?? item.label
+  const fromKey = String(item.fieldKey || '')
+    .split('.')
+    .filter(Boolean)
+  return fromKey[fromKey.length - 1] ?? item.label
+}
+
+function compactNestedMatchesQuery(item: PaletteItem): boolean {
+  if (matchesPaletteQuery(item)) return true
+  const prefix = `${item.fieldKey}.`
+  return allNestedParentItems.value.some(
+    (other) =>
+      other.fieldKey.startsWith(prefix) && matchesPaletteQuery(other),
+  )
+}
+
+/** Direct child nodes under parentPath, recursively nested (related-list style). */
+function buildCompactChildNodes(
+  parentPath: string,
+  nestedItems: PaletteItem[],
+  assigned: ReadonlySet<string>,
+): CompactPaletteTreeNode[] {
+  const prefix = `${parentPath}.`
+  const direct = new Map<string, PaletteItem>()
+  for (const item of nestedItems) {
+    if (!item.fieldKey.startsWith(prefix)) continue
+    const rest = item.fieldKey.slice(prefix.length)
+    if (!rest || rest.includes('.')) continue
+    direct.set(item.fieldKey, item)
+  }
+
+  const nodes: CompactPaletteTreeNode[] = []
+  for (const item of direct.values()) {
+    const children = buildCompactChildNodes(item.fieldKey, nestedItems, assigned)
+    const isAssigned = assigned.has(item.fieldKey)
+    if (isAssigned && children.length === 0) continue
+    nodes.push({
+      key: item.fieldKey,
+      item,
+      shortLabel: compactShortLabel(item),
+      assigned: isAssigned,
+      children,
+    })
+  }
+  return nodes.sort((left, right) =>
+    left.shortLabel.localeCompare(right.shortLabel),
+  )
+}
+
+const compactFieldTreeNodes = computed<CompactPaletteTreeNode[]>(() => {
+  if (!isCompactLayoutBuilder.value) return []
+  const assigned = assignedFieldKeys.value
+  const nestedItems = allNestedParentItems.value.filter(compactNestedMatchesQuery)
+
+  return compactRegisterFields.value
+    .map((root) => {
+      const children = buildCompactChildNodes(
+        root.fieldKey,
+        nestedItems,
+        assigned,
+      )
+      const isAssigned = assigned.has(root.fieldKey)
+      return {
+        key: root.fieldKey,
+        item: root,
+        shortLabel: compactShortLabel(root),
+        assigned: isAssigned,
+        children,
+      } satisfies CompactPaletteTreeNode
+    })
+    .filter((node) => {
+      if (node.children.length > 0) return true
+      if (node.assigned) return false
+      return matchesPaletteQuery(node.item)
+    })
+})
+
+function toggleCompactFieldExpand(key: string): void {
+  compactExpandedKeys.value = {
+    ...compactExpandedKeys.value,
+    [key]: !compactExpandedKeys.value[key],
+  }
+}
 
 /** Stacked Notion sections: assigned (grey) then available (white cards). */
 const visiblePaletteSections = computed(() =>
@@ -407,7 +538,17 @@ const visiblePaletteSections = computed(() =>
         available: matched.filter((item) => !assignedFieldKeys.value.has(item.fieldKey)),
       }
     })
-    .filter((section) => section.assigned.length > 0 || section.available.length > 0),
+    .filter((section) => {
+      if (
+        isCompactLayoutBuilder.value &&
+        section.id === 'fields' &&
+        (compactAssignedFieldItems.value.length > 0 ||
+          compactFieldTreeNodes.value.length > 0)
+      ) {
+        return true
+      }
+      return section.assigned.length > 0 || section.available.length > 0
+    }),
 )
 
 /** Writable copies for vue-draggable-next (computed lists break Sortable clone). */
@@ -448,6 +589,9 @@ watch(
   (enabled) => {
     if (enabled) {
       void loadBlockLayouts(collectionName.value)
+      void loadFieldPalette(collectionName.value)
+    } else {
+      allNestedParentItems.value = []
     }
   },
 )
@@ -464,9 +608,12 @@ async function loadFieldPalette(collection: string): Promise<void> {
   paletteLoading.value = true
   paletteError.value = null
   try {
-    const [fields, relatedObjects] = await Promise.all([
+    const [fields, relatedObjects, nestedParents] = await Promise.all([
       buildLivePalette(collection),
       buildRelatedObjectPalette(collection),
+      props.showBlockLayoutsPalette
+        ? buildNestedParentPalette(collection)
+        : Promise.resolve([] as PaletteItem[]),
     ])
     // Shared multi-file Attachments live under Custom. Single-file Image
     // fields (file-image / multiple:false) stay in Available fields.
@@ -478,6 +625,7 @@ async function loadFieldPalette(collection: string): Promise<void> {
     allRelatedObjectItems.value = relatedObjects.filter(
       (item) => item.component !== 'Files',
     )
+    allNestedParentItems.value = nestedParents
   } catch (err) {
     paletteError.value =
       err instanceof Error
@@ -485,6 +633,7 @@ async function loadFieldPalette(collection: string): Promise<void> {
         : t('formBuilder.loadSchemaError', 'Failed to load collection schema from the registry.')
     allPaletteItems.value = []
     allRelatedObjectItems.value = []
+    allNestedParentItems.value = []
   } finally {
     paletteLoading.value = false
   }
@@ -1011,6 +1160,7 @@ const selectedFieldSupportsFormat = computed(() =>
 const selectedFieldSupportsReadonly = computed(() =>
   Boolean(
     selectedField.value &&
+      !isCompactLayoutBuilder.value &&
       !isDataTableField(selectedField.value) &&
       !isTreeTableField(selectedField.value) &&
       !isSchedulerField(selectedField.value) &&
@@ -2112,6 +2262,8 @@ function clonePaletteItem(item: PaletteItem): LayoutFieldMetadata {
     field: fieldKey,
     label: item.label,
     component: item.component,
+    // Compact layouts are display-only — fields are always read-only.
+    ...(isCompactLayoutBuilder.value ? { readonly: true } : {}),
     span:
       item.component === 'Files' && item.multiple === false
         ? 6
@@ -2758,45 +2910,76 @@ function hintTooltip(value: string) {
         >
           <p class="palette-section-label">{{ section.label }}</p>
 
-          <div v-if="section.assigned.length > 0" class="flex flex-col gap-1.5 mb-1.5">
+          <!-- Compact Fields: related-list style expandable M2O tree -->
+          <template v-if="isCompactLayoutBuilder && section.id === 'fields'">
             <div
-              v-for="element in section.assigned"
-              :key="element.id"
-              class="palette-card palette-card--assigned"
-              :title="element.fieldKey"
+              v-if="compactAssignedFieldItems.length > 0"
+              class="flex flex-col gap-1.5 mb-1.5"
             >
-              <span class="palette-card__drag palette-card__drag--muted" aria-hidden="true">⠿</span>
-              <i class="palette-card__icon pi" :class="paletteIcon(element)" aria-hidden="true" />
-              <span class="flex-1 min-w-0 truncate text-[0.84rem] leading-tight">
-                {{ element.label }}
-              </span>
+              <div
+                v-for="element in compactAssignedFieldItems"
+                :key="element.id"
+                class="palette-card palette-card--assigned"
+                :title="element.fieldKey"
+              >
+                <span class="palette-card__drag palette-card__drag--muted" aria-hidden="true">⠿</span>
+                <i class="palette-card__icon pi" :class="paletteIcon(element)" aria-hidden="true" />
+                <span class="flex-1 min-w-0 truncate text-[0.84rem] leading-tight">
+                  {{ element.label }}
+                </span>
+              </div>
             </div>
-          </div>
 
-          <VueDraggableNext
-            v-if="(sectionDragLists[section.id] ?? []).length > 0"
-            :list="sectionDragLists[section.id]"
-            :group="{ name: 'layout-fields', pull: 'clone', put: false }"
-            :sort="false"
-            :clone="clonePaletteItem"
-            v-bind="DIALOG_SORTABLE_ATTRS"
-            item-key="id"
-            tag="div"
-            class="flex flex-col gap-1.5 min-h-8"
-          >
-            <div
-              v-for="element in sectionDragLists[section.id]"
-              :key="element.id"
-              class="palette-card"
-              :title="element.fieldKey"
-            >
-              <span class="palette-card__drag" aria-hidden="true">⠿</span>
-              <i class="palette-card__icon pi" :class="paletteIcon(element)" aria-hidden="true" />
-              <span class="flex-1 min-w-0 truncate text-[0.84rem] text-ink leading-tight">
-                {{ element.label }}
-              </span>
+            <CompactPaletteFieldTree
+              :nodes="compactFieldTreeNodes"
+              :expanded-keys="compactExpandedKeys"
+              :palette-icon="paletteIcon"
+              :clone-palette-item="clonePaletteItem"
+              @toggle="toggleCompactFieldExpand"
+            />
+          </template>
+
+          <template v-else>
+            <div v-if="section.assigned.length > 0" class="flex flex-col gap-1.5 mb-1.5">
+              <div
+                v-for="element in section.assigned"
+                :key="element.id"
+                class="palette-card palette-card--assigned"
+                :title="element.fieldKey"
+              >
+                <span class="palette-card__drag palette-card__drag--muted" aria-hidden="true">⠿</span>
+                <i class="palette-card__icon pi" :class="paletteIcon(element)" aria-hidden="true" />
+                <span class="flex-1 min-w-0 truncate text-[0.84rem] leading-tight">
+                  {{ element.label }}
+                </span>
+              </div>
             </div>
-          </VueDraggableNext>
+
+            <VueDraggableNext
+              v-if="(sectionDragLists[section.id] ?? []).length > 0"
+              :list="sectionDragLists[section.id]"
+              :group="{ name: 'layout-fields', pull: 'clone', put: false }"
+              :sort="false"
+              :clone="clonePaletteItem"
+              v-bind="DIALOG_SORTABLE_ATTRS"
+              item-key="id"
+              tag="div"
+              class="flex flex-col gap-1.5 min-h-8"
+            >
+              <div
+                v-for="element in sectionDragLists[section.id]"
+                :key="element.id"
+                class="palette-card"
+                :title="element.fieldKey"
+              >
+                <span class="palette-card__drag" aria-hidden="true">⠿</span>
+                <i class="palette-card__icon pi" :class="paletteIcon(element)" aria-hidden="true" />
+                <span class="flex-1 min-w-0 truncate text-[0.84rem] text-ink leading-tight">
+                  {{ element.label }}
+                </span>
+              </div>
+            </VueDraggableNext>
+          </template>
         </section>
       </template>
       </div>

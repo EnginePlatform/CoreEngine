@@ -6,8 +6,8 @@ import {
   type FilterPair,
 } from '@/core/relatedTransferFilterPairs'
 import {
-  childCollectionHasRelationTo,
   keysEqual,
+  listChildLookupBridgeCollections,
   relatedCollectionForCollectionField,
   relationField,
   relationManyCollection,
@@ -28,6 +28,9 @@ import { humanizeFieldName } from '@/modules/entities/utils/recordDisplay'
 import { isFieldM2O } from '@/modules/entities/utils/relatedTransferSchema'
 
 const AUDIT_SOURCE_FIELDS = new Set(['user_created', 'user_updated', 'owner_id'])
+/** Synthetic Parent collection for session / View-as-role actor filters. */
+export const CHILD_LOOKUP_CURRENT_USER_PARENT = '$CURRENT_USER'
+const USERS_COLLECTION = 'users'
 const EXCLUDED_DEFAULT_SPECIAL = new Set([
   'address',
   'files',
@@ -93,9 +96,12 @@ export function useChildLookupFieldConfig(options: {
   const sourceFields = ref<FieldDefinition[]>([])
   const parentFields = ref<FieldDefinition[]>([])
   const parentNestedFieldsByCollection = ref<Record<string, FieldDefinition[]>>({})
+  const currentUserFields = ref<FieldDefinition[]>([])
+  const currentUserNestedFieldsByCollection = ref<Record<string, FieldDefinition[]>>({})
   const childFieldsLoading = ref(false)
   const sourceFieldsLoading = ref(false)
   const parentFieldsLoading = ref(false)
+  const currentUserFieldsLoading = ref(false)
 
   const sourceFieldOptions = computed<FieldOption[]>(() => {
     const self = fieldApiNameOf()
@@ -128,24 +134,41 @@ export function useChildLookupFieldConfig(options: {
     return relation ? relationRelatedCollection(relation) : ''
   })
 
+  function bridgeCollectionOptions(
+    source: string,
+    valueCollection: string,
+  ): FieldOption[] {
+    if (!source) return []
+    const hits = listChildLookupBridgeCollections(
+      relationDefinitions.value,
+      collectionOptions.value.map((collection) => collection.value),
+      {
+        currentCollection: collectionOf(),
+        sourceCollection: source,
+        valueCollection,
+      },
+    )
+    return hits.map((hit) => {
+      const base =
+        collectionOptions.value.find((collection) =>
+          keysEqual(collection.value, hit.collection),
+        ) ?? {
+          label: humanizeFieldName(hit.collection),
+          value: hit.collection,
+        }
+      if (!hit.viaRelatedCollection) return base
+      const viaLabel = humanizeFieldName(hit.viaRelatedCollection)
+      return {
+        value: base.value,
+        label: `${base.label} (${t('formBuilder.childLookupVia', 'via')} ${viaLabel})`,
+      }
+    })
+  }
+
   const filteredCollectionOptions = computed(() => {
     const source = sourceCollection.value
     const valueCollection = relatedEntityOf() ?? ''
-    const bridgeOptions = !source
-      ? []
-      : collectionOptions.value.filter(
-          (collection) =>
-            !keysEqual(collection.value, collectionOf()) &&
-            !keysEqual(collection.value, valueCollection) &&
-            !keysEqual(collection.value, source) &&
-            childCollectionHasRelationTo(relationDefinitions.value, collection.value, source) &&
-            (!valueCollection ||
-              childCollectionHasRelationTo(
-                relationDefinitions.value,
-                collection.value,
-                valueCollection,
-              )),
-        )
+    const bridgeOptions = bridgeCollectionOptions(source, valueCollection)
 
     // M2O picklists may query the related entity directly and filter via Lookup filter
     // (e.g. variant where variant_type = $parent.variant_type).
@@ -244,8 +267,8 @@ export function useChildLookupFieldConfig(options: {
     return [none, ...scalars.map(toOption)]
   })
 
-  const parentRelationOptions = computed<ParentRelationOption[]>(() =>
-    relationDefinitions.value
+  const parentRelationOptions = computed<ParentRelationOption[]>(() => {
+    const relations = relationDefinitions.value
       .filter(
         (relation) =>
           keysEqual(relationManyCollection(relation), collectionOf()) &&
@@ -255,8 +278,19 @@ export function useChildLookupFieldConfig(options: {
         label: `${humanizeFieldName(relationField(relation))} (${relationRelatedCollection(relation)})`,
         field: relationField(relation),
         collection: relationRelatedCollection(relation),
-      })),
-  )
+      }))
+    return [
+      {
+        label: t(
+          'formBuilder.childLookupParentCurrentUser',
+          'Current user ($CURRENT_USER)',
+        ),
+        field: CHILD_LOOKUP_CURRENT_USER_PARENT,
+        collection: USERS_COLLECTION,
+      },
+      ...relations,
+    ]
+  })
 
   const parentRelationField = computed(() => {
     const configured = draft.value.parentField
@@ -267,6 +301,9 @@ export function useChildLookupFieldConfig(options: {
   })
 
   const parentCollection = computed(() => {
+    if (parentRelationField.value === CHILD_LOOKUP_CURRENT_USER_PARENT) {
+      return USERS_COLLECTION
+    }
     const relation = parentRelationOptions.value.find(
       (item) => item.field === parentRelationField.value,
     )
@@ -316,6 +353,31 @@ export function useChildLookupFieldConfig(options: {
         '',
     ),
   )
+
+  const currentUserFilterFieldOptions = computed(() => {
+    const nested = nestedFieldOptions(
+      currentUserFields.value,
+      currentUserNestedFieldsByCollection.value,
+      (field) =>
+        relatedCollectionForCollectionField(
+          relationDefinitions.value,
+          'users',
+          field.field,
+        ) ||
+        field.schema?.foreign_key_table ||
+        '',
+    )
+    const hasId = nested.some((option) => option.value === 'id')
+    return hasId
+      ? nested
+      : [
+          {
+            label: t('formBuilder.childLookupCurrentUserId', 'Id'),
+            value: 'id',
+          },
+          ...nested,
+        ]
+  })
 
   const filterPairs = computed<FilterPair[]>(() => {
     if (filterPairDrafts.value !== null) return filterPairDrafts.value
@@ -476,6 +538,34 @@ export function useChildLookupFieldConfig(options: {
     }
   }
 
+  async function loadCurrentUserFields(): Promise<void> {
+    currentUserFieldsLoading.value = true
+    try {
+      currentUserFields.value = await getCachedCollectionFields('users')
+      const relationFields = currentUserFields.value
+        .map((field) =>
+          relatedCollectionForCollectionField(
+            relationDefinitions.value,
+            'users',
+            field.field,
+          ),
+        )
+        .filter((related): related is string => Boolean(related))
+      const nestedEntries = await Promise.all(
+        Array.from(new Set(relationFields)).map(
+          async (relatedCollection) =>
+            [relatedCollection, await getCachedCollectionFields(relatedCollection)] as const,
+        ),
+      )
+      currentUserNestedFieldsByCollection.value = Object.fromEntries(nestedEntries)
+    } catch {
+      currentUserFields.value = []
+      currentUserNestedFieldsByCollection.value = {}
+    } finally {
+      currentUserFieldsLoading.value = false
+    }
+  }
+
   async function inferSettings(
     settings: LayoutFieldChildLookup,
   ): Promise<LayoutFieldChildLookup> {
@@ -502,9 +592,15 @@ export function useChildLookupFieldConfig(options: {
       const preferredParent =
         settings.parentField ||
         (inferredSourceName &&
-        parentRelationOptions.value.some((item) => item.field === inferredSourceName)
+        parentRelationOptions.value.some(
+          (item) =>
+            item.field === inferredSourceName &&
+            item.field !== CHILD_LOOKUP_CURRENT_USER_PARENT,
+        )
           ? inferredSourceName
-          : parentRelationOptions.value[0]?.field ?? '')
+          : parentRelationOptions.value.find(
+              (item) => item.field !== CHILD_LOOKUP_CURRENT_USER_PARENT,
+            )?.field ?? '')
       return {
         ...settings,
         sourceField: inferredSourceName || settings.sourceField,
@@ -614,24 +710,7 @@ export function useChildLookupFieldConfig(options: {
       return rel ? relationRelatedCollection(rel) : ''
     })()
     const valueCollection = relatedEntityOf() ?? ''
-    const bridgeOptions = sourceColl
-      ? collectionOptions.value.filter(
-          (collection) =>
-            !keysEqual(collection.value, collectionOf()) &&
-            !keysEqual(collection.value, sourceColl) &&
-            childCollectionHasRelationTo(
-              relationDefinitions.value,
-              collection.value,
-              sourceColl,
-            ) &&
-            (!valueCollection ||
-              childCollectionHasRelationTo(
-                relationDefinitions.value,
-                collection.value,
-                valueCollection,
-              )),
-        )
-      : []
+    const bridgeOptions = bridgeCollectionOptions(sourceColl, valueCollection)
     const selectable = [
       ...(sourceColl
         ? [
@@ -697,7 +776,12 @@ export function useChildLookupFieldConfig(options: {
     if (existing) {
       enabled.value = true
       draft.value = { ...emptySettings(), ...existing }
-      await Promise.all([loadChildFields(), loadSourceFields(), loadParentFields()])
+      await Promise.all([
+        loadChildFields(),
+        loadSourceFields(),
+        loadParentFields(),
+        loadCurrentUserFields(),
+      ])
       return
     }
     enabled.value = false
@@ -724,7 +808,12 @@ export function useChildLookupFieldConfig(options: {
     } else {
       draft.value = await inferNonM2OSettings(base)
     }
-    await Promise.all([loadChildFields(), loadSourceFields(), loadParentFields()])
+    await Promise.all([
+      loadChildFields(),
+      loadSourceFields(),
+      loadParentFields(),
+      loadCurrentUserFields(),
+    ])
   }
 
   async function updateSettings(patch: Partial<LayoutFieldChildLookup>): Promise<void> {
@@ -879,11 +968,13 @@ export function useChildLookupFieldConfig(options: {
     parentRelationField,
     showParentCollectionSelector,
     parentFilterFieldOptions,
+    currentUserFilterFieldOptions,
     sourceTokenFieldOptions,
     filterPairs,
     childFieldsLoading,
     sourceFieldsLoading,
     parentFieldsLoading,
+    currentUserFieldsLoading,
     resetFromStored,
     setEnabled,
     updateSettings,

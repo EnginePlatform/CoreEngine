@@ -8,7 +8,10 @@ import {
   loadStoredSensitivityByEntity,
   requiredComputedSensitivity,
 } from '../computed/computedSensitivity.js'
-import { clearComputedFieldMetaCache } from '../computed/fieldMeta.js'
+import {
+  clearComputedFieldMetaCache,
+  resolveFieldReadonly,
+} from '../computed/fieldMeta.js'
 import { clampSensitivity, clearFieldSecurityCache } from '../services/fieldSecurity.js'
 import { syncAutoNumberCounterFromOptions } from '../computed/applyAutoNumber.js'
 import {
@@ -27,6 +30,7 @@ import {
 } from './ddlSync.js'
 import {
   applyUniqueIndexActions,
+  filterUniqueIndexActions,
   planUniqueIndexActions,
 } from './uniqueGroups.js'
 import { createRegistryEntity, ensureLeanJunctionEntity } from './entityRegistry.js'
@@ -186,20 +190,30 @@ function mapFieldRow(row: Record<string, unknown>): RegistryFieldRow {
         }),
       )
     : []
+  const apiName = String(row.api_name)
+  const options = asObject(row.options)
+  const iface = String(row.interface)
+  const isSystem = Boolean(row.is_system)
   return {
     id: String(row.id),
-    apiName: String(row.api_name),
+    apiName,
     label: String(row.label ?? row.api_name),
     type: String(row.field_type),
-    interface: String(row.interface),
-    options: asObject(row.options),
+    interface: iface,
+    options,
     displayOptions: asObject(row.display_options),
     labelTranslations,
     required: Boolean(row.required),
-    readonly: Boolean(row.readonly),
+    readonly: resolveFieldReadonly(
+      apiName,
+      isSystem,
+      options,
+      iface,
+      Boolean(row.readonly),
+    ),
     hidden: Boolean(row.hidden),
     sort: Number(row.sort ?? 0),
-    isSystem: Boolean(row.is_system),
+    isSystem,
     isUnique: Boolean(row.is_unique),
     isIndexed: Boolean(row.is_indexed),
     sensitivity: clampSensitivity(row.sensitivity),
@@ -276,7 +290,10 @@ async function planUsersAppUsersDdl(entityApiName: string): Promise<DdlAction[]>
   })
 }
 
-async function applyDdlAndUniques(entityApiName: string): Promise<void> {
+async function applyDdlAndUniques(
+  entityApiName: string,
+  options?: { uniqueScopeFields?: string[] },
+): Promise<void> {
   const entity = await resolveEntityRow(entityApiName)
   if (isUsersAssetCollection(entityApiName)) {
     const ddl = await planUsersAppUsersDdl(entityApiName)
@@ -302,7 +319,8 @@ async function applyDdlAndUniques(entityApiName: string): Promise<void> {
     includeBackfill: true,
   })
   await applyDdlActions(ddl)
-  const unique = await planUniqueIndexActions(entityApiName)
+  let unique = await planUniqueIndexActions(entityApiName)
+  unique = filterUniqueIndexActions(unique, options?.uniqueScopeFields)
   if (unique.length) await applyUniqueIndexActions(unique)
 }
 
@@ -792,9 +810,10 @@ export async function createRegistryField(
     shouldApplyTypedDdl(entity.backend_target, entity.backend_config, entityApiName)
 
   if (canDdl && shouldPromoteField(apiName, fieldType)) {
-    await applyDdlAndUniques(entityApiName)
+    await applyDdlAndUniques(entityApiName, { uniqueScopeFields: [apiName] })
   } else if (canDdl && input.isUnique) {
-    const unique = await planUniqueIndexActions(entityApiName)
+    let unique = await planUniqueIndexActions(entityApiName)
+    unique = filterUniqueIndexActions(unique, [apiName])
     if (unique.length) await applyUniqueIndexActions(unique)
   }
 
@@ -813,8 +832,10 @@ export async function updateRegistryField(
     entity_id: string
     api_name: string
     field_type: string
+    interface: string
     options: Record<string, unknown> | null
     is_system: boolean
+    readonly: boolean
     is_unique: boolean
     entity_api_name: string
     relation_kind: string | null
@@ -823,8 +844,10 @@ export async function updateRegistryField(
             f.entity_id::text AS entity_id,
             f.api_name,
             f.field_type,
+            f.interface,
             f.options,
             f.is_system,
+            COALESCE(f.readonly, false) AS readonly,
             COALESCE(f.is_unique, false) AS is_unique,
             e.api_name AS entity_api_name,
             r.kind AS relation_kind
@@ -952,6 +975,24 @@ export async function updateRegistryField(
     }
   }
 
+  // System Name Auto Number stays read-only; String keeps Setup choice.
+  let nextReadonly: boolean | null =
+    input.readonly !== undefined ? Boolean(input.readonly) : null
+  if (current.is_system && current.api_name === 'name') {
+    const effectiveOptions =
+      nextOptionsJson != null
+        ? asObject(JSON.parse(nextOptionsJson) as unknown)
+        : asObject(current.options)
+    const effectiveIface = iface ?? String(current.interface || 'input')
+    nextReadonly = resolveFieldReadonly(
+      'name',
+      true,
+      effectiveOptions,
+      effectiveIface,
+      nextReadonly ?? Boolean(current.readonly),
+    )
+  }
+
   await query(
     `UPDATE public.fields SET
        api_name = COALESCE($2, api_name),
@@ -980,7 +1021,7 @@ export async function updateRegistryField(
         ? JSON.stringify(asObject(input.displayOptions))
         : null,
       input.required !== undefined ? Boolean(input.required) : null,
-      input.readonly !== undefined ? Boolean(input.readonly) : null,
+      nextReadonly,
       input.hidden !== undefined ? Boolean(input.hidden) : null,
       input.sort !== undefined ? Number(input.sort) : null,
       forceClearUnique
@@ -1064,7 +1105,12 @@ export async function updateRegistryField(
         entityApiName,
       )
     ) {
-      await applyDdlAndUniques(entityApiName)
+      const uniqueScopeFields = Array.from(
+        new Set(
+          [nextApiName, current.api_name].map((n) => String(n || '').trim()).filter(Boolean),
+        ),
+      )
+      await applyDdlAndUniques(entityApiName, { uniqueScopeFields })
     }
   }
 
@@ -1097,8 +1143,7 @@ export async function deleteRegistryField(
     [entityId, fieldApiName],
   )
   const field = rows[0]
-  if (!field) return false
-  if (field.is_system) {
+  if (field?.is_system) {
     const allow =
       options?.allowSystem === true && RETIRABLE_SYSTEM_FIELDS.has(fieldApiName)
     if (!allow) {
@@ -1109,15 +1154,8 @@ export async function deleteRegistryField(
     throw new Error('Refusing to delete id field')
   }
 
-  await query(`DELETE FROM public.fields WHERE id = $1::uuid`, [field.id])
-  await bumpEntitySyncVersion(entityId)
-  clearCrmStorageCache()
-  clearComputedFieldMetaCache()
-  clearFieldSecurityCache()
-  if (isUsersAssetCollection(entityApiName)) {
-    clearUsersProfileColumnCache()
-  }
-
+  // DROP before registry DELETE so a failed DROP leaves the field for retry,
+  // and a missing registry row can still purge an orphan column.
   if (dropPhysical) {
     if (isUsersAssetCollection(entityApiName)) {
       if (!USERS_RESERVED_COLUMNS.has(fieldApiName)) {
@@ -1155,12 +1193,26 @@ export async function deleteRegistryField(
     }
   }
 
+  if (!field) return false
+
+  await query(`DELETE FROM public.fields WHERE id = $1::uuid`, [field.id])
+  await bumpEntitySyncVersion(entityId)
+  clearCrmStorageCache()
+  clearComputedFieldMetaCache()
+  clearFieldSecurityCache()
+  if (isUsersAssetCollection(entityApiName)) {
+    clearUsersProfileColumnCache()
+  }
+
   // applyDdl refreshes indexes after registry delete (and after optional DROP).
   if (options?.applyDdl) {
     if (isUsersAssetCollection(entityApiName)) {
-      await applyDdlAndUniques(entityApiName)
+      await applyDdlAndUniques(entityApiName, {
+        uniqueScopeFields: [fieldApiName],
+      })
     } else {
-      const unique = await planUniqueIndexActions(entityApiName)
+      let unique = await planUniqueIndexActions(entityApiName)
+      unique = filterUniqueIndexActions(unique, [fieldApiName])
       await applyUniqueIndexActions(unique)
     }
   }

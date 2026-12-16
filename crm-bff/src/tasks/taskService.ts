@@ -11,6 +11,7 @@ import {
   parseScheduleSpec,
   type ScheduleSpec,
 } from './scheduleSpec.js'
+import { resolveOrgTimeZone } from '../booking/bookingTime.js'
 import { scheduleFailedRunNotify } from '../ops/failedRunNotify.js'
 import { executeJobType, isJobType, type JobType } from './jobTypes.js'
 
@@ -195,12 +196,8 @@ export async function upsertScheduledTask(
   const cron = crons[0] ?? ''
   if (!cron) throw new Error('schedule is required')
   for (const expression of crons) validateCron(expression)
-  const timezone = (input.timezone || 'UTC').trim() || 'UTC'
-  try {
-    Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date())
-  } catch {
-    throw new Error(`Unknown timezone "${timezone}"`)
-  }
+  // Always use Setup → Company Information timezone (ignore per-task override).
+  const timezone = await resolveOrgTimeZone()
   const enabled = input.enabled === true
   const params = input.params && typeof input.params === 'object' ? input.params : {}
   const nextRun = enabled ? computeNextRun(spec, timezone) : null
@@ -308,10 +305,13 @@ export async function listDueTasks(now = new Date()): Promise<ScheduledTaskRow[]
 }
 
 export async function refreshNextRun(task: ScheduledTaskRow, from = new Date()): Promise<void> {
-  const next = task.enabled ? computeNextRun(task.schedule, task.timezone, from) : null
+  const timezone = await resolveOrgTimeZone()
+  const next = task.enabled ? computeNextRun(task.schedule, timezone, from) : null
   await query(
-    `UPDATE public.app_scheduled_tasks SET next_run_at = $2 WHERE id = $1::uuid`,
-    [task.id, next],
+    `UPDATE public.app_scheduled_tasks
+     SET next_run_at = $2, timezone = $3
+     WHERE id = $1::uuid`,
+    [task.id, next, timezone],
   )
 }
 
@@ -334,7 +334,8 @@ async function executeScheduledTaskRun(
   if (!runId) throw new Error('Failed to create task run')
 
   try {
-    const result = await executeJobType(task.jobType, task.params, task.timezone)
+    const timezone = await resolveOrgTimeZone()
+    const result = await executeJobType(task.jobType, task.params, timezone)
     const updated = await query(
       `UPDATE public.app_task_runs
        SET status = 'SUCCEEDED',
@@ -345,15 +346,16 @@ async function executeScheduledTaskRun(
       [runId, JSON.stringify(result)],
     )
     const finishedAt = new Date()
-    const next = task.enabled ? computeNextRun(task.schedule, task.timezone, finishedAt) : null
+    const next = task.enabled ? computeNextRun(task.schedule, timezone, finishedAt) : null
     await query(
       `UPDATE public.app_scheduled_tasks
        SET last_run_at = $2,
            next_run_at = $3,
            last_status = 'SUCCEEDED',
-           last_error = NULL
+           last_error = NULL,
+           timezone = $4
        WHERE id = $1::uuid`,
-      [task.id, finishedAt, next],
+      [task.id, finishedAt, next, timezone],
     )
     return mapRun(updated[0]!)
   } catch (error) {
@@ -368,15 +370,17 @@ async function executeScheduledTaskRun(
       [runId, message],
     )
     const finishedAt = new Date()
-    const next = task.enabled ? computeNextRun(task.schedule, task.timezone, finishedAt) : null
+    const timezone = await resolveOrgTimeZone()
+    const next = task.enabled ? computeNextRun(task.schedule, timezone, finishedAt) : null
     await query(
       `UPDATE public.app_scheduled_tasks
        SET last_run_at = $2,
            next_run_at = $3,
            last_status = 'FAILED',
-           last_error = $4
+           last_error = $4,
+           timezone = $5
        WHERE id = $1::uuid`,
-      [task.id, finishedAt, next, message],
+      [task.id, finishedAt, next, message, timezone],
     )
     scheduleFailedRunNotify({
       kind: 'task',

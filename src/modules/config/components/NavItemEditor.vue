@@ -80,6 +80,10 @@ const targetKind = computed<NavTargetKind>({
   set: (kind) => {
     if (draft.value?.type !== 'link') return
     draft.value.target = defaultTargetForKind(kind)
+    if (kind === 'home' || kind === 'projects') {
+      const kindLabel = targetKindOptions.value.find((option) => option.value === kind)?.label
+      applyLabelIfEmpty(kindLabel ?? '')
+    }
   },
 })
 
@@ -91,13 +95,36 @@ const objectCollection = computed<string>({
   set: (value) => {
     if (draft.value?.type === 'link' && draft.value.target.kind === 'object') {
       draft.value.target.collection = value
-      void applyCollectionIcon(value)
+      void applyCollectionTarget(value)
     }
   },
 })
 
-/** Copy the object's configured icon onto the menu link when a collection is chosen. */
-async function applyCollectionIcon(collection: string): Promise<void> {
+function pickerLabel(options: NavPickerOption[], value: string): string {
+  if (!value) return ''
+  return options.find((option) => option.value === value)?.label?.trim() || ''
+}
+
+function isEmptyOrUntitledLabel(label: string): boolean {
+  const trimmed = label.trim()
+  if (!trimmed) return true
+  const untitled = t('navigation.untitledItem', 'Untitled').trim()
+  return Boolean(untitled && trimmed.toLowerCase() === untitled.toLowerCase())
+}
+
+function applyLabelIfEmpty(nextLabel: string): void {
+  if (!draft.value || !nextLabel) return
+  if (!isEmptyOrUntitledLabel(draft.value.label ?? '')) return
+  draft.value.label = nextLabel
+}
+
+function applyTargetLabel(nextLabel: string): void {
+  if (!draft.value || !nextLabel) return
+  draft.value.label = nextLabel
+}
+
+/** Copy the object's label + icon onto the menu link when a collection is chosen. */
+async function applyCollectionTarget(collection: string): Promise<void> {
   if (!draft.value || !collection) return
   await ensureOptions()
   if (
@@ -107,10 +134,9 @@ async function applyCollectionIcon(collection: string): Promise<void> {
   ) {
     return
   }
-  const icon = collections.value
-    .find((option) => option.value === collection)
-    ?.icon
-    ?.trim()
+  const option = collections.value.find((entry) => entry.value === collection)
+  applyTargetLabel(option?.label?.trim() || '')
+  const icon = option?.icon?.trim()
   draft.value.icon = icon || undefined
 }
 
@@ -134,6 +160,7 @@ const dashboardId = computed<string>({
   set: (value) => {
     if (draft.value?.type === 'link' && draft.value.target.kind === 'dashboard') {
       draft.value.target.dashboardId = value
+      applyTargetLabel(pickerLabel(dashboards.value, value))
     }
   },
 })
@@ -146,6 +173,9 @@ const reportIds = computed<string[]>({
   set: (value) => {
     if (draft.value?.type === 'link' && draft.value.target.kind === 'reports') {
       draft.value.target.reportIds = value
+      if (value.length === 1) {
+        applyTargetLabel(pickerLabel(reports.value, value[0] ?? ''))
+      }
     }
   },
 })

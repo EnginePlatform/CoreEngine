@@ -37,11 +37,13 @@ const props = defineProps<{
   parentRelationField: string
   showParentCollectionSelector: boolean
   parentFilterFieldOptions: FieldOption[]
+  currentUserFilterFieldOptions?: FieldOption[]
   sourceTokenFieldOptions: FieldOption[]
   filterPairs: FilterPair[]
   childFieldsLoading?: boolean
   sourceFieldsLoading?: boolean
   parentFieldsLoading?: boolean
+  currentUserFieldsLoading?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -211,12 +213,14 @@ const showLookupQuery = computed(
             :source-options="childFieldOptions"
             :filter-options="parentFilterFieldOptions"
             :source-token-options="sourceTokenFieldOptions"
+            :current-user-token-options="currentUserFilterFieldOptions ?? []"
             :source-placeholder="t('formBuilder.childLookupFilterField', 'Child collection field')"
             :filter-placeholder="t('formBuilder.childLookupParentFilterField', 'Parent field')"
             :source-token-placeholder="t('formBuilder.childLookupSourceTokenField', 'Current / source field')"
+            :current-user-token-placeholder="t('formBuilder.childLookupCurrentUserTokenField', 'Current user field')"
             :add-label="t('formBuilder.childLookupAddFilterPair', 'Add filter condition')"
             :source-loading="childFieldsLoading"
-            :filter-loading="parentFieldsLoading"
+            :filter-loading="parentFieldsLoading || currentUserFieldsLoading"
             @add="emit('add-filter')"
             @update-pair="(pairIndex, patch) => emit('update-filter', pairIndex, patch)"
             @remove="emit('remove-filter', $event)"

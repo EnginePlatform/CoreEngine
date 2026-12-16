@@ -22,6 +22,7 @@ import {
   buildFieldTreeNodes,
   collectExpandedTreeKeys,
   filterFieldTreeNodes,
+  MAX_NESTED_FIELD_TREE_DEPTH,
   pruneSelectedFieldTreeNodes,
 } from '@/core/fieldOptions'
 import { resolveColumnFieldPath } from '@/core/dataTableFieldPath'
@@ -95,6 +96,19 @@ const availableFieldSearch = ref('')
 const expandedTreeKeys = ref<Record<string, boolean>>({})
 const listActionsCollapsed = ref(true)
 
+/** Envelope / PK fields — not useful as related-list columns (record link uses Id separately). */
+const HIDDEN_FROM_AVAILABLE_FIELDS = new Set(['id', 'is_deleted', 'is_archived'])
+
+function isHiddenFromAvailableFields(fieldApiName: string): boolean {
+  return HIDDEN_FROM_AVAILABLE_FIELDS.has(String(fieldApiName || '').trim().toLowerCase())
+}
+
+function withoutHiddenAvailableFields(
+  fields: FieldDefinition[],
+): FieldDefinition[] {
+  return fields.filter((field) => !isHiddenFromAvailableFields(field.field))
+}
+
 const selectedColumns = computed(() =>
   localColumns.value.filter((column) => column.enabled !== false),
 )
@@ -107,18 +121,31 @@ const selectedColumnsModel = computed({
 const selectedFieldSet = computed(
   () => new Set(selectedColumns.value.map((column) => column.field)),
 )
-const relatedCollectionForField = (field: FieldDefinition): string =>
+const relatedCollectionForField = (
+  field: FieldDefinition,
+  owningCollection = props.collection,
+): string =>
   relatedCollectionForCollectionField(
     relationDefinitions.value,
-    props.collection,
+    owningCollection,
     field.field,
   ) || field.schema?.foreign_key_table || ''
 
 const availableTreeNodes = computed(() => {
+  const nestedFiltered = Object.fromEntries(
+    Object.entries(nestedFieldsByCollection.value).map(([collection, fields]) => [
+      collection,
+      withoutHiddenAvailableFields(fields),
+    ]),
+  )
   const tree = buildFieldTreeNodes(
-    schemaFields.value,
-    nestedFieldsByCollection.value,
+    withoutHiddenAvailableFields(schemaFields.value),
+    nestedFiltered,
     relatedCollectionForField,
+    {
+      owningCollection: props.collection,
+      maxDepth: MAX_NESTED_FIELD_TREE_DEPTH,
+    },
   )
   return pruneSelectedFieldTreeNodes(tree, selectedFieldSet.value)
 })
@@ -963,24 +990,55 @@ async function loadFields(collection: string): Promise<void> {
     schemaFields.value = collectionFields as unknown as FieldDefinition[]
     relationDefinitions.value = relations as unknown as RelationDefinition[]
 
-    const relationCollections = schemaFields.value
-      .map((field) =>
-        relatedCollectionForCollectionField(
-          relationDefinitions.value,
-          collection,
-          field.field,
-        ) || field.schema?.foreign_key_table || '',
+    // BFS-load related entity fields for nested expandable paths
+    // (e.g. contact → account → price_group).
+    const nestedMap: Record<string, FieldDefinition[]> = {}
+    let frontier: Array<{ collection: string; fields: FieldDefinition[] }> = [
+      {
+        collection,
+        fields: collectionFields as unknown as FieldDefinition[],
+      },
+    ]
+    for (let depth = 0; depth < MAX_NESTED_FIELD_TREE_DEPTH; depth += 1) {
+      const nextCollections = new Set<string>()
+      for (const level of frontier) {
+        for (const field of level.fields) {
+          const related =
+            relatedCollectionForCollectionField(
+              relationDefinitions.value,
+              level.collection,
+              field.field,
+            ) ||
+            field.schema?.foreign_key_table ||
+            ''
+          if (related && !nestedMap[related]) nextCollections.add(related)
+        }
+      }
+      if (!nextCollections.size) break
+      const nestedEntries = await Promise.all(
+        Array.from(nextCollections).map(async (relatedCollection) => {
+          const relatedFields = (await getCachedCollectionFields(
+            relatedCollection,
+          )) as unknown as FieldDefinition[]
+          return [relatedCollection, relatedFields] as const
+        }),
       )
-      .filter((related): related is string => Boolean(related))
-    const nestedEntries = await Promise.all(
-      Array.from(new Set(relationCollections)).map(async (relatedCollection) => [
-        relatedCollection,
-        await getCachedCollectionFields(relatedCollection),
-      ] as const),
-    )
-    nestedFieldsByCollection.value = Object.fromEntries(nestedEntries)
+      const nextFrontier: Array<{
+        collection: string
+        fields: FieldDefinition[]
+      }> = []
+      for (const [relatedCollection, relatedFields] of nestedEntries) {
+        nestedMap[relatedCollection] = relatedFields
+        nextFrontier.push({
+          collection: relatedCollection,
+          fields: relatedFields,
+        })
+      }
+      frontier = nextFrontier
+    }
+    nestedFieldsByCollection.value = nestedMap
     const templateEntries = await Promise.all(
-      Array.from(new Set(relationCollections)).map(async (relatedCollection) => {
+      Object.keys(nestedMap).map(async (relatedCollection) => {
         const template = await fetchCollectionDisplayTemplate(relatedCollection)
         return [relatedCollection, template?.trim() || ''] as const
       }),
@@ -2150,8 +2208,7 @@ const batchInsertHint = computed(() =>
   width: 100%;
   min-width: 0;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   font-family: Inter, system-ui, sans-serif;
   color: var(--list-ink);
@@ -2227,17 +2284,18 @@ const batchInsertHint = computed(() =>
 }
 
 .table-settings-designer__panels {
-  flex: 0 0 auto;
+  flex: 1 1 0;
+  align-self: stretch;
   width: 100%;
-  height: min(26rem, 46vh);
-  min-height: 20rem;
-  max-height: min(26rem, 46vh);
+  min-height: 16rem;
+  height: auto;
+  max-height: none;
   border: 0;
   background: transparent;
   overflow: hidden;
 }
 
-.table-settings-designer__panels :deep(.p-splitter) {
+.table-settings-designer__panels.p-splitter {
   height: 100%;
   min-height: 0;
 }

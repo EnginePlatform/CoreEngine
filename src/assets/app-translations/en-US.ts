@@ -121,7 +121,7 @@ const messages = {
     livePreview: 'Live preview',
     compactDetailsJson: 'Compact details JSON',
     schemaJson: 'Schema JSON',
-    compactHint: 'Compact details are generated from fields and Block Layouts on the canvas. DataTable fields become related counters; other fields become compact fields.',
+    compactHint: 'Compact details are generated from fields, Parent fields (M2O nested), and Block Layouts on the canvas. DataTable fields become related counters; other fields become compact fields.',
     blockLayoutHint: 'Fields from this Block Layout are included in compact details.',
     noUserCollections: 'No user collections found in the registry.',
     loadCollectionsError: 'Failed to load collections.',
@@ -892,6 +892,7 @@ const messages = {
       jobSyncPromoPrices: 'Call external flow',
       jobDispatchDueMessages: 'Dispatch due messages',
       jobPurgeArchivedRecords: 'Hard delete old Recycle Bin records',
+      jobActivateNewPrices: 'Activate new item prices',
       connection: 'External Flow',
       connectionHint: 'Key from Setup → External Flows (n8n or Activepieces).',
       connectionPlaceholder: 'Select external flow',
@@ -940,13 +941,15 @@ const messages = {
       rangeDays: 'Must be in range 1-31',
       rangeMonths: 'Must be in range 1-12',
       timezone: 'Timezone',
+      timezoneHint:
+        'Uses Setup → Company Information → Default Time Zone for all tasks.',
       enabled: 'Enabled',
       on: 'On',
       off: 'Off',
       description: 'Description',
       params: 'Params (JSON)',
       paramsHint:
-        'generate_slots: { "range": "next_month" }. verify_database: { "entity": "optional" }. call_connection: { "connectionKey": "sync_promo_prices", "payload": {} }. maintain_recent_views: { "retentionDays": 90, "maxPerUserCollection": 200 }. dispatch_due_messages: { "connectionKey": "dispatch_outbound_message", "limit": 50, "staleMinutes": 15, "maxAttempts": 5 } (past-lease sending → manual_review). purge_archived_records: { "retentionDays": 90, "limitPerEntity": 500 }.',
+        'generate_slots: { "range": "next_month" }. verify_database: { "entity": "optional" }. call_connection: { "connectionKey": "sync_promo_prices", "payload": {} }. maintain_recent_views: { "retentionDays": 90, "maxPerUserCollection": 200 }. dispatch_due_messages: { "connectionKey": "dispatch_outbound_message", "limit": 50, "staleMinutes": 15, "maxAttempts": 5 } (past-lease sending → manual_review). purge_archived_records: { "retentionDays": 90, "limitPerEntity": 500 }. activate_new_prices: { "activeGroupsOnly": true }.',
       paramsObject: 'Params must be a JSON object.',
       paramsInvalid: 'Params JSON is invalid.',
       columnName: 'Name',
@@ -1289,9 +1292,11 @@ const messages = {
       decimalPlaces: 'Decimals',
       defaultValue: 'Default Value',
       defaultValueNone: 'None',
+      defaultValueNowPlaceholder: '$NOW',
       defaultValueTrue: 'True',
       defaultValueFalse: 'False',
-      defaultValueHint: 'Used when creating new records. Stored in field options.',
+      defaultValueHint:
+        'Used when creating new records. For Date / DateTime fields, enter $NOW for the current date/time (or $NULL to clear).',
       defaultFromParent: 'Default from parent field',
       defaultFromParentExample: 'date_start',
       defaultFromParentEmpty: 'No matching fields on related (M2O) parents.',
@@ -1331,7 +1336,7 @@ const messages = {
       systemIdLockedHint:
         'System Id is a UUID primary key. Only label, visibility, and field security can be changed.',
       systemNameLockedHint:
-        'System Name: switch String / Auto Number and edit format. Required, read-only, unique, and indexed stay platform-owned.',
+        'System Name: switch String / Auto Number and edit format. Auto Number is always read-only; String Name allows toggling Read-only. Unique and indexed stay platform-owned.',
       numberMin: 'Minimum',
       numberMax: 'Maximum',
       numberBoundNone: 'None',
@@ -1437,7 +1442,7 @@ const messages = {
       setValuePlaceholder:
         'Value, $NOW / $NULL, or {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsHint:
-        'Values may use {{ templates }}, related paths (item.options), FIND / FIND_BETWEEN (return a row), and JSON_GET to pick a field. Example: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
+        'Lookups and picklists show a value picker. You can also use $NOW / $NULL, {{ templates }}, related paths (item.options), FIND / FIND_BETWEEN, and JSON_GET. Example: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsRequired: 'Each rule needs at least one field to set.',
       effectRequired:
         'Each rule needs at least one field to set, or a notify / call external flow / break action.',
@@ -1908,6 +1913,7 @@ const messages = {
     properties: 'Properties',
     searchFields: 'Search all fields...',
     paletteRegister: '{collection} (register)',
+    paletteParentFields: 'Parent fields',
     sectionCanvas: '{title} Canvas',
     noSearchResults: 'No fields match your search.',
     bindingKey: 'Binding key',
@@ -2019,6 +2025,7 @@ const messages = {
     childValueLookup: 'Child value lookup',
     childLookupSourceField: 'Source field',
     childLookupCollection: 'Child collection',
+    childLookupVia: 'via',
     childLookupSourceRelationField: 'Child source field',
     childLookupSourceRelationOptional: 'Optional when using Lookup filter',
     childLookupValueField: 'Value field',
@@ -2030,12 +2037,16 @@ const messages = {
     childLookupFallbackDefaultValue: 'Fallback from source field',
     childLookupParentCollection: 'Parent collection',
     childLookupParentCollectionNone: 'None',
+    childLookupParentCurrentUser: 'Current user ($CURRENT_USER)',
     childLookupParentFilter: 'Lookup filter',
     childLookupFilterHint:
-      'Match rows in the child collection (or the related object itself). Use parent/current fields or a fixed value — e.g. variant_type equals Parent variant_type. Operators support equals, contains, and ranges.',
+      'Pick Parent collection = Current user ($CURRENT_USER), then filter Equipment equals Parent field Profile / Equipment. Works on create and View-as-role. M2M values become an IN list.',
     childLookupFilterField: 'Child collection field',
     childLookupParentFilterField: 'Parent field',
     childLookupSourceTokenField: 'Current / source field',
+    childLookupCurrentUserTokenField: 'Current user field',
+    childLookupCurrentUserId: 'Id',
+    filterValueCurrentUser: 'Current user ($CURRENT_USER)',
     childLookupAddFilterPair: 'Add filter condition',
     configureChildLookup: 'Configure child value lookup',
     childLookupDialogTitle: 'Child value lookup · {label}',
@@ -2642,6 +2653,9 @@ const messages = {
     maxItems: 'Messages per page',
     maxItemsHint:
       'Newest messages shown first. Load more appends the next page (default {count}).',
+    showCompactLabels: 'Show Compact Layout labels',
+    showCompactLabelsHint:
+      'When on, each bubble shows Compact Layout field labels above values. When off, values only.',
     hideDrafts: 'Hide drafts',
     hideDraftsHint: 'When on, and a draft field is set, outgoing draft rows are omitted.',
   },

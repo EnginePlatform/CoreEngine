@@ -44,6 +44,13 @@ import {
 import { isFieldM2O } from '../utils/relatedTransferSchema'
 import { findRelationForField } from '../utils/fieldMapper'
 import {
+  collectNestedPathRelatedCollections,
+  isNestedFieldPath,
+  resolveColumnFieldPath,
+  resolveNestedCellValue,
+  rootFieldName,
+} from '@/core/dataTableFieldPath'
+import {
   bestParentRelation,
   parentFkFromRelation,
 } from '../utils/parentRelation'
@@ -394,7 +401,7 @@ export async function fetchCompactRecordDetails(
         collection,
         id,
         field,
-        record[field.field],
+        resolveNestedCellValue(record, field.field),
         await fetchTranslatedFieldLabel(collection, field.field, field.label),
       ),
     ),
@@ -446,7 +453,7 @@ export async function refreshCompactRuntimeFromRecord(
         runtime.collection,
         runtime.id,
         field,
-        record[field.field],
+        resolveNestedCellValue(record, field.field),
         labelByField.get(field.field) ?? field.label,
       ),
     ),
@@ -573,21 +580,25 @@ function buildFlowActionPayload(
   return payload
 }
 
-function isCompactSelfRecordLinkField(fieldName: string): boolean {
-  return DISPLAY_FIELD_CANDIDATES.some((candidate) => keysEqual(candidate, fieldName))
-}
-
 async function buildCompactRuntimeField(
   collection: string,
-  recordId: string | number,
+  _recordId: string | number,
   field: CompactRecordDetailsSchema['fields'][number],
   rawValue: unknown,
   label: string,
 ): Promise<CompactRecordRuntimeField> {
-  // AutoComplete = M2O lookup. Skip M2M / files / scalar fields.
+  const nestedContext = isNestedFieldPath(field.field)
+    ? await resolveCompactFieldValueContext(collection, field.field)
+    : null
+
+  // Only real M2O lookups become links (e.g. Group → item_group).
+  // Never link scalar Name / Code / title back to this same record — that is
+  // useless on Highlights and wrongly turns plain strings into hyperlinks.
   const m2oCollection =
     field.component === 'AutoComplete'
-      ? String(field.relatedCollection || '').trim()
+      ? String(
+          field.relatedCollection || nestedContext?.relatedCollection || '',
+        ).trim()
       : ''
   const m2oId =
     m2oCollection && m2oCollection.toLowerCase() !== 'files'
@@ -598,27 +609,60 @@ async function buildCompactRuntimeField(
     m2oId !== null &&
     m2oId !== ''
 
-  // Name / title / id (etc.) on this record → link to the current record itself.
-  const canLinkSelf =
-    !canLinkM2O &&
-    recordId !== null &&
-    recordId !== undefined &&
-    recordId !== '' &&
-    isCompactSelfRecordLinkField(field.field)
-
   return {
     id: field.id,
     field: field.field,
     label,
     value: await displayCompactFieldValue(collection, field, rawValue),
     span: field.span,
-    relatedCollection: canLinkM2O
-      ? m2oCollection
-      : canLinkSelf
-        ? collection
-        : undefined,
-    relatedId: canLinkM2O ? m2oId : canLinkSelf ? recordId : undefined,
+    relatedCollection: canLinkM2O ? m2oCollection : undefined,
+    relatedId: canLinkM2O ? m2oId : undefined,
   }
+}
+
+async function loadRelatedFieldsByCollectionForCompact(
+  paths: string[],
+  fields: FieldDefinition[],
+  relations: RelationDefinition[],
+): Promise<Record<string, FieldDefinition[]>> {
+  const relatedFieldsByCollection: Record<string, FieldDefinition[]> = {}
+  const firstHop = new Set<string>()
+
+  for (const path of paths) {
+    if (!isNestedFieldPath(path)) continue
+    const rootDefinition = fields.find((item) =>
+      keysEqual(item.field, rootFieldName(path)),
+    )
+    if (!rootDefinition) continue
+    const related =
+      findRelationForField(rootDefinition, relations)?.related_collection ??
+      rootDefinition.schema?.foreign_key_table
+    if (related) firstHop.add(related)
+  }
+
+  await Promise.all(
+    [...firstHop].map(async (relatedCollection) => {
+      relatedFieldsByCollection[relatedCollection] =
+        await getCachedCollectionFields(relatedCollection)
+    }),
+  )
+
+  const secondHop = collectNestedPathRelatedCollections(
+    paths,
+    fields,
+    relations,
+    relatedFieldsByCollection,
+  )
+  await Promise.all(
+    [...secondHop]
+      .filter((relatedCollection) => !relatedFieldsByCollection[relatedCollection])
+      .map(async (relatedCollection) => {
+        relatedFieldsByCollection[relatedCollection] =
+          await getCachedCollectionFields(relatedCollection)
+      }),
+  )
+
+  return relatedFieldsByCollection
 }
 
 async function compactItemRequestFields(
@@ -630,7 +674,34 @@ async function compactItemRequestFields(
     getCachedCollectionFields(collection),
     getCachedRelations() as Promise<RelationDefinition[]>,
   ])
+  const nestedPaths = schema.fields
+    .map((field) => field.field)
+    .filter((path) => isNestedFieldPath(path))
+  const relatedFieldsByCollection = await loadRelatedFieldsByCollectionForCompact(
+    nestedPaths,
+    fields,
+    relations,
+  )
+
   for (const field of schema.fields) {
+    if (isNestedFieldPath(field.field)) {
+      const resolved = resolveColumnFieldPath(
+        collection,
+        field.field,
+        fields,
+        relations,
+        relatedFieldsByCollection,
+      )
+      if (resolved) {
+        for (const requestField of resolved.requestFields) {
+          requestFields.add(requestField)
+        }
+      } else {
+        requestFields.add(field.field)
+      }
+      continue
+    }
+
     requestFields.add(field.field)
     if (
       field.component === 'M2MMultiSelect' ||
@@ -647,6 +718,53 @@ async function compactItemRequestFields(
     }
   }
   return Array.from(requestFields)
+}
+
+async function resolveCompactFieldValueContext(
+  collection: string,
+  fieldPath: string,
+): Promise<{
+  valueCollection: string
+  valueField: string
+  relatedCollection?: string
+  format?: string
+}> {
+  if (!isNestedFieldPath(fieldPath)) {
+    return {
+      valueCollection: collection,
+      valueField: fieldPath,
+    }
+  }
+
+  const [fields, relations] = await Promise.all([
+    getCachedCollectionFields(collection),
+    getCachedRelations() as Promise<RelationDefinition[]>,
+  ])
+  const relatedFieldsByCollection = await loadRelatedFieldsByCollectionForCompact(
+    [fieldPath],
+    fields,
+    relations,
+  )
+  const resolved = resolveColumnFieldPath(
+    collection,
+    fieldPath,
+    fields,
+    relations,
+    relatedFieldsByCollection,
+  )
+  if (!resolved) {
+    return {
+      valueCollection: collection,
+      valueField: fieldPath,
+    }
+  }
+
+  return {
+    valueCollection: resolved.valueCollection,
+    valueField: resolved.nestedField ?? resolved.rootField,
+    relatedCollection: resolved.relatedCollection,
+    format: resolved.format,
+  }
 }
 
 async function displayCompactM2MValue(
@@ -691,7 +809,11 @@ async function displayCompactFieldValue(
   field: CompactRecordDetailsSchema['fields'][number],
   value: unknown,
 ): Promise<string> {
-  const dateFormat = await compactDateFormat(collection, field)
+  const valueContext = await resolveCompactFieldValueContext(
+    collection,
+    field.field,
+  )
+  const dateFormat = await compactDateFormat(collection, field, valueContext)
   if (dateFormat) {
     return formatDateValue(value, dateFormat)
   }
@@ -713,19 +835,17 @@ async function displayCompactFieldValue(
     }
   }
 
+  const relatedCollection =
+    String(field.relatedCollection || valueContext.relatedCollection || '').trim()
   const relationId = extractRelationFieldId(value)
-  if (
-    field.relatedCollection &&
-    relationId !== null &&
-    relationId !== ''
-  ) {
+  if (relatedCollection && relationId !== null && relationId !== '') {
     const metadata = await fetchFieldRuntimeMetadata(
-      collection,
-      field.field,
+      valueContext.valueCollection,
+      valueContext.valueField,
       field.component,
     )
     const option = await fetchRelatedCollectionOptionById(
-      field.relatedCollection,
+      relatedCollection,
       relationId,
       metadata.template,
     )
@@ -735,8 +855,8 @@ async function displayCompactFieldValue(
 
   if (isChoiceComponent(field.component)) {
     const metadata = await fetchFieldRuntimeMetadata(
-      collection,
-      field.field,
+      valueContext.valueCollection,
+      valueContext.valueField,
       field.component,
     )
     const labels = choiceLabels(metadata.props.options)
@@ -754,12 +874,27 @@ async function displayCompactFieldValue(
 async function compactDateFormat(
   collection: string,
   field: CompactRecordDetailsSchema['fields'][number],
+  valueContext?: {
+    valueCollection: string
+    valueField: string
+    format?: string
+  },
 ): Promise<string | undefined> {
   if (!isDateComponent(field.component)) return undefined
 
-  const fields = await getCachedCollectionFields(collection) as FieldDefinition[]
-  const definition = fields.find((item) => item.field === field.field)
-  return effectiveDateDisplayFormat(field.format, definition)
+  const context =
+    valueContext ??
+    (await resolveCompactFieldValueContext(collection, field.field))
+  const fields = (await getCachedCollectionFields(
+    context.valueCollection,
+  )) as FieldDefinition[]
+  const definition = fields.find((item) =>
+    keysEqual(item.field, context.valueField),
+  )
+  return effectiveDateDisplayFormat(
+    field.format ?? context.format,
+    definition,
+  )
 }
 
 async function countRelatedRecords(

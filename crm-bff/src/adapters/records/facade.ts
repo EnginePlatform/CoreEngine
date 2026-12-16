@@ -834,15 +834,21 @@ async function findManyUserAssets(
     isAdmin || ids.length > 0 || Boolean(emailEq)
       ? requested
       : Math.min(requested, 50)
+  const fields = params.fields ?? null
   const nodes = await listUsers({
     ids: ids.length ? ids : null,
     emailEq,
     search,
-    fields: params.fields ?? null,
+    fields,
     limit,
     sort: params.sort ?? null,
   })
-  return { nodes, totalCount: nodes.length }
+  // Expand users.profile (etc.) when nested fields / *.* are requested — same
+  // path as crm_schema entities. Needed for $CURRENT_USER.profile.equipment filters.
+  const expanded = params.access
+    ? await expandRecordRelations('users', nodes, params.access, fields)
+    : nodes
+  return { nodes: expanded, totalCount: expanded.length }
 }
 
 function projectRegionNode(

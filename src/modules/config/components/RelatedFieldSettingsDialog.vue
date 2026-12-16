@@ -168,10 +168,15 @@ function applySettings(): void {
     maximizable
     :header="dialogHeader"
     class="related-field-settings-dialog"
-    :style="{ width: 'min(1100px, 96vw)', maxHeight: '92vh' }"
+    :style="{
+      width: 'min(72rem, 96vw)',
+      height: 'min(90vh, 56rem)',
+      maxHeight: '92vh',
+    }"
     :content-style="{
-      maxHeight: 'calc(92vh - 8.5rem)',
-      overflow: 'auto',
+      flex: '1 1 auto',
+      minHeight: 0,
+      overflow: 'hidden',
       display: 'flex',
       flexDirection: 'column',
     }"
@@ -189,21 +194,21 @@ function applySettings(): void {
       v-model="dataTableDraft"
       :collection="relatedCollection"
       :parent-collection="parentCollection"
-      class="related-field-settings-dialog__designer mt-3"
+      class="related-field-settings-dialog__designer mt-3 min-h-0 flex-1"
     />
 
     <TreeTableSettingsDesigner
       v-else-if="isTreeTable && treeTableDraft"
       v-model="treeTableDraft"
       :collection="parentCollection"
-      class="related-field-settings-dialog__designer mt-3"
+      class="related-field-settings-dialog__designer mt-3 min-h-0 flex-1"
     />
 
     <SchedulerSettingsDesigner
       v-else-if="isScheduler && schedulerDraft"
       v-model="schedulerDraft"
       :collection="parentCollection"
-      class="related-field-settings-dialog__designer mt-3"
+      class="related-field-settings-dialog__designer mt-3 min-h-0 flex-1"
     />
 
     <Message
@@ -234,8 +239,15 @@ function applySettings(): void {
 .related-field-settings-dialog.p-dialog {
   display: flex;
   flex-direction: column;
-  min-height: min(44rem, 92vh);
-  max-height: 92vh;
+  width: min(72rem, 96vw) !important;
+  height: min(90vh, 56rem) !important;
+  max-height: 92vh !important;
+}
+
+.related-field-settings-dialog.p-dialog-maximized {
+  width: 100vw !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
 }
 
 .related-field-settings-dialog .p-dialog-content {
@@ -243,16 +255,16 @@ function applySettings(): void {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
   padding-bottom: 0.75rem !important;
 }
 
 .related-field-settings-dialog .p-dialog-content > .related-field-settings-dialog__designer {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   align-self: stretch;
   min-height: 0;
   height: auto;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .related-field-settings-dialog .p-dialog-footer {

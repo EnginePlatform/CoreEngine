@@ -21,6 +21,9 @@ vi.mock('./dispatchDueMessages.js', () => ({
 vi.mock('./purgeArchivedRecords.js', () => ({
   purgeArchivedRecords: vi.fn(),
 }))
+vi.mock('./activateNewPrices.js', () => ({
+  activateNewPrices: vi.fn(),
+}))
 
 import { executeJobType, isJobType } from './jobTypes.js'
 
@@ -34,6 +37,7 @@ describe('call_connection job type', () => {
     expect(isJobType('call_connection')).toBe(true)
     expect(isJobType('send_notification')).toBe(true)
     expect(isJobType('sync_promo_prices')).toBe(false)
+    expect(isJobType('activate_new_prices')).toBe(true)
   })
 
   it('runs connection with payload and injects timeZone', async () => {

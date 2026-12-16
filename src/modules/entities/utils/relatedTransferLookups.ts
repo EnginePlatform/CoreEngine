@@ -2,8 +2,14 @@ import {
   resolveRelatedTransferValue,
   type RelatedTransferResolveContext,
 } from '@/core/relatedTransferResolver'
-import { keysEqual, readPath, resolveRecordKey, setPathValue } from '@/core/utils/object'
-import type { RelatedTransferSettings } from '@/interfaces'
+import {
+  keysEqual,
+  relatedCollectionForCollectionField,
+  relationField,
+  relationManyCollection,
+} from '@/core/relationHelpers'
+import { readPath, resolveRecordKey, setPathValue } from '@/core/utils/object'
+import type { RelatedTransferSettings, RelationDefinition } from '@/interfaces'
 import {
   formatDisplayValue,
   relatedRecordFallbackLabel,
@@ -16,6 +22,11 @@ import {
 import {
   resolveFlatFieldPath,
 } from '@/modules/entities/utils/relatedTransferSchema'
+import {
+  isFieldM2M,
+  m2mJunctionFieldName,
+  m2mValueToOptions,
+} from '@/modules/entities/utils/m2mSchema'
 import type { FieldDefinition } from '@/interfaces'
 import type { LookupSelectOption, TransferRow, TranslateFn } from '@/modules/entities/components/related-transfer/types'
 import { LOOKUP_SOURCE_COLUMN_PREFIX } from '@/modules/entities/components/related-transfer/types'
@@ -88,17 +99,121 @@ function applyMatchingSourceColumnCopies(
   }
 }
 
+export type RelatedTransferPayloadContext = {
+  parentRecord: Record<string, unknown>
+  parentId: string | number | undefined
+  parentField: string
+  sourcePrimaryKey: string
+  /** Source item collection api name (e.g. item_price). */
+  sourceCollection?: string
+  /** Related collection for target.itemField (e.g. item when itemField is item_id). */
+  itemFieldRelatedCollection?: string
+  /** Source field → related collection for M2O peers on the source row. */
+  sourceRelationCollections?: Map<string, string>
+}
+
+/**
+ * Resolve the value written to target.itemField.
+ * - Lineage: when itemField points at the source collection, use the source row PK
+ *   (quote_item.opportunity_item ← opportunity_item.id).
+ * - Catalog peer: when source is a bridge (item_price) and itemField points at a
+ *   different collection (item), copy the matching source M2O (item_price.item).
+ */
+export function resolveItemFieldLinkValue(
+  sourceRecord: Record<string, unknown>,
+  itemField: string,
+  context: RelatedTransferPayloadContext,
+  copyFromSource?: Record<string, string>,
+): string | number | null {
+  const pkKey =
+    resolveRecordKey(sourceRecord, context.sourcePrimaryKey) ??
+    context.sourcePrimaryKey
+  const sourcePk = scalarId(sourceRecord[pkKey])
+
+  const related = context.itemFieldRelatedCollection?.trim() || ''
+  const sourceCollection = context.sourceCollection?.trim() || ''
+  if (!related || !sourceCollection || keysEqual(related, sourceCollection)) {
+    return sourcePk
+  }
+
+  const matches = [...(context.sourceRelationCollections ?? new Map()).entries()]
+    .filter(([, relatedCollection]) => keysEqual(relatedCollection, related))
+
+  const mapped = Object.entries(copyFromSource ?? {})
+    .find(([field]) => keysEqual(field, itemField))?.[1]
+    ?.trim()
+  const mappedMatch = mapped
+    ? matches.find(([field]) => keysEqual(field, mapped))
+    : undefined
+  const sameNamed = matches.find(([field]) => keysEqual(field, itemField))
+  const sourceField = mappedMatch?.[0] ?? sameNamed?.[0] ?? matches[0]?.[0]
+
+  const candidates = [
+    sourceField,
+    mapped && !keysEqual(mapped, context.sourcePrimaryKey) ? mapped : undefined,
+    itemField,
+    'item',
+    'item_id',
+  ].filter((field): field is string => Boolean(field))
+
+  for (const candidate of candidates) {
+    if (keysEqual(candidate, context.sourcePrimaryKey)) continue
+    const sourceKey = resolveRecordKey(sourceRecord, candidate) ?? candidate
+    if (keysEqual(sourceKey, pkKey)) continue
+    const id = scalarId(sourceRecord[sourceKey])
+    if (id !== null && String(id) !== String(sourcePk ?? '')) {
+      return id
+    }
+  }
+
+  return sourcePk
+}
+
+function applyItemFieldLink(
+  payload: Record<string, unknown>,
+  currentSettings: RelatedTransferSettings,
+  sourceRecord: Record<string, unknown>,
+  context: RelatedTransferPayloadContext,
+): void {
+  const itemField = currentSettings.target.itemField?.trim()
+  if (!itemField) return
+  const linkedId = resolveItemFieldLinkValue(
+    sourceRecord,
+    itemField,
+    context,
+    currentSettings.mapping?.copyFromSource,
+  )
+  if (linkedId !== null) {
+    payload[itemField] = linkedId
+  }
+}
+
+/** Strip display-only M2O stubs so creates receive scalar FKs. */
+export function sanitizeTransferCreatePayload(
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = {}
+  for (const [field, value] of Object.entries(payload)) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const record = value as Record<string, unknown>
+      if (record.__crmValueType === 'm2o') {
+        const id = scalarId(record.id)
+        if (id !== null) {
+          next[field] = id
+          continue
+        }
+      }
+    }
+    next[field] = value
+  }
+  return next
+}
+
 export function buildCreatePayload(
   currentSettings: RelatedTransferSettings,
   sourceRecord: Record<string, unknown>,
-  context: {
-    parentRecord: Record<string, unknown>
-    parentId: string | number | undefined
-    parentField: string
-    sourcePrimaryKey: string
-  },
+  context: RelatedTransferPayloadContext,
 ): Record<string, unknown> {
-  const targetSettings = currentSettings.target
   const mapping = currentSettings.mapping
   const payload: Record<string, unknown> = {}
 
@@ -135,18 +250,7 @@ export function buildCreatePayload(
   if (context.parentField) {
     payload[context.parentField] = context.parentId
   }
-  // Lineage / catalog link: always pin target.itemField to the source row PK
-  // (e.g. quote_item.opportunity_item ← opportunity_item.id).
-  const itemField = targetSettings.itemField?.trim()
-  if (itemField) {
-    const pkKey =
-      resolveRecordKey(sourceRecord, context.sourcePrimaryKey) ??
-      context.sourcePrimaryKey
-    const sourceId = scalarId(sourceRecord[pkKey])
-    if (sourceId !== null) {
-      payload[itemField] = sourceId
-    }
-  }
+  applyItemFieldLink(payload, currentSettings, sourceRecord, context)
 
   return payload
 }
@@ -154,15 +258,20 @@ export function buildCreatePayload(
 export function buildPendingPayload(
   currentSettings: RelatedTransferSettings,
   row: TransferRow,
-  payloadContext: Parameters<typeof buildCreatePayload>[2],
+  payloadContext: RelatedTransferPayloadContext,
 ): Record<string, unknown> {
   const sourceRecord = row.source
-  if (!sourceRecord) return row.draft ?? {}
+  if (!sourceRecord) {
+    return sanitizeTransferCreatePayload(row.draft ?? {})
+  }
 
-  return {
+  const payload = {
     ...buildCreatePayload(currentSettings, sourceRecord, payloadContext),
     ...(row.draft ?? {}),
   }
+  // Re-pin after draft merge so a stale source-PK draft cannot win over catalog M2O.
+  applyItemFieldLink(payload, currentSettings, sourceRecord, payloadContext)
+  return sanitizeTransferCreatePayload(payload)
 }
 
 export function isEmptyTransferValue(value: unknown): boolean {
@@ -324,6 +433,72 @@ export function normalizeParentTokenPathsFromDirectRow(
 
 export function isMissingFilterTokenValue(value: unknown): boolean {
   return value === undefined || value === null || value === ''
+}
+
+/**
+ * Replace parent M2M token values (junction rows) with related-entity id arrays
+ * so filters like Equipment set.equipment = $parent.profile.equipment become `_in`.
+ */
+export function flattenParentM2MFilterValues(
+  parentRecord: Record<string, unknown>,
+  parentCollection: string,
+  filter: Record<string, unknown> | null | undefined,
+  relations: RelationDefinition[],
+  fieldsForCollection: (collection: string) => FieldDefinition[] | null | undefined,
+): void {
+  if (!filter || !parentCollection) return
+
+  for (const token of lookupFilterTokens(filter)) {
+    if (!token.startsWith('$parent.')) continue
+    const parts = token
+      .slice('$parent.'.length)
+      .split('.')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    if (parts.length === 0) continue
+
+    let collection = parentCollection
+    for (let index = 0; index < parts.length; index += 1) {
+      const fieldName = parts[index]!
+      const fields = fieldsForCollection(collection) ?? []
+      if (isFieldM2M(collection, fieldName, fields, relations)) {
+        const junctionField = m2mJunctionFieldName(collection, fieldName, relations)
+        const path = parts.slice(0, index + 1)
+        const raw = readPath(parentRecord, path.join('.'))
+        if (raw === undefined) break
+        const ids = m2mValueToOptions(raw, junctionField).map((option) => option.value)
+        setPathValue(parentRecord, path, ids)
+        break
+      }
+
+      let related = relatedCollectionForCollectionField(
+        relations,
+        collection,
+        fieldName,
+      )
+      if (!related) {
+        const strip = (value: string) => {
+          const normalized = value.replace(/[_\s-]/g, '').toLowerCase()
+          return normalized.endsWith('id') && normalized.length > 2
+            ? normalized.slice(0, -2)
+            : normalized
+        }
+        const target = strip(fieldName)
+        const loose = relations.find((relation) => {
+          if (!keysEqual(relationManyCollection(relation), collection)) return false
+          if (String(relation.meta?.kind ?? '').toUpperCase() === 'M2M') return false
+          const candidate = strip(relationField(relation))
+          return target.length > 0 && candidate === target
+        })
+        related =
+          loose?.related_collection ??
+          loose?.meta?.one_collection ??
+          ''
+      }
+      if (!related) break
+      collection = related
+    }
+  }
 }
 
 export function unresolvedFilterTokens(

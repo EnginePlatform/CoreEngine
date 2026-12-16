@@ -89,10 +89,10 @@ Detailed seed and job notes live in [`../pricing/README.md`](../pricing/README.m
 |--------|---------|------------|
 | `item_group` | Catalog hierarchy | self-M2O `parent` |
 | `item` | Product / service | `base_price`, M2O `group` → Item group |
-| `price_group` | Price list / facility price group | name |
+| `price_group` | Price list / facility price group | name, discount, **new_price_activation_date** (optional go-live day for pending list prices) |
 | `campaign` | Marketing campaign master | date_start, date_end, description |
 | `promotion` | Dated rule under a Campaign | campaign (required), date_start/end, promo_type (`fixed_price` \| `discount_percent`), fixed_price, discount_percent, optional scope: item / item_group / price_group, description |
-| `item_price` | List row for an item in a price group | item (required), price_group, **price** (list), **promo_price** (readonly, job-maintained), **promotion** (winning rule) |
+| `item_price` | List row for an item in a price group | item (required), price_group, **price** (list), **new_price** (pending), **promo_price** (readonly, job-maintained), **promotion** (winning rule) |
 
 **Roles:** Pricing Manager (`full_pack`). Layouts: form + list for all six entities (no Tree/RecordPage seeds in pack JSON).
 
@@ -106,7 +106,18 @@ Detailed seed and job notes live in [`../pricing/README.md`](../pricing/README.m
 - Consumers (e.g. related-transfer value fields) can use `price` or switch to `promo_price` in Setup; the pack does not rewrite existing mappings.
 - Optional Setup: on Promotion date fields, **Default from parent field** from Campaign `date_start` / `date_end` when creating a Promotion from a Campaign related list.
 
-**Operational follow-up after apply:** `npm run registry:seed-activepieces-flows` (imports template + writes `flowId` into Connection **`sync_promo_prices`**), then enable Task **Promo Price updates** (daily 02:00 UTC by default).
+**Operational follow-up after apply:** `npm run registry:seed-activepieces-flows` (imports template + writes `flowId` into Connection **`sync_promo_prices`**), then enable Task **Promo Price updates** (daily 02:00 by company timezone by default).
+
+### New list prices (pending → active)
+
+Workflow for changing list `price` without touching promo sync:
+
+1. **Update new price** (Price Group detail button, `bulkUpdateRelated` upsert) — for each active Item, ensure an `item_price` row for this group and set **`new_price`** from `item.base_price` × discount prompt (`{{source}} * (1 - {{prompt}} / 100)`). Requires `sourceCollection=item` + `sourceLinkField=item`.
+2. Set **`new_price_activation_date`** on the Price Group to the go-live calendar day.
+3. **Activate new item prices** (Setup → Tasks, job type `activate_new_prices`, disabled by default) — daily job copies `item_price.new_price` → `price` for groups where **`new_price_activation_date = today`** (company timezone). Skips rows already equal; **does not clear** the activation date. Params: `{ "activeGroupsOnly": true }`.
+4. **Apply to current price** (manual) — update-only `new_price` → `price` on related rows (no upsert, no prompt).
+
+Schedule hours and “today” use **Setup → Company Information → Default Time Zone** (not a per-task timezone). Implementation: `crm-bff/src/tasks/activateNewPrices.ts`.
 
 ```powershell
 npm run platform:provision -- --domain pricing
@@ -226,7 +237,7 @@ These are generic CoreEngine features; pricing README and Documents pack documen
 - **Barcode reader (list view):** object / related list toolbars can enable HID wedge / barcode scan (`barcodeScan` on list settings). Scans match a configured field (e.g. `barcode`, `id`) and then **open**, **filter**, or **open-or-filter**; optional post-match field updates (`setFields`, toolbar Value → `updateField`) with confirm. Configure in Setup → list / DataTable settings — not seeded in the sales or pricing packs.
 - **Item Price Tree & Document reports:** Tree layout groups Item Price by Item group (parent selection includes nested children); list Document report can map a “Price list by Group” template via `$payload.item_group_tree_rows` / `$children` (Documents pack). Within-group order uses Tree `main.sort`; currency/number formatting applies in docs. Packs do **not** currently seed a Tree layout, `doc_template`, or list `openDocument` action.
 - **DocEngine** fill/generate from any record (e.g. Opportunity) via entity `openDocument` actions or CrmDocEngine fields — runtime ready; **no** seeded Opportunity or Price List templates in pack `records.json`.
-- **Bulk update** engines (list `bulkUpdate`, record `bulkUpdateRelated`) can formula-patch numeric fields such as `item_price.price` — available in designers; **not** seeded as pack actions. There is no seeded `new_price` field.
+- **Bulk update** / **Activate new item prices** — see [New list prices](#new-list-prices-pending--active) above (seeded Price Group actions + in-process Task).
 
 Documents pack (`documents`) is always applied on provision (`doc_template` / `doc_value` / snapshots) and is the host for price-list and opportunity document templates when configured in Setup. See [`../documents/README.md`](../documents/README.md).
 
@@ -243,4 +254,4 @@ Documents pack (`documents`) is always applied on provision (`doc_template` / `d
 
 ## One-paragraph summary
 
-**CoreEngine Sales** combines a CRM starter (Accounts, Contacts, Opportunities with stage Path, Quotes) with a Pricing & promotions catalog (Item groups, Items, Price groups, Item prices) where **Campaigns** own dated **Promotions** (fixed price or % off) that a scheduled **Sync promo prices** job applies onto Item Price as readonly **promo_price** plus the winning **promotion**, while list **price** stays the baseline—with dynamic/lazy object lists (and related View-all pages), list barcode scan, plus Tree price-list documents and opportunity docs via platform Document/Tree features once configured in Setup.
+**CoreEngine Sales** combines a CRM starter (Accounts, Contacts, Opportunities with stage Path, Quotes) with a Pricing & promotions catalog (Item groups, Items, Price groups, Item prices) where list prices can be staged via **new_price** / **new_price_activation_date** (Task `activate_new_prices`) and **Campaigns** own dated **Promotions** that a scheduled **Sync promo prices** job applies onto Item Price as readonly **promo_price** plus the winning **promotion**—with dynamic/lazy object lists, list barcode scan, plus Tree price-list documents and opportunity docs via platform Document/Tree features once configured in Setup.

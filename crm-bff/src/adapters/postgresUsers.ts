@@ -124,6 +124,35 @@ function aliasForRequestedField(key: string): string | null {
   return null
 }
 
+/**
+ * Map a client field path to an allowlisted app_users column.
+ * `*` / `*.*` → full profile; `profile.equipment` → root `profile` (M2O expand later).
+ */
+function resolveProjectedUserKeys(
+  fields: string[] | null | undefined,
+  selectable: Set<string>,
+  fullProfileDefault: boolean,
+): string[] {
+  const requested =
+    fields?.map((field) => String(field || '').trim()).filter(Boolean) ?? []
+  if (requested.length === 0) {
+    return fullProfileDefault
+      ? ['id', ...selectable]
+      : [...DEFAULT_USER_LIST_FIELDS]
+  }
+  if (requested.some((field) => field === '*' || field === '*.*')) {
+    return ['id', ...selectable]
+  }
+  const keys = new Set<string>(['id'])
+  for (const field of requested) {
+    const root = field.split(/[.:(]/)[0]?.trim() || ''
+    if (!root || root === '*' || root === '**') continue
+    const column = aliasForRequestedField(root)
+    if (column) keys.add(column === 'id' ? 'id' : root)
+  }
+  return [...keys]
+}
+
 /** Project only allowlisted keys — client `fields` never touch SQL. */
 function projectUserRow(
   row: Record<string, unknown>,
@@ -133,13 +162,7 @@ function projectUserRow(
   /** When true (detail-by-id), omit fields → return full profile projection. */
   fullProfileDefault = false,
 ): Record<string, unknown> {
-  const requested =
-    fields?.map((field) => String(field || '').trim()).filter(Boolean) ?? []
-  const keys = requested.length
-    ? requested
-    : fullProfileDefault
-      ? ['id', ...selectable]
-      : [...DEFAULT_USER_LIST_FIELDS]
+  const keys = resolveProjectedUserKeys(fields, selectable, fullProfileDefault)
   const out: Record<string, unknown> = {}
   let sawId = false
   for (const key of keys) {

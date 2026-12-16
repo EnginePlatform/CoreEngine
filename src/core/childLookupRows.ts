@@ -7,6 +7,7 @@ import {
   resolveChildLookupExtraFilter,
   resolveChildLookupFilterContext,
 } from '@/core/childLookupParentContext'
+import { filterHasEmptyInList } from '@/core/relatedTransferResolver'
 import {
   lookupLabelMetadata,
   lookupOptionLabel,
@@ -21,6 +22,7 @@ import {
   extractRelationFieldId,
   scalarId,
 } from '@/modules/entities/utils/recordDisplay'
+import { normalizeFilterFieldKeys } from '@/modules/entities/utils/relatedTransferFilters'
 import { keysEqual } from '@/core/relationHelpers'
 
 export interface ChildLookupFetchContext {
@@ -117,8 +119,15 @@ export async function fetchChildLookupRows(
   if (!fields) return { rows: [], valueField: '' }
 
   const valueField = resolveFieldPath(fields, lookup.valueField)
+  // Empty M2M parent (e.g. Profile.equipment = []) must match nothing — not every set.
+  if (filterHasEmptyInList(extraFilter)) {
+    return { rows: [], valueField }
+  }
   const sourceFilter = childSourceEqualityFilter(lookup, source, fields)
-  const filter = mergeFilters(sourceFilter, extraFilter)
+  const filter = normalizeFilterFieldKeys(
+    mergeFilters(sourceFilter, extraFilter),
+    fields,
+  )
   if (!filter) return { rows: [], valueField: '' }
 
   const rows = await readRelatedTransferItems(
@@ -192,22 +201,33 @@ export async function fetchChildLookupPicklistOptions(
   if (!fields) return []
 
   const valueField = resolveFieldPath(fields, lookup.valueField)
+  if (filterHasEmptyInList(extraFilter)) {
+    return []
+  }
   const sourceFilter = childSourceEqualityFilter(lookup, source, fields)
   const labelMetadata = await lookupLabelMetadata(lookup.collection, fields, valueField, collectionFields)
-  const filter = mergeFilters(sourceFilter, extraFilter)
+  const filter = normalizeFilterFieldKeys(
+    mergeFilters(sourceFilter, extraFilter),
+    fields,
+  )
   if (!filter) return []
 
-  const rows = await readRelatedTransferItems(
-    lookup.collection,
-    {
-      limit: -1,
-      fields: Array.from(new Set([
-        valueField,
-        ...labelMetadata.requestFields,
-      ].filter(Boolean))) as never,
-      filter,
-    },
-  )
+  let rows: Record<string, unknown>[] = []
+  try {
+    rows = await readRelatedTransferItems(
+      lookup.collection,
+      {
+        limit: -1,
+        fields: Array.from(new Set([
+          valueField,
+          ...labelMetadata.requestFields,
+        ].filter(Boolean))) as never,
+        filter,
+      },
+    )
+  } catch {
+    return []
+  }
 
   const options = (
     await Promise.all(
@@ -239,10 +259,14 @@ export async function fetchChildLookupPicklistOptions(
     )
   ).filter((option): option is PicklistOption => option != null)
 
-  picklistOptionsCache.set(cacheKey, {
-    expiresAt: Date.now() + PICKLIST_CACHE_TTL_MS,
-    options,
-  })
+  // Do not cache empty results — unresolved parent/M2M often recovers on retry
+  // (session user / junction expand), and a 30s empty cache looks like a bug.
+  if (options.length > 0) {
+    picklistOptionsCache.set(cacheKey, {
+      expiresAt: Date.now() + PICKLIST_CACHE_TTL_MS,
+      options,
+    })
+  }
   return options
 }
 

@@ -1,11 +1,12 @@
-export type FilterValueKind = 'parent' | 'source' | 'literal'
+export type FilterValueKind = 'parent' | 'source' | 'currentUser' | 'literal'
 
 /** One filter condition used by Related Transfer / Child Lookup builders. */
 export interface FilterPair {
   /** Field on the filtered (child / source) collection. */
   sourceField: string
   /**
-   * Parent/source field path when {@link valueKind} is `parent` or `source`.
+   * Parent/source/current-user field path when {@link valueKind} is
+   * `parent`, `source`, or `currentUser`.
    * Legacy pairs only set this + implicit `_eq` / `$parent.*`.
    */
   filterField: string
@@ -130,6 +131,12 @@ function conditionFromPair(pair: FilterPair): Record<string, unknown> | null {
     return { [operator]: coerceLiteral(pair.literalValue) }
   }
 
+  if (kind === 'currentUser') {
+    const path = pair.filterField?.trim() || ''
+    if (!path || path === 'id') return { [operator]: '$CURRENT_USER' }
+    return { [operator]: `$CURRENT_USER.${path}` }
+  }
+
   if (!pair.filterField) return null
   const prefix = kind === 'source' ? '$source.' : '$parent.'
   return { [operator]: `${prefix}${pair.filterField}` }
@@ -152,6 +159,20 @@ function parseCondition(condition: unknown): {
 
   const raw = body[operator]
   if (typeof raw === 'string') {
+    if (raw === '$CURRENT_USER') {
+      return {
+        operator,
+        valueKind: 'currentUser',
+        filterField: 'id',
+      }
+    }
+    if (raw.startsWith('$CURRENT_USER.')) {
+      return {
+        operator,
+        valueKind: 'currentUser',
+        filterField: raw.slice('$CURRENT_USER.'.length),
+      }
+    }
     if (raw.startsWith('$parent.')) {
       return {
         operator,

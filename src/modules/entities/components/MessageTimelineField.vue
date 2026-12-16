@@ -546,7 +546,7 @@ watch(
             </div>
             <CompactRecordTooltip
               variant="panel"
-              hide-labels
+              :hide-labels="!settings.showCompactLabels"
               :loading="contextFor(item)?.status === 'loading'"
               :error="contextFor(item)?.status === 'error' ? contextFor(item)?.error ?? null : null"
               :runtime="contextFor(item)?.status === 'ready' ? contextFor(item)?.runtime ?? null : null"
@@ -578,7 +578,7 @@ watch(
             </div>
             <CompactRecordTooltip
               variant="panel"
-              hide-labels
+              :hide-labels="!settings.showCompactLabels"
               :loading="contextFor(item)?.status === 'loading'"
               :error="contextFor(item)?.status === 'error' ? contextFor(item)?.error ?? null : null"
               :runtime="contextFor(item)?.status === 'ready' ? contextFor(item)?.runtime ?? null : null"

@@ -353,11 +353,13 @@ const {
   parentRelationField: childLookupParentRelationField,
   showParentCollectionSelector: childLookupShowParentSelector,
   parentFilterFieldOptions: childLookupParentFilterFieldOptions,
+  currentUserFilterFieldOptions: childLookupCurrentUserFilterFieldOptions,
   sourceTokenFieldOptions: childLookupSourceTokenFieldOptions,
   filterPairs: childLookupFilterPairs,
   childFieldsLoading: childLookupFieldsLoading,
   sourceFieldsLoading: childLookupSourceFieldsLoading,
   parentFieldsLoading: childLookupParentFieldsLoading,
+  currentUserFieldsLoading: childLookupCurrentUserFieldsLoading,
   resetFromStored: resetChildLookupFromStored,
   setEnabled: setChildLookupEnabled,
   updateSettings: updateChildLookupSettings,
@@ -426,7 +428,8 @@ const systemIdLocked = computed(
 
 /**
  * Editing system Name — allow label, String↔Auto Number (+ format), hidden,
- * security; lock relationship/flags that the platform owns.
+ * security, and Read-only when String. Unique/indexed stay platform-owned;
+ * Auto Number forces read-only.
  */
 const systemNameLocked = computed(
   () =>
@@ -1070,8 +1073,13 @@ const apiNameLocked = computed(
 /** Relationship / data type / interface / flags locked for system Id. */
 const systemIdStructuralDisabled = computed(() => systemIdLocked.value)
 
-/** Flags locked for system Name (type + Auto Number config stay editable). */
+/** Unique / indexed / required locked for system Name. */
 const systemNameFlagsDisabled = computed(() => systemNameLocked.value)
+
+/** Read-only is editable for String Name; Auto Number keeps it locked on. */
+const systemNameReadonlyDisabled = computed(
+  () => systemNameLocked.value && isAutoNumberType.value,
+)
 
 function coerceChoiceValue(raw: string, type: string): string | number {
   const trimmed = raw.trim()
@@ -1743,7 +1751,11 @@ function resetFromProps(): void {
       form.isLookup = false
     }
     form.required = props.field.required
-    form.readonly = props.field.readonly
+    // System Name Auto Number is always read-only; String keeps Setup choice.
+    form.readonly =
+      props.field.apiName === 'name' && props.field.isSystem && mode === 'autoNumber'
+        ? true
+        : props.field.readonly
     form.hidden = props.field.hidden
     form.sensitivity = clampSensitivity(props.field.sensitivity)
     form.isUnique = props.field.isUnique
@@ -2486,7 +2498,9 @@ function submit(): void {
     readonly: systemIdLocked.value
       ? Boolean(props.field?.readonly)
       : systemNameLocked.value
-        ? Boolean(props.field?.readonly)
+        ? isAutoNumberType.value
+          ? true
+          : form.readonly
         : isComputed.value
           ? true
           : form.readonly,
@@ -2625,7 +2639,7 @@ function submit(): void {
         {{
           t(
             'setup.fields.systemNameLockedHint',
-            'System Name: switch String / Auto Number and edit format. Required, read-only, unique, and indexed stay platform-owned.',
+            'System Name: switch String / Auto Number and edit format. Auto Number is always read-only; String Name allows toggling Read-only. Unique and indexed stay platform-owned.',
           )
         }}
       </small>
@@ -3416,7 +3430,24 @@ function submit(): void {
         v-if="showDefaultValue"
         class="flex flex-col gap-1"
       >
-        <label>{{ t('setup.fields.defaultValue', 'Default Value') }}</label>
+        <label class="inline-flex items-center gap-1">
+          {{ t('setup.fields.defaultValue', 'Default Value') }}
+          <button
+            type="button"
+            class="setup-field-editor__hint"
+            v-tooltip.bottom="
+              hintTooltip(
+                t(
+                  'setup.fields.defaultValueHint',
+                  'Used when creating new records. For Date / DateTime fields, enter $NOW for the current date/time (or $NULL to clear).',
+                ),
+              )
+            "
+            :aria-label="t('common.moreInfo', 'More information')"
+          >
+            i
+          </button>
+        </label>
         <MultiSelect
           v-if="isPicklist && form.picklistMultiple && form.picklistMode !== 'dynamic' && choiceDefaultOptions.length"
           :model-value="Array.isArray(form.defaultValue) ? form.defaultValue : form.defaultValue == null || form.defaultValue === '' ? [] : [form.defaultValue]"
@@ -3465,7 +3496,11 @@ function submit(): void {
           v-else
           :model-value="form.defaultValue == null ? '' : String(form.defaultValue)"
           class="w-full"
-          :placeholder="t('setup.fields.defaultValueNone', 'None')"
+          :placeholder="
+            isDateLike
+              ? t('setup.fields.defaultValueNowPlaceholder', '$NOW')
+              : t('setup.fields.defaultValueNone', 'None')
+          "
           autocomplete="off"
           @update:model-value="form.defaultValue = $event ?? null"
         />
@@ -3521,7 +3556,7 @@ function submit(): void {
             v-model="form.readonly"
             binary
             input-id="field-readonly"
-            :disabled="isComputed || systemIdStructuralDisabled || systemNameFlagsDisabled"
+            :disabled="isComputed || systemIdStructuralDisabled || systemNameReadonlyDisabled"
           />
           <label for="field-readonly">{{ t('setup.fields.readonly', 'Read-only') }}</label>
         </div>
@@ -3748,11 +3783,13 @@ function submit(): void {
     :parent-relation-field="childLookupParentRelationField"
     :show-parent-collection-selector="childLookupShowParentSelector"
     :parent-filter-field-options="childLookupParentFilterFieldOptions"
+    :current-user-filter-field-options="childLookupCurrentUserFilterFieldOptions"
     :source-token-field-options="childLookupSourceTokenFieldOptions"
     :filter-pairs="childLookupFilterPairs"
     :child-fields-loading="childLookupFieldsLoading"
     :source-fields-loading="childLookupSourceFieldsLoading"
     :parent-fields-loading="childLookupParentFieldsLoading"
+    :current-user-fields-loading="childLookupCurrentUserFieldsLoading"
     @update:source-field="updateChildLookupSourceField"
     @update:default-mode="setChildLookupDefaultMode"
     @update:collection="updateChildLookupCollection"

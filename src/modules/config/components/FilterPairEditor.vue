@@ -74,12 +74,16 @@ const props = withDefaults(
     literalValueCollection?: string | null
     sourceTokenOptions?: FieldOption[]
     sourceTokenPlaceholder?: string
+    /** Users fields for `$CURRENT_USER.*` (e.g. Profile / Equipment). */
+    currentUserTokenOptions?: FieldOption[]
+    currentUserTokenPlaceholder?: string
   }>(),
   {
     rich: false,
     literalOnly: false,
     literalValueCollection: null,
     sourceTokenOptions: () => [],
+    currentUserTokenOptions: () => [],
   },
 )
 
@@ -113,7 +117,14 @@ const operatorOptions = computed(() => [
 
 const valueKindOptions = computed(() => [
   { label: t('formBuilder.filterValueParent', 'Parent field'), value: 'parent' as FilterValueKind },
-  { label: t('formBuilder.filterValueSource', 'Current / source field'), value: 'source' as FilterValueKind },
+  {
+    label: t('formBuilder.filterValueCurrentUser', 'Current user ($CURRENT_USER)'),
+    value: 'currentUser' as FilterValueKind,
+  },
+  {
+    label: t('formBuilder.filterValueSource', 'Current / source field'),
+    value: 'source' as FilterValueKind,
+  },
   { label: t('formBuilder.filterValueLiteral', 'Fixed value'), value: 'literal' as FilterValueKind },
 ])
 
@@ -135,15 +146,27 @@ function needsValue(pair: FilterPair): boolean {
 }
 
 function tokenOptionsFor(pair: FilterPair): FieldOption[] {
-  return pairValueKind(pair) === 'source' && props.sourceTokenOptions.length > 0
-    ? props.sourceTokenOptions
-    : props.filterOptions
+  const kind = pairValueKind(pair)
+  if (kind === 'source' && props.sourceTokenOptions.length > 0) {
+    return props.sourceTokenOptions
+  }
+  if (kind === 'currentUser') {
+    return props.currentUserTokenOptions.length > 0
+      ? props.currentUserTokenOptions
+      : props.filterOptions
+  }
+  return props.filterOptions
 }
 
 function tokenPlaceholderFor(pair: FilterPair): string {
-  if (pairValueKind(pair) === 'source') {
+  const kind = pairValueKind(pair)
+  if (kind === 'source') {
     return props.sourceTokenPlaceholder
       || t('formBuilder.childLookupSourceTokenField', 'Current / source field')
+  }
+  if (kind === 'currentUser') {
+    return props.currentUserTokenPlaceholder
+      || t('formBuilder.childLookupCurrentUserTokenField', 'Current user field')
   }
   return props.filterPlaceholder
 }

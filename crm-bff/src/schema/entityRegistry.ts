@@ -1051,6 +1051,10 @@ export async function ensureUserEditableNameField(
  * Soft-delete a registry object (sets deleted_at).
  * When dropPhysical is true (default), also DROP the typed crm_schema table.
  * Snapshot / env sync should pass dropPhysical: false.
+ *
+ * DROP runs before soft-delete so a failed DROP leaves the entity visible for
+ * retry. Already soft-deleted rows still DROP when dropPhysical is true
+ * (repairs snapshot/pack leftovers and mid-delete failures).
  */
 export async function deleteRegistryEntity(
   entityApiName: string,
@@ -1075,7 +1079,6 @@ export async function deleteRegistryEntity(
   )
   const row = rows[0]
   if (!row) return false
-  if (row.deleted_at) return true
 
   if (String(row.backend_target || '').toUpperCase() === 'PLATFORM') {
     throw new Error(`Refusing to delete PLATFORM object: ${apiName}`)
@@ -1090,13 +1093,8 @@ export async function deleteRegistryEntity(
     throw new Error(`Refusing to delete reserved object: ${apiName}`)
   }
 
-  await query(
-    `UPDATE public.entities
-     SET deleted_at = now(), updated_at = now()
-     WHERE id = $1::uuid AND deleted_at IS NULL`,
-    [row.id],
-  )
-
+  // Physical DROP first (IF EXISTS). Soft-delete alone must not skip this on
+  // retries when the entity was already marked deleted_at.
   if (dropPhysical) {
     const storage = resolveCrmStorageConfig(row.backend_config, apiName)
     if (storage.storage === 'typed' && storage.table) {
@@ -1108,6 +1106,15 @@ export async function deleteRegistryEntity(
         }),
       ])
     }
+  }
+
+  if (!row.deleted_at) {
+    await query(
+      `UPDATE public.entities
+       SET deleted_at = now(), updated_at = now()
+       WHERE id = $1::uuid AND deleted_at IS NULL`,
+      [row.id],
+    )
   }
 
   clearCrmStorageCache()

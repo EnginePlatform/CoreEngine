@@ -12,6 +12,12 @@ import { isFieldM2O } from '@/modules/entities/utils/relatedTransferSchema'
 import { collectSourceTokenFields } from '@/modules/entities/utils/relatedTransferFilters'
 import { extractRelationFieldId, scalarId } from '@/modules/entities/utils/recordDisplay'
 import { keysEqual } from '@/core/utils/object'
+import { lookupFilterTokens } from '@/modules/entities/utils/relatedTransferFilters'
+
+/** Synthetic Parent collection — resolves via session / View-as-role actor. */
+const CURRENT_USER_PARENT_FIELD = '$CURRENT_USER'
+/** Audit FKs empty on create; childLookupParentContext falls back to session user. */
+const ACTOR_USER_FIELDS = new Set(['user_created', 'owner_id', 'user_updated'])
 
 export type ChildLookupFieldMode = 'picklist' | 'value' | 'auto'
 export type ChildLookupValueInput = 'number' | 'text'
@@ -268,11 +274,14 @@ export function useChildLookupField(options: UseChildLookupFieldOptions) {
         return
       }
 
-      // Picklist filter-only mode may still resolve options from $parent.* alone.
-      const parentField = lookup.parentField?.trim()
-      const parentFromRecord = parentField
-        ? options.sourceRecord.value[parentField]
-        : undefined
+      // Picklist filter-only mode may still resolve options from $parent.* /
+      // $CURRENT_USER* alone (no source pin). Session-backed parents do not
+      // appear on the draft record — do not wait for ambient parentId.
+      const parentField = lookup.parentField?.trim() || ''
+      const parentFromRecord =
+        parentField && parentField !== CURRENT_USER_PARENT_FIELD
+          ? options.sourceRecord.value[parentField]
+          : undefined
       const hasParent =
         options.parentId?.value !== undefined &&
         options.parentId?.value !== null &&
@@ -281,7 +290,14 @@ export function useChildLookupField(options: UseChildLookupFieldOptions) {
         parentFromRecord !== undefined &&
         parentFromRecord !== null &&
         parentFromRecord !== ''
-      if (!hasParent && !hasParentOnRecord) {
+      const sessionBackedParent =
+        parentField === CURRENT_USER_PARENT_FIELD ||
+        ACTOR_USER_FIELDS.has(parentField) ||
+        lookupFilterTokens(lookup.filter).some(
+          (token) =>
+            token === '$CURRENT_USER' || token.startsWith('$CURRENT_USER.'),
+        )
+      if (!hasParent && !hasParentOnRecord && !sessionBackedParent) {
         loadKey.value = ''
         fetchedOptions.value = []
         lastSyncedSourceValue.value = null
@@ -358,9 +374,13 @@ export function useChildLookupField(options: UseChildLookupFieldOptions) {
       return
     }
 
-    const fetched = await fetchChildLookupPicklistOptions(lookup, source, fetchContext.value)
+    const optionsList = await fetchChildLookupPicklistOptions(
+      lookup,
+      source,
+      fetchContext.value,
+    )
     if (loadKey.value !== key) return
-    const nextOptions = await ensureCurrentPicklistOption(lookup, fetched)
+    const nextOptions = await ensureCurrentPicklistOption(lookup, optionsList)
     if (loadKey.value !== key) return
     fetchedOptions.value = nextOptions
     await reconcilePicklistSelection(lookup, source, nextOptions, contextChanged, key)

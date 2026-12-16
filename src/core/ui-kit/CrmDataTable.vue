@@ -31,6 +31,7 @@ import {
   messageRelatedCreateParentField,
 } from '@/core/messageCreateDefaults'
 import { useToast } from 'openvue/usetoast'
+import { TREE_ITEM_DRAG_MIME } from '@/core/hierarchyTree'
 import { bridgeUpdateItem } from '@/core/graphql/itemsBridge'
 import {
   buildInlinePatchedFieldValue,
@@ -321,7 +322,6 @@ const editOriginalRow = ref<Record<string, unknown> | null>(null)
 const editOriginalRecord = ref<Record<string, unknown> | null>(null)
 const editSaving = ref(false)
 const editError = ref<string | null>(null)
-const actionError = ref<string | null>(null)
 const loadingMoreVisible = ref(false)
 const expandedRowGroups = ref<unknown[]>([])
 const managedCollection = computed(() => props.collection.trim() || null)
@@ -1828,9 +1828,12 @@ function handleRowDragStart(
     typeof rowId === 'string' || typeof rowId === 'number'
       ? String(rowId)
       : 'row'
-  event.dataTransfer?.setData('text/plain', transferValue)
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
+    // Private MIME so Groups tree can tell item rows apart from OpenVue Tree
+    // node drags (which set text/plain to the sentinel "data").
+    event.dataTransfer.setData(TREE_ITEM_DRAG_MIME, transferValue)
+    event.dataTransfer.setData('text/plain', transferValue)
   }
   emit('row-drag-start', { row, event })
 }
@@ -2071,13 +2074,22 @@ async function handleRecordCreated(row: Record<string, unknown>): Promise<void> 
         }),
       )
     } catch (err) {
-      actionError.value =
+      const detail =
         err instanceof Error
           ? err.message
           : t(
               'datatable.linkCreatedRecordError',
               'Record created, but linking to the parent failed.',
             )
+      toast.add({
+        severity: 'error',
+        summary: t(
+          'datatable.linkCreatedRecordError',
+          'Record created, but linking to the parent failed.',
+        ),
+        detail,
+        life: 6000,
+      })
       emit('record-created', normalizeCreatedRow(row))
       return
     }
@@ -2125,8 +2137,6 @@ async function archiveRecordConfirmed(
   id: string,
   row: Record<string, unknown>,
 ): Promise<void> {
-  actionError.value = null
-
   try {
     await archiveObjectRecord(collection, id)
     emitRows(
@@ -2140,7 +2150,6 @@ async function archiveRecordConfirmed(
       err instanceof Error
         ? err.message
         : t('datatable.deleteError', 'Failed to delete record.')
-    actionError.value = detail
     toast.add({
       severity: 'error',
       summary: t('datatable.deleteError', 'Failed to delete record.'),
@@ -2178,8 +2187,6 @@ async function restoreRecordConfirmed(
   id: string,
   row: Record<string, unknown>,
 ): Promise<void> {
-  actionError.value = null
-
   try {
     const restored = await restoreObjectRecord(collection, id)
     emitRows(
@@ -2189,10 +2196,16 @@ async function restoreRecordConfirmed(
     )
     emit('record-restored', { ...row, ...restored, is_deleted: false })
   } catch (err) {
-    actionError.value =
+    const detail =
       err instanceof Error
         ? err.message
         : t('datatable.restoreError', 'Failed to restore record.')
+    toast.add({
+      severity: 'error',
+      summary: t('datatable.restoreError', 'Failed to restore record.'),
+      detail,
+      life: 6000,
+    })
   }
 }
 
@@ -2845,15 +2858,6 @@ function compareRowsByField(
         </div>
       </div>
     </div>
-
-    <Message
-      v-if="actionError"
-      severity="error"
-      :closable="false"
-      class="crm-data-table__message"
-    >
-      {{ actionError }}
-    </Message>
 
     <Message
       v-if="groupBy?.field && lazy && !allowRowGrouping"

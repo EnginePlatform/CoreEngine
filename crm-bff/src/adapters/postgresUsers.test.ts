@@ -108,6 +108,86 @@ describe('postgresListUsers', () => {
     expect(rows[0]).not.toHaveProperty('email')
   })
 
+  it('treats * / *.* as full allowlisted profile projection', async () => {
+    query
+      .mockResolvedValueOnce([
+        { column_name: 'id' },
+        { column_name: 'first_name' },
+        { column_name: 'last_name' },
+        { column_name: 'email' },
+        { column_name: 'role_id' },
+        { column_name: 'is_active' },
+        { column_name: 'backend_user_id' },
+        { column_name: 'profile' },
+      ])
+      .mockResolvedValueOnce([
+        { api_name: 'first_name' },
+        { api_name: 'last_name' },
+        { api_name: 'email' },
+        { api_name: 'role_id' },
+        { api_name: 'is_active' },
+        { api_name: 'profile' },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 'u1',
+          first_name: 'Ada',
+          last_name: 'Lovelace',
+          email: 'ada@example.com',
+          role_id: 'r1',
+          is_active: true,
+          profile: 'profile-1',
+        },
+      ])
+
+    const rows = await postgresListUsers({
+      search: 'Ada',
+      fields: ['*', '*.*'],
+      limit: 10,
+      includeEmail: true,
+    })
+
+    expect(rows[0]).toMatchObject({
+      id: 'u1',
+      first_name: 'Ada',
+      last_name: 'Lovelace',
+      email: 'ada@example.com',
+      profile: 'profile-1',
+    })
+  })
+
+  it('maps dotted profile.equipment requests to the profile FK column', async () => {
+    query
+      .mockResolvedValueOnce([
+        { column_name: 'id' },
+        { column_name: 'first_name' },
+        { column_name: 'backend_user_id' },
+        { column_name: 'profile' },
+      ])
+      .mockResolvedValueOnce([
+        { api_name: 'first_name' },
+        { api_name: 'profile' },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 'u1',
+          first_name: 'Ada',
+          profile: 'profile-1',
+        },
+      ])
+
+    const rows = await postgresListUsers({
+      search: 'Ada',
+      fields: ['id', 'profile.equipment'],
+      limit: 10,
+    })
+
+    expect(rows[0]).toEqual({
+      id: 'u1',
+      profile: 'profile-1',
+    })
+  })
+
   it('includes email on id lookups for detail layouts', async () => {
     mockProfileMeta()
     query

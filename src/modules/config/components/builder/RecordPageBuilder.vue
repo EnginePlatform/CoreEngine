@@ -2809,6 +2809,24 @@ watch(
           </label>
           <label class="flex items-center justify-between gap-3 text-[0.85rem] font-medium text-surface-700">
             <span class="inline-flex items-center gap-1">
+              {{ t('messageTimeline.showCompactLabels', 'Show Compact Layout labels') }}
+              <button
+                type="button"
+                class="record-page-hint"
+                v-tooltip.bottom="hintTooltip(t(
+                  'messageTimeline.showCompactLabelsHint',
+                  'When on, each bubble shows Compact Layout field labels above values. When off, values only.',
+                ))"
+                :aria-label="t('common.moreInfo', 'More information')"
+              />
+            </span>
+            <ToggleSwitch
+              :model-value="selectedMessageTimelineSettings.showCompactLabels"
+              @update:model-value="updateMessageTimelineSettings({ showCompactLabels: Boolean($event) })"
+            />
+          </label>
+          <label class="flex items-center justify-between gap-3 text-[0.85rem] font-medium text-surface-700">
+            <span class="inline-flex items-center gap-1">
               {{ t('messageTimeline.hideDrafts', 'Hide drafts') }}
               <button
                 type="button"

@@ -22,8 +22,10 @@ import type { PaletteItem } from '../utils/fieldPalette'
 import { resolveFieldFormula } from '@/core/calculatedFields'
 import {
   buildPaletteFromFields,
+  buildPaletteItemFromField,
   isFieldReadonly,
   isFieldServerOwned,
+  isLayoutEligibleField,
 } from '../utils/fieldMapper'
 import {
   bestParentRelation,
@@ -43,10 +45,7 @@ import {
   renderTemplateLabel,
   shouldUseTemplateForRelatedLabel,
 } from '../utils/recordDisplay'
-import {
-  fieldDateDisplayFormat,
-  primeVueDatePickerFormat,
-} from '@/core/dateFormatting'
+import { primeVueDatePickerFormatForField } from '@/core/dateFormatting'
 import {
   getOrgCurrencySymbol,
   isOrgCurrencyPlaceholderAffix,
@@ -429,6 +428,142 @@ export async function buildLivePalette(
   }
 
   return translatedPalette
+}
+
+/** Components that do not render usefully as compact highlight text. */
+const COMPACT_NESTED_EXCLUDED_COMPONENTS = new Set([
+  'Files',
+  'DataTable',
+  'M2ABuilder',
+  'M2MMultiSelect',
+  'CrmTreeTable',
+  'CrmScheduler',
+  'CrmActivityLog',
+  'CrmDocEngine',
+  'BlockLayout',
+])
+
+/** Envelope / PK — not useful as compact highlight columns. */
+const COMPACT_NESTED_HIDDEN_FIELDS = new Set([
+  'id',
+  'is_deleted',
+  'is_archived',
+])
+
+/** Max M2O hops for compact nested palette (host → related → nested). */
+const COMPACT_NESTED_MAX_DEPTH = 2
+
+function isCompactNestedFieldAllowed(
+  fieldApiName: string,
+  component: string,
+  relatedCollection?: string | null,
+): boolean {
+  if (COMPACT_NESTED_HIDDEN_FIELDS.has(String(fieldApiName || '').toLowerCase())) {
+    return false
+  }
+  if (COMPACT_NESTED_EXCLUDED_COMPONENTS.has(String(component || ''))) {
+    return false
+  }
+  if (isFilesAssetCollection(String(relatedCollection || ''))) {
+    return false
+  }
+  return true
+}
+
+/**
+ * Nested M2O fields for Compact Layout palette (related-list style).
+ * Depth 1: `delivery.name` → "Delivery / Name"
+ * Depth 2: `account.price_group.name` → "Account / Price group / Name"
+ */
+export async function buildNestedParentPalette(
+  collection: string,
+): Promise<PaletteItem[]> {
+  const { fields: allFields, relations } = await loadPaletteSnapshot(collection)
+  const hostFields = allFields.filter((field) =>
+    keysEqual(field.collection, collection),
+  )
+  const items: PaletteItem[] = []
+
+  for (const hostField of hostFields) {
+    if (!isLayoutEligibleField(hostField)) continue
+    if (COMPACT_NESTED_HIDDEN_FIELDS.has(String(hostField.field || '').toLowerCase())) {
+      continue
+    }
+    const rootItem = buildPaletteItemFromField(hostField, relations)
+    if (!rootItem || rootItem.component !== 'AutoComplete') continue
+    const relatedCollection = String(rootItem.relatedCollection || '').trim()
+    if (!relatedCollection || isFilesAssetCollection(relatedCollection)) continue
+
+    const relatedFields = allFields.filter((field) =>
+      keysEqual(field.collection, relatedCollection),
+    )
+    const parentLabel = await translateField(hostField, rootItem.label)
+
+    for (const nestedField of relatedFields) {
+      if (!isLayoutEligibleField(nestedField)) continue
+      const nestedItem = buildPaletteItemFromField(nestedField, relations)
+      if (!nestedItem) continue
+      if (
+        !isCompactNestedFieldAllowed(
+          nestedField.field,
+          String(nestedItem.component),
+          nestedItem.relatedCollection,
+        )
+      ) {
+        continue
+      }
+
+      const nestedLabel = await translateField(nestedField, nestedItem.label)
+      const nestedPath = `${hostField.field}.${nestedField.field}`
+      items.push({
+        ...nestedItem,
+        id: `palette-nested-${collection}-${nestedPath.replace(/\./g, '-')}`,
+        fieldKey: nestedPath,
+        label: `${parentLabel} / ${nestedLabel}`,
+        description: `${relatedCollection}.${nestedField.field}`,
+        paletteKind: 'field',
+      })
+
+      // Second hop when the nested field is itself an M2O.
+      if (
+        COMPACT_NESTED_MAX_DEPTH < 2 ||
+        String(nestedItem.component) !== 'AutoComplete'
+      ) {
+        continue
+      }
+      const secondCollection = String(nestedItem.relatedCollection || '').trim()
+      if (!secondCollection || isFilesAssetCollection(secondCollection)) continue
+      const secondFields = allFields.filter((field) =>
+        keysEqual(field.collection, secondCollection),
+      )
+      for (const leafField of secondFields) {
+        if (!isLayoutEligibleField(leafField)) continue
+        const leafItem = buildPaletteItemFromField(leafField, relations)
+        if (!leafItem) continue
+        if (
+          !isCompactNestedFieldAllowed(
+            leafField.field,
+            String(leafItem.component),
+            leafItem.relatedCollection,
+          )
+        ) {
+          continue
+        }
+        const leafLabel = await translateField(leafField, leafItem.label)
+        const leafPath = `${nestedPath}.${leafField.field}`
+        items.push({
+          ...leafItem,
+          id: `palette-nested-${collection}-${leafPath.replace(/\./g, '-')}`,
+          fieldKey: leafPath,
+          label: `${parentLabel} / ${nestedLabel} / ${leafLabel}`,
+          description: `${secondCollection}.${leafField.field}`,
+          paletteKind: 'field',
+        })
+      }
+    }
+  }
+
+  return items.sort((left, right) => left.label.localeCompare(right.label))
 }
 
 /**
@@ -1209,7 +1344,7 @@ export async function fetchFieldRuntimeMetadata(
   }
 
   if (component === 'DatePicker') {
-    props.dateFormat = datePickerFormat(definition) ?? 'yy-mm-dd'
+    props.dateFormat = primeVueDatePickerFormatForField(definition)
     props.showIcon = true
     props.showTime =
       definition.type === 'timestamp' || definition.type === 'dateTime'
@@ -1340,17 +1475,6 @@ export async function fetchFieldRuntimeMetadata(
       : undefined,
     props,
   }
-}
-
-function datePickerFormat(
-  definition: FieldDefinition,
-): string | undefined {
-  const format = fieldDateDisplayFormat(definition)
-  if (!format) return undefined
-  const preset = format.toLowerCase()
-  if (preset === 'short') return 'm/d/yy'
-  if (preset === 'long') return 'MM d, yy'
-  return primeVueDatePickerFormat(format)
 }
 
 export async function fetchChoiceLabelMap(

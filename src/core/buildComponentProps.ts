@@ -1,5 +1,8 @@
 import type { LayoutFieldMetadata } from '@/interfaces'
-import { isDateComponent, primeVueDatePickerFormat } from '@/core/dateFormatting'
+import {
+  isDateComponent,
+  primeVueDatePickerFormatForField,
+} from '@/core/dateFormatting'
 
 export function buildComponentProps(
   field: LayoutFieldMetadata,
@@ -49,8 +52,11 @@ export function buildComponentProps(
     base.inputId = field.field
     delete base.id
   }
-  if (isDateComponent(field.component) && field.format?.trim()) {
-    base.dateFormat = primeVueDatePickerFormat(field.format)
+  if (isDateComponent(field.component)) {
+    // Layout format wins when set; otherwise keep runtime org/locale dateFormat.
+    if (field.format?.trim()) {
+      base.dateFormat = primeVueDatePickerFormatForField(undefined, field.format)
+    }
   }
 
   return base

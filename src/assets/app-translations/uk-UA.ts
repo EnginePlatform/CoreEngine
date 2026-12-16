@@ -123,7 +123,7 @@ const messages = {
     livePreview: 'Попередній перегляд',
     compactDetailsJson: 'JSON компактних деталей',
     schemaJson: 'JSON схеми',
-    compactHint: 'Компактні деталі генеруються з полів і блокових макетів на полотні. Поля DataTable стають лічильниками пов’язаних записів, інші поля стають компактними полями.',
+    compactHint: 'Компактні деталі генеруються з полів, полів батьківського запису (M2O) і блокових макетів на полотні. Поля DataTable стають лічильниками пов’язаних записів, інші поля стають компактними полями.',
     blockLayoutHint: 'Поля з цього блокового макета включаються в компактні деталі.',
     noUserCollections: 'У реєстрі не знайдено користувацьких колекцій.',
     loadCollectionsError: 'Не вдалося завантажити колекції.',
@@ -843,6 +843,7 @@ const messages = {
       jobSyncPromoPrices: 'Виклик зовнішнього потоку',
       jobDispatchDueMessages: 'Відправка запланованих повідомлень',
       jobPurgeArchivedRecords: 'Остаточне видалення старих записів із Кошика',
+      jobActivateNewPrices: 'Активувати нові ціни позицій',
       connection: 'Зовнішній потік',
       connectionHint: 'Ключ із Setup → Зовнішні потоки (n8n або Activepieces).',
       connectionPlaceholder: 'Оберіть зовнішній потік',
@@ -891,13 +892,15 @@ const messages = {
       rangeDays: 'Має бути в діапазоні 1-31',
       rangeMonths: 'Має бути в діапазоні 1-12',
       timezone: 'Часовий пояс',
+      timezoneHint:
+        'Для всіх завдань використовується Setup → Company Information → Default Time Zone.',
       enabled: 'Увімкнено',
       on: 'Так',
       off: 'Ні',
       description: 'Опис',
       params: 'Параметри (JSON)',
       paramsHint:
-        'generate_slots: { "range": "next_month" }. verify_database: { "entity": "optional" }. call_connection: { "connectionKey": "sync_promo_prices", "payload": {} }. maintain_recent_views: { "retentionDays": 90, "maxPerUserCollection": 200 }. dispatch_due_messages: { "connectionKey": "dispatch_outbound_message", "limit": 50, "staleMinutes": 15, "maxAttempts": 5 } (просрочена оренда sending → manual_review). purge_archived_records: { "retentionDays": 90, "limitPerEntity": 500 }.',
+        'generate_slots: { "range": "next_month" }. verify_database: { "entity": "optional" }. call_connection: { "connectionKey": "sync_promo_prices", "payload": {} }. maintain_recent_views: { "retentionDays": 90, "maxPerUserCollection": 200 }. dispatch_due_messages: { "connectionKey": "dispatch_outbound_message", "limit": 50, "staleMinutes": 15, "maxAttempts": 5 } (просрочена оренда sending → manual_review). purge_archived_records: { "retentionDays": 90, "limitPerEntity": 500 }. activate_new_prices: { "activeGroupsOnly": true }.',
       paramsObject: 'Параметри мають бути JSON-об’єктом.',
       paramsInvalid: 'Некоректний JSON параметрів.',
       columnName: 'Назва',
@@ -1199,10 +1202,11 @@ const messages = {
       decimalPlaces: 'Знаків після коми',
       defaultValue: 'Значення за замовчуванням',
       defaultValueNone: 'Немає',
+      defaultValueNowPlaceholder: '$NOW',
       defaultValueTrue: 'Так',
       defaultValueFalse: 'Ні',
       defaultValueHint:
-        'Використовується при створенні записів. Зберігається в options поля.',
+        'Використовується при створенні записів. Для полів Date / DateTime вкажіть $NOW — поточна дата/час (або $NULL, щоб очистити).',
       defaultFromParent: 'Значення за замовчуванням з батьківського поля',
       defaultFromParentExample: 'date_start',
       defaultFromParentEmpty: 'Немає сумісних полів на пов’язаних (M2O) батьківських об’єктах.',
@@ -1242,7 +1246,7 @@ const messages = {
       systemIdLockedHint:
         'Системне Id — UUID первинний ключ. Можна змінити лише мітку, видимість і рівень безпеки поля.',
       systemNameLockedHint:
-        'Системне Name: можна перемикати String / Auto Number і формат. Required, read-only, unique та indexed задає платформа.',
+        'Системне Name: можна перемикати String / Auto Number і формат. Auto Number завжди лише для читання; для String Name можна вмикати Read-only. Unique та indexed задає платформа.',
       numberMin: 'Мінімум',
       numberMax: 'Максимум',
       numberBoundNone: 'Немає',
@@ -1348,7 +1352,7 @@ const messages = {
       setValuePlaceholder:
         'Значення, $NOW / $NULL або {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsHint:
-        'У значеннях можна використовувати {{ шаблони }}, пов’язані шляхи (item.options), FIND / FIND_BETWEEN (повертають рядок) та JSON_GET для вибору поля. Приклад: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
+        'Для Lookup і picklist з’являється вибір значення. Також можна $NOW / $NULL, {{ шаблони }}, пов’язані шляхи (item.options), FIND / FIND_BETWEEN та JSON_GET. Приклад: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsRequired: 'Кожне правило має мати хоча б одне поле для встановлення.',
       effectRequired:
         'Кожне правило має мати хоча б одне поле для встановлення або дію notify / викликати зовнішній потік / break.',
@@ -1818,6 +1822,7 @@ const messages = {
     properties: 'Властивості',
     searchFields: 'Пошук усіх полів...',
     paletteRegister: '{collection} (реєстр)',
+    paletteParentFields: 'Поля батьківського запису',
     sectionCanvas: 'Полотно {title}',
     noSearchResults: 'Немає полів за вашим запитом.',
     bindingKey: 'Ключ прив’язки',
@@ -1929,6 +1934,7 @@ const messages = {
     childValueLookup: 'Дочірній пошук значення',
     childLookupSourceField: 'Поле джерела',
     childLookupCollection: 'Дочірня колекція',
+    childLookupVia: 'через',
     childLookupSourceRelationField: 'Поле джерела в дочірній колекції',
     childLookupSourceRelationOptional: 'Необов’язково, якщо є фільтр Lookup',
     childLookupValueField: 'Поле значення',
@@ -1940,12 +1946,15 @@ const messages = {
     childLookupFallbackDefaultValue: 'Запасне значення з поля джерела',
     childLookupParentCollection: 'Батьківська колекція',
     childLookupParentCollectionNone: 'Немає',
+    childLookupParentCurrentUser: 'Поточний користувач ($CURRENT_USER)',
     childLookupParentFilter: 'Фільтр пошу',
     childLookupFilterHint:
-      'Відбір рядків у дочірній колекції (або в самому пов’язаному об’єкті). Використовуйте поля батьківського/поточного запису або фіксоване значення — напр. variant_type = Parent variant_type. Оператори: дорівнює, містить, діапазони.',
+      'Оберіть Parent collection = Current user ($CURRENT_USER), потім фільтр Equipment = Parent field Profile / Equipment. Працює при створенні та View-as-role. M2M стає списком IN.',
     childLookupFilterField: 'Поле дочірньої колекції',
     childLookupParentFilterField: 'Поле батьківського запису',
     childLookupSourceTokenField: 'Поле поточного / джерела',
+    childLookupCurrentUserTokenField: 'Поле поточного користувача',
+    childLookupCurrentUserId: 'Id',
     childLookupAddFilterPair: 'Додати умову фільтра',
     configureChildLookup: 'Налаштувати дочірній пошук значення',
     childLookupDialogTitle: 'Дочірній пошук значення · {label}',
@@ -2072,6 +2081,7 @@ const messages = {
     replaceExistingCloneTargets: 'Замінити наявні цільові рядки перед клонуванням',
     filterValueParent: 'Поле батьківського запису',
     filterValueSource: 'Поле поточного / джерела',
+    filterValueCurrentUser: 'Поточний користувач ($CURRENT_USER)',
     filterValueLiteral: 'Фіксоване значення',
     filterLiteralPlaceholder: 'Значення',
     useValueField: 'Використовувати поле значення',
@@ -2552,6 +2562,9 @@ const messages = {
     maxItems: 'Повідомлень на сторінку',
     maxItemsHint:
       'Спочатку найновіші. «Показати ще» додає наступну сторінку (за замовчуванням {count}).',
+    showCompactLabels: 'Показувати підписи Compact Layout',
+    showCompactLabelsHint:
+      'Якщо увімкнено, у кожній бульбашці показуються підписи полів Compact Layout над значеннями. Якщо вимкнено — лише значення.',
     hideDrafts: 'Приховати чернетки',
     hideDraftsHint:
       'Якщо увімкнено і задано поле чернетки, вихідні чернетки не показуються.',

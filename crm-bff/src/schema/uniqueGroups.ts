@@ -1,7 +1,7 @@
 /**
  * Registry unique groups → crm_schema UNIQUE indexes (Directus-style avoid-duplicates).
  */
-import { query } from '../db/pool.js'
+import { query, withTransaction } from '../db/pool.js'
 import {
   CRM_SCHEMA,
   crmQualifiedTable,
@@ -9,6 +9,7 @@ import {
   resolveCrmStorageConfig,
   shouldPromoteField,
 } from './crmStorage.js'
+import { readShareAcrossLocations } from './entityMeta.js'
 
 export interface EntityUniqueGroup {
   /** Stable index suffix / label (snake_case preferred). */
@@ -133,6 +134,26 @@ export async function loadEntityUniqueGroups(
 
 export function uniqueIndexName(entityApiName: string, group: EntityUniqueGroup): string {
   return `uq_${sanitizeIndexPart(entityApiName)}_${sanitizeIndexPart(group.name)}`
+}
+
+/**
+ * Per-location unique indexes only when the object is location-scoped.
+ * Shared objects (`shareAcrossLocations`) keep global uniqueness even if a
+ * leftover `location_id` column/field still exists.
+ */
+export function shouldIncludeLocationInUniqueIndex(options: {
+  hasLocationField: boolean
+  shareAcrossLocations: boolean
+}): boolean {
+  return Boolean(options.hasLocationField) && !options.shareAcrossLocations
+}
+
+/**
+ * `location_id` alone must never be a unique group — that yields one row per
+ * location (or one shared null). Partition key uniqueness is not a field flag.
+ */
+export function isLocationPartitionOnlyUniqueGroup(group: EntityUniqueGroup): boolean {
+  return group.fields.length === 1 && group.fields[0] === 'location_id'
 }
 
 /** Column list for a unique index, including a leading location_id when location-scoped. */
@@ -296,6 +317,35 @@ export interface UniqueIndexAction {
   group?: EntityUniqueGroup
 }
 
+/**
+ * Keep unique-index actions that touch the given field api_names.
+ * Used so editing one field (e.g. M2O on_delete) does not rebuild
+ * unrelated unique indexes that may fail on duplicate data.
+ */
+export function filterUniqueIndexActions(
+  actions: UniqueIndexAction[],
+  scopeFields?: string[] | null,
+): UniqueIndexAction[] {
+  if (!scopeFields?.length) return actions
+  const set = new Set(scopeFields.map((f) => f.trim()).filter(Boolean))
+  if (!set.size) return actions
+  return actions.filter((action) => {
+    if (action.group?.fields?.length) {
+      return action.group.fields.some((f) => set.has(f))
+    }
+    // Obsolete DROP without group: single-field indexes are named …_field_{api}
+    return [...set].some((f) =>
+      action.indexName.endsWith(`_field_${sanitizeIndexPart(f)}`),
+    )
+  })
+}
+
+/** Best-effort field api_name from `uq_<entity>_field_<api>` index names. */
+export function fieldApiNameFromUniqueIndex(indexName: string): string | null {
+  const match = String(indexName || '').match(/_field_([a-zA-Z0-9_]+)$/)
+  return match?.[1] || null
+}
+
 /** Plan create/drop unique indexes to match registry unique groups. */
 export async function planUniqueIndexActions(
   entityApiName: string,
@@ -340,9 +390,16 @@ export async function planUniqueIndexActions(
      LIMIT 1`,
     [entityApiName],
   )
-  const includeLocationId = Boolean(locationRows[0])
+  const shareAcrossLocations = readShareAcrossLocations(
+    asObject(entityRows[0].backend_config),
+  )
+  const includeLocationId = shouldIncludeLocationInUniqueIndex({
+    hasLocationField: Boolean(locationRows[0]),
+    shareAcrossLocations,
+  })
   const desired = new Map<string, { group: EntityUniqueGroup; sql: string }>()
   for (const group of groups) {
+    if (isLocationPartitionOnlyUniqueGroup(group)) continue
     const sql = buildUniqueIndexSql(entityApiName, group, schema, table, {
       archive,
       excludeColdArchived,
@@ -399,8 +456,40 @@ export async function planUniqueIndexActions(
 export async function applyUniqueIndexActions(
   actions: UniqueIndexAction[],
 ): Promise<void> {
-  for (const action of actions) {
-    await query(action.sql)
+  let i = 0
+  while (i < actions.length) {
+    const action = actions[i]!
+    const next = actions[i + 1]
+    // Recreate as one transaction so a failed CREATE does not leave the index dropped.
+    if (
+      action.type === 'DROP_UNIQUE_INDEX' &&
+      next?.type === 'CREATE_UNIQUE_INDEX' &&
+      next.indexName === action.indexName
+    ) {
+      try {
+        await withTransaction(async (txQuery) => {
+          await txQuery(action.sql)
+          await txQuery(next.sql)
+        })
+      } catch (err) {
+        const createMsg = formatUniqueIndexCreateError(err, next.indexName)
+        if (createMsg) throw new Error(createMsg)
+        throw err
+      }
+      i += 2
+      continue
+    }
+    try {
+      await query(action.sql)
+    } catch (err) {
+      const createMsg =
+        action.type === 'CREATE_UNIQUE_INDEX'
+          ? formatUniqueIndexCreateError(err, action.indexName)
+          : null
+      if (createMsg) throw new Error(createMsg)
+      throw err
+    }
+    i += 1
   }
 }
 
@@ -492,4 +581,34 @@ export function formatUniqueViolationError(err: unknown): string | null {
   if (pg.code !== '23505') return null
   const constraint = pg.constraint ? ` (${pg.constraint})` : ''
   return `Unique constraint violated${constraint}`
+}
+
+/**
+ * Human-facing CREATE UNIQUE INDEX failure (usually duplicate existing rows).
+ * Do **not** echo Postgres `detail` — it includes conflicting field values.
+ */
+export function formatUniqueIndexCreateError(
+  err: unknown,
+  indexName?: string,
+): string | null {
+  if (!err || typeof err !== 'object') return null
+  const pg = err as { code?: string; message?: string }
+  const message = String(pg.message || '')
+  const isCreateFail =
+    /could not create unique index/i.test(message) ||
+    (pg.code === '23505' && /unique/i.test(message))
+  if (!isCreateFail) return null
+  const named =
+    (indexName && indexName.trim()) ||
+    message.match(/could not create unique index "([^"]+)"/i)?.[1] ||
+    'unique index'
+  const fieldApi = fieldApiNameFromUniqueIndex(named)
+  const fieldHint = fieldApi ? ` (field "${fieldApi}")` : ''
+  const fixHint = fieldApi
+    ? `Open field "${fieldApi}", resolve duplicates or turn off Unique (and Apply schema), then retry.`
+    : 'Resolve duplicates or turn off Unique (and Apply schema), then retry.'
+  return (
+    `Cannot create unique index "${named}"${fieldHint}: existing rows have duplicate values. ` +
+    fixHint
+  )
 }

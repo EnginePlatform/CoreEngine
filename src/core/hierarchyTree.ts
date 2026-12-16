@@ -1,6 +1,13 @@
 /** Virtual Groups sidebar node for records with a null/empty group FK. */
 export const TREE_UNASSIGNED_GROUP_KEY = '__unassigned__'
 
+/**
+ * HTML5 MIME for dragging a list/tree item onto a Groups node.
+ * OpenVue Tree sets `text`/`text/plain` to the sentinel `"data"` during node
+ * reparent — never use plain text alone to detect item→group drops.
+ */
+export const TREE_ITEM_DRAG_MIME = 'application/x-coreengine-tree-item' as const
+
 export function isTreeUnassignedGroupKey(key: unknown): boolean {
   return key != null && String(key) === TREE_UNASSIGNED_GROUP_KEY
 }

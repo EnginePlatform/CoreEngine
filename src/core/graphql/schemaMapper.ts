@@ -277,7 +277,7 @@ export function mapRegistryFieldToSchema(
       foreign_key_table: null,
       foreign_key_column: null,
       default_value: (() => {
-        const options = (field.options as Record<string, unknown> | null) ?? null
+        const options = coerceRegistryOptions(field.options)
         if (!options) return undefined
         if (options.default !== undefined) return options.default
         if (options.defaultValue !== undefined) return options.defaultValue

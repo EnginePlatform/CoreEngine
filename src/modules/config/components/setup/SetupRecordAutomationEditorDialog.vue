@@ -78,6 +78,8 @@ const runtimeFieldProps = reactive<Record<string, Record<string, unknown>>>({})
 const autoCompleteTemplates = reactive<Record<string, string | undefined>>({})
 const autoCompleteSuggestions = reactive<Record<number, SelectOption[]>>({})
 const autoCompleteSelections = reactive<Record<number, SelectOption | null>>({})
+const setAutoCompleteSuggestions = reactive<Record<number, SelectOption[]>>({})
+const setAutoCompleteSelections = reactive<Record<number, SelectOption | null>>({})
 
 const operatorOptions = computed(() => [
   { label: t('setup.automations.opEq', 'Equals'), value: '_eq' },
@@ -236,18 +238,20 @@ function onConditionFieldChange(
 
 async function loadConditionFieldMetadata(): Promise<void> {
   const collection = props.collection
-  const conditions = draft.value?.conditions ?? []
-  if (!collection || !conditions.length) {
+  if (!collection) {
     fieldMetaByName.value = new Map()
     return
   }
 
-  const needed = new Set(
-    conditions
-      .filter((condition) => condition.valueSource !== 'field')
-      .map((condition) => condition.field)
-      .filter(Boolean),
-  )
+  const conditions = draft.value?.conditions ?? []
+  const needed = new Set<string>()
+  for (const condition of conditions) {
+    if (condition.valueSource === 'field') continue
+    if (condition.field) needed.add(condition.field)
+  }
+  for (const row of draftSetRows.value) {
+    if (row.field) needed.add(row.field)
+  }
   if (!needed.size) {
     fieldMetaByName.value = new Map()
     return
@@ -284,6 +288,7 @@ async function loadConditionFieldMetadata(): Promise<void> {
   }
   fieldMetaByName.value = nextMeta
   await syncAutoCompleteSelections()
+  await syncSetAutoCompleteSelections()
 }
 
 async function searchConditionRelatedOptions(
@@ -375,6 +380,102 @@ function removeSetFieldRow(index: number): void {
   if (!draftSetRows.value.length) {
     draftSetRows.value = [{ field: '', value: '' }]
   }
+  for (const key of Object.keys(setAutoCompleteSelections)) {
+    delete setAutoCompleteSelections[Number(key)]
+  }
+  for (const key of Object.keys(setAutoCompleteSuggestions)) {
+    delete setAutoCompleteSuggestions[Number(key)]
+  }
+  void syncSetAutoCompleteSelections()
+}
+
+function onSetFieldChange(row: AutomationSetFieldRow, field: string): void {
+  row.field = field
+  row.value = ''
+  void loadConditionFieldMetadata()
+}
+
+function serializeSetFieldValue(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (value instanceof Date) return value.toISOString()
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  if (typeof value === 'number') return String(value)
+  return String(value)
+}
+
+function setFieldModelValue(field: string, raw: string): unknown {
+  if (!raw) return null
+  const meta = conditionFieldMeta(field)
+  if (!meta) return raw
+  if (meta.component === 'Checkbox' || meta.component === 'ToggleSwitch') {
+    if (raw === 'true') return true
+    if (raw === 'false') return false
+  }
+  if (
+    meta.component === 'DatePicker' ||
+    meta.component === 'Calendar'
+  ) {
+    const date = new Date(raw)
+    return Number.isNaN(date.getTime()) ? raw : date
+  }
+  if (
+    meta.component === 'InputNumber' ||
+    meta.type === 'integer' ||
+    meta.type === 'float'
+  ) {
+    const n = Number(raw)
+    return Number.isFinite(n) ? n : raw
+  }
+  return raw
+}
+
+async function searchSetRelatedOptions(
+  index: number,
+  field: string,
+  event: { query?: string },
+): Promise<void> {
+  const meta = conditionFieldMeta(field)
+  if (!meta?.relatedCollection) {
+    setAutoCompleteSuggestions[index] = []
+    return
+  }
+  setAutoCompleteSuggestions[index] = await searchRelatedCollectionOptions(
+    meta.relatedCollection,
+    event.query ?? '',
+    autoCompleteTemplates[field],
+  )
+}
+
+function updateAutoCompleteSetValue(
+  index: number,
+  row: AutomationSetFieldRow,
+  value: SelectOption | null,
+): void {
+  setAutoCompleteSelections[index] = value
+  row.value =
+    value?.value === null || value?.value === undefined
+      ? ''
+      : String(value.value)
+}
+
+async function syncSetAutoCompleteSelections(): Promise<void> {
+  for (let index = 0; index < draftSetRows.value.length; index += 1) {
+    const row = draftSetRows.value[index]
+    if (!row || !isAutoCompleteConditionField(row.field) || !row.value.trim()) {
+      setAutoCompleteSelections[index] = null
+      continue
+    }
+    const meta = conditionFieldMeta(row.field)
+    if (!meta?.relatedCollection) {
+      setAutoCompleteSelections[index] = null
+      continue
+    }
+    setAutoCompleteSelections[index] = await fetchRelatedCollectionOptionById(
+      meta.relatedCollection,
+      row.value,
+      autoCompleteTemplates[row.field],
+    )
+  }
 }
 
 function addNotifyAction(): void {
@@ -439,6 +540,12 @@ watch(
       draft.value = null
       draftSetRows.value = []
       fieldMetaByName.value = new Map()
+      for (const key of Object.keys(setAutoCompleteSelections)) {
+        delete setAutoCompleteSelections[Number(key)]
+      }
+      for (const key of Object.keys(setAutoCompleteSuggestions)) {
+        delete setAutoCompleteSuggestions[Number(key)]
+      }
       return
     }
     draft.value = cloneRule(rule)
@@ -457,6 +564,7 @@ watch(
         (condition) =>
           `${condition.field}:${condition.valueSource ?? 'literal'}:${condition.operator}`,
       ),
+      draftSetRows.value.map((row) => row.field).join('|'),
     ] as const,
   ([visible]) => {
     if (!visible || !draft.value) return
@@ -693,7 +801,7 @@ watch(
             :aria-label="t('common.hint', 'Hint')"
             v-tooltip.bottom="hintTooltip(t(
               'setup.automations.setFieldsHint',
-              'Values may use {{ templates }}, related paths (item.options), FIND / FIND_BETWEEN (return a row), and JSON_GET to pick a field.',
+              'Lookups and picklists show a value picker. You can also use $NOW / $NULL, {{ templates }}, related paths, FIND / FIND_BETWEEN, and JSON_GET.',
             ))"
           />
           <Button
@@ -712,19 +820,45 @@ watch(
           class="setup-automation-row"
         >
           <Select
-            v-model="row.field"
+            :model-value="row.field"
             :options="fieldOptions"
             option-label="label"
             option-value="value"
             filter
             class="setup-automation-row__field"
             :placeholder="t('setup.automations.field', 'Field')"
+            @update:model-value="onSetFieldChange(row, String($event ?? ''))"
+          />
+          <component
+            :is="conditionValueComponent(row.field)"
+            v-if="
+              conditionValueComponent(row.field) &&
+              !isAutoCompleteConditionField(row.field)
+            "
+            :model-value="setFieldModelValue(row.field, row.value)"
+            v-bind="conditionValueProps(row.field)"
+            class="setup-automation-row__value"
+            @update:model-value="row.value = serializeSetFieldValue($event)"
+          />
+          <component
+            :is="conditionValueComponent(row.field)"
+            v-else-if="conditionValueComponent(row.field)"
+            :model-value="setAutoCompleteSelections[sIndex]"
+            :suggestions="setAutoCompleteSuggestions[sIndex] ?? []"
+            v-bind="conditionValueProps(row.field)"
+            class="setup-automation-row__value"
+            @update:model-value="updateAutoCompleteSetValue(sIndex, row, $event)"
+            @complete="searchSetRelatedOptions(sIndex, row.field, $event)"
           />
           <InputText
+            v-else
             v-model="row.value"
             class="setup-automation-row__value"
             :placeholder="
-              t('setup.automations.setValuePlaceholder', 'Value, $NOW / $NULL, or {{DATE_ADD_DAYS(project.date_start, offset_days)}}')
+              t(
+                'setup.automations.setValuePlaceholder',
+                'Value, $NOW / $NULL, or {{DATE_ADD_DAYS(project.date_start, offset_days)}}',
+              )
             "
           />
           <Button

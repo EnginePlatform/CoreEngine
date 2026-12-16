@@ -20,6 +20,10 @@ import {
   type InlineLookupOption,
 } from '@/core/inlineCellEdit'
 import { fetchFieldRuntimeMetadata } from '@/modules/entities/services/collectionSchema'
+import {
+  primeVueDatePickerFormatForField,
+  toDatePickerModelValue,
+} from '@/core/dateFormatting'
 import { useTranslation } from '@/core/translation'
 
 interface ChoiceOption {
@@ -71,7 +75,7 @@ const selectOptions = ref<ChoiceOption[]>([])
 const selectLoading = ref(false)
 const activeChoiceSource = ref<DynamicPicklistSource | null>(null)
 const dateShowTime = ref(props.kind === 'datetime')
-const dateFormat = ref('yy-mm-dd')
+const dateFormat = ref(primeVueDatePickerFormatForField())
 /** OpenVue InputNumber only inserts `.` when maxFractionDigits is truthy. */
 const numberMinFractionDigits = ref(0)
 const numberMaxFractionDigits = ref(5)
@@ -375,7 +379,7 @@ function clearBlurTimer(): void {
     />
     <DatePicker
       v-else-if="kind === 'date' || kind === 'datetime'"
-      :model-value="modelValue instanceof Date ? modelValue : null"
+      :model-value="toDatePickerModelValue(modelValue)"
       :date-format="dateFormat"
       :show-time="dateShowTime"
       :disabled="saving"

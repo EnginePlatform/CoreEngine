@@ -126,6 +126,7 @@ import {
   redactRecordForMe,
   resolveFieldAccess,
 } from '../services/fieldSecurity.js'
+import { resolveFieldReadonly } from '../computed/fieldMeta.js'
 import {
   assertOwnerAccessIfNeeded,
   parseFilterByUserRegion,
@@ -258,23 +259,36 @@ function pickLocalizedLabel(
 function mapField(row: Record<string, unknown>, language?: string | null) {
   const labelTranslations = parseLabelTranslations(row.label_translations)
   const baseLabel = String(row.label ?? row.api_name)
+  const apiName = String(row.api_name)
+  const iface = String(row.interface)
+  const isSystem = Boolean(row.is_system)
+  const options =
+    row.options && typeof row.options === 'object' && !Array.isArray(row.options)
+      ? (row.options as Record<string, unknown>)
+      : {}
   return {
     id: String(row.id),
-    apiName: String(row.api_name),
+    apiName,
     label: pickLocalizedLabel(labelTranslations, language, baseLabel),
     type: String(row.field_type),
-    interface: String(row.interface),
-    options: row.options ?? {},
+    interface: iface,
+    options,
     displayOptions: row.display_options ?? {},
     labelTranslations: labelTranslations.map((t) => ({
       language: String(t.language),
       label: String(t.label ?? ''),
     })),
     required: Boolean(row.required),
-    readonly: Boolean(row.readonly),
+    readonly: resolveFieldReadonly(
+      apiName,
+      isSystem,
+      options,
+      iface,
+      Boolean(row.readonly),
+    ),
     hidden: Boolean(row.hidden),
     sort: Number(row.sort ?? 0),
-    isSystem: Boolean(row.is_system),
+    isSystem,
     isUnique: Boolean(row.is_unique),
     isIndexed: Boolean(row.is_indexed),
     sensitivity: clampSensitivity(row.sensitivity),

@@ -66,8 +66,11 @@ function requireRecordsGraphQL(purpose: string): void {
 export async function bridgeReadItems(
   collection: string,
   params: ItemsBridgeListParams | Record<string, unknown> = {},
+  options?: { skipRolePreview?: boolean },
 ): Promise<Record<string, unknown>[]> {
-  const page = await bridgeReadItemsPage(collection, params)
+  const page = await bridgeReadItemsPage(collection, params, {
+    skipRolePreview: options?.skipRolePreview,
+  })
   return page.nodes
 }
 
@@ -78,7 +81,7 @@ export async function bridgeReadItems(
 export async function bridgeReadItemsPage(
   collection: string,
   params: ItemsBridgeListParams | Record<string, unknown> = {},
-  options: { includeTotalCount?: boolean } = {},
+  options: { includeTotalCount?: boolean; skipRolePreview?: boolean } = {},
 ): Promise<ItemsBridgePage> {
   requireRecordsGraphQL(`bridgeReadItemsPage(${collection})`)
   const normalized = listParamsFromUnknown(params as Record<string, unknown>)
@@ -93,6 +96,7 @@ export async function bridgeReadItemsPage(
     limit: graphqlLimit(normalized.limit),
     offset: normalized.offset ?? 0,
     includeDeleted: normalized.includeDeleted,
+    skipRolePreview: options.skipRolePreview === true,
   })
   return {
     nodes: page.nodes,

@@ -9,6 +9,10 @@ import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { normalizeEntityFormDraft } from '@/core/entityFormValues'
 import {
+  isDateComponent,
+  toDatePickerModelValue,
+} from '@/core/dateFormatting'
+import {
   collectFormulaDependencies,
 } from '@/core/calculatedFields'
 import {
@@ -383,6 +387,10 @@ function displayFieldValue(field: LayoutFieldMetadata): unknown {
     : formState.value[field.field]
   if (field.component === 'MultiSelect') {
     return normalizeMultiPicklistValue(raw)
+  }
+  // DatePicker ignores plain strings — coerce so $NOW / stored ISO values show.
+  if (isDateComponent(field.component)) {
+    return toDatePickerModelValue(raw)
   }
   return raw
 }

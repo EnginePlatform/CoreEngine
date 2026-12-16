@@ -35,16 +35,22 @@ function numericCellStyle(field: string): Record<string, string> | undefined {
 }
 
 /**
- * First column (Item) stays fluid; Price / Quantity / Variant get fixed
- * widths so Variant does not eat half the Source panel under table-layout:fixed.
+ * Balanced defaults under table-layout:fixed. Nested Item fields (Code /
+ * Description) used to leave only the first column fluid, so Code swallowed
+ * the panel. Users can drag-resize afterward.
  */
 function columnWidthStyle(field: string): string | undefined {
-  const index = props.columns.findIndex((column) => column.field === field)
-  if (index === 0) return undefined
   if (props.isNumericSourceField(field)) {
-    return 'width: 7rem; min-width: 7rem'
+    return 'width: 7rem; min-width: 5.5rem'
   }
-  return 'width: 7.5rem; min-width: 7.5rem'
+  const root = field.split('.').pop() || field
+  if (/^code$/i.test(root)) {
+    return 'width: 11rem; min-width: 8rem'
+  }
+  if (/desc|name|label|title/i.test(root)) {
+    return 'width: 16rem; min-width: 10rem'
+  }
+  return 'width: 12rem; min-width: 8rem'
 }
 </script>
 
@@ -59,6 +65,8 @@ function columnWidthStyle(field: string): string | undefined {
     :sort-field="sortField"
     :sort-order="sortOrder"
     :empty-message="emptyMessage"
+    resizable-columns
+    column-resize-mode="expand"
     table-style="table-layout: fixed; width: 100%"
     class="related-transfer-source-table"
     @sort="emit('sort', $event)"
@@ -114,5 +122,10 @@ function columnWidthStyle(field: string): string | undefined {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.related-transfer-source-table :deep(.p-datatable-column-resizer) {
+  cursor: col-resize;
+  width: 0.5rem;
 }
 </style>

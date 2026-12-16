@@ -35,6 +35,7 @@ import {
   isEmptyTransferValue,
   isLookupSourceColumn,
   lookupSourceTargetField,
+  resolveItemFieldLinkValue,
   sourceValue,
   targetValue,
 } from '@/modules/entities/utils/relatedTransferLookups'
@@ -167,11 +168,21 @@ export function useRelatedTransfer(options: UseRelatedTransferOptions) {
   }
 
   function payloadContext() {
+    const linkedField = target.value?.itemField?.trim() || ''
     return {
       parentRecord: options.parentRecord(),
       parentId: options.parentId(),
       parentField: resolvedTargetParentField.value || target.value?.parentField || '',
       sourcePrimaryKey: sourcePrimaryKey.value,
+      sourceCollection: source.value?.itemCollection || '',
+      itemFieldRelatedCollection: linkedField
+        ? relatedCollectionForCollectionField(
+            relationDefinitions.value,
+            target.value?.collection ?? '',
+            linkedField,
+          )
+        : '',
+      sourceRelationCollections: sourceRelationCollections.value,
     }
   }
 
@@ -702,11 +713,18 @@ export function useRelatedTransfer(options: UseRelatedTransferOptions) {
     try {
       const currentSettings = settings.value
       const draft = currentSettings ? await buildCreatePayloadWithLookups(currentSettings, item) : {}
-      // Always persist source PK on itemField (lineage), even when M2O metadata is
-      // cold after a newly added field — do not require isTargetFieldM2O.
+      // Pin itemField: lineage uses source PK; catalog peers (item_price → item) use
+      // the matching source M2O. Prefer relation metadata when cold after a new field.
       const linkedField = target.value?.itemField?.trim()
       if (linkedField) {
-        const linkedId = sourceValue(item, sourcePrimaryKey.value)
+        const linkedId = currentSettings
+          ? resolveItemFieldLinkValue(
+              item,
+              linkedField,
+              payloadContext(),
+              currentSettings.mapping?.copyFromSource,
+            )
+          : sourceValue(item, sourcePrimaryKey.value)
         if (linkedId !== null) {
           draft[linkedField] = linkedId
         } else if (isTargetFieldM2O(linkedField)) {

@@ -44,7 +44,6 @@ type ObjectManagerColumnKey =
   | 'accountability'
   | 'shareAcrossLocations'
   | 'internal'
-  | 'singleton'
   | 'uniqueGroups'
   | 'defaultFieldSensitivity'
   | 'ownerRowSecurity'
@@ -58,7 +57,6 @@ const ALL_TOGGLEABLE_COLUMNS: ObjectManagerColumnKey[] = [
   'accountability',
   'shareAcrossLocations',
   'internal',
-  'singleton',
   'uniqueGroups',
   'defaultFieldSensitivity',
   'ownerRowSecurity',
@@ -158,10 +156,6 @@ const columnOptions = computed(() => [
   {
     label: t('setup.entityParameters.internal', 'Internal'),
     value: 'internal' as const,
-  },
-  {
-    label: t('setup.entityParameters.singleton', 'Treat as single object'),
-    value: 'singleton' as const,
   },
   {
     label: t('setup.objects.columnUniqueGroups', 'Unique groups'),
@@ -570,22 +564,6 @@ watch(
         <template #body="{ data }">
           <i
             v-if="data.internal"
-            class="pi pi-check"
-            aria-hidden="true"
-          />
-        </template>
-      </Column>
-      <Column
-        v-if="isColumnVisible('singleton')"
-        field="singleton"
-        :header="t('setup.entityParameters.singleton', 'Treat as single object')"
-        sortable
-        style="width: 7rem"
-        header-style="width: 7rem"
-      >
-        <template #body="{ data }">
-          <i
-            v-if="data.singleton"
             class="pi pi-check"
             aria-hidden="true"
           />

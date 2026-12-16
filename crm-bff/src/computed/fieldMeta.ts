@@ -166,6 +166,27 @@ export function resolveComputeMode(
   return 'none'
 }
 
+/**
+ * System Name Auto Number is always read-only. String Name respects the
+ * stored Setup flag (admins can lock or unlock edit).
+ */
+export function resolveFieldReadonly(
+  apiName: string,
+  isSystem: boolean,
+  options: Record<string, unknown>,
+  iface: string,
+  storedReadonly: boolean,
+): boolean {
+  if (
+    isSystem &&
+    apiName === 'name' &&
+    resolveComputeMode(options, iface) === 'autoNumber'
+  ) {
+    return true
+  }
+  return storedReadonly
+}
+
 export function extractFormulaTemplate(
   options: Record<string, unknown>,
 ): string | null {
@@ -200,9 +221,11 @@ export async function loadEntityFieldMeta(
     field_type: string
     interface: string
     readonly: boolean
+    is_system: boolean
     options: Record<string, unknown> | null
   }>(
-    `SELECT f.id::text AS id, f.api_name, f.field_type, f.interface, f.readonly, f.options
+    `SELECT f.id::text AS id, f.api_name, f.field_type, f.interface, f.readonly,
+            COALESCE(f.is_system, false) AS is_system, f.options
      FROM public.fields f
      JOIN public.entities e ON e.id = f.entity_id
      WHERE e.api_name = $1
@@ -211,14 +234,25 @@ export async function loadEntityFieldMeta(
     [apiName],
   )
 
-  const value = rows.map((row) => ({
-    id: String(row.id),
-    apiName: String(row.api_name),
-    fieldType: String(row.field_type),
-    interface: String(row.interface ?? ''),
-    readonly: Boolean(row.readonly),
-    options: asObject(row.options),
-  }))
+  const value = rows.map((row) => {
+    const options = asObject(row.options)
+    const iface = String(row.interface ?? '')
+    const fieldApiName = String(row.api_name)
+    return {
+      id: String(row.id),
+      apiName: fieldApiName,
+      fieldType: String(row.field_type),
+      interface: iface,
+      readonly: resolveFieldReadonly(
+        fieldApiName,
+        Boolean(row.is_system),
+        options,
+        iface,
+        Boolean(row.readonly),
+      ),
+      options,
+    }
+  })
   entityFieldsCache.set(apiName, {
     value,
     expiresAt: Date.now() + ENTITY_FIELDS_TTL_MS,

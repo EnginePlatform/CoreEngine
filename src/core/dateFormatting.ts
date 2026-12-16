@@ -146,14 +146,57 @@ export function primeVueDatePickerFormat(format: string): string {
   return dateFormat.replace(DATE_FORMAT_TOKENS, primeVueDateToken)
 }
 
+/** DatePicker input mask from field/layout format, else org/locale default (never raw ISO). */
+export function primeVueDatePickerFormatForField(
+  field?: DateFieldDefinition,
+  layoutFormat?: string | null,
+): string {
+  const format =
+    effectiveDateDisplayFormat(layoutFormat, field) ?? defaultDateDisplayFormat()
+  return primeVueDatePickerFormat(format)
+}
+
 export function toDate(value: unknown): Date | null {
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value
   }
   if (typeof value !== 'string' && typeof value !== 'number') return null
 
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    // Date-only / local datetime strings must not use UTC midnight parsing.
+    const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+    if (dateOnly) {
+      const date = new Date(
+        Number(dateOnly[1]),
+        Number(dateOnly[2]) - 1,
+        Number(dateOnly[3]),
+      )
+      return Number.isNaN(date.getTime()) ? null : date
+    }
+    const localDateTime =
+      /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed)
+    if (localDateTime) {
+      const date = new Date(
+        Number(localDateTime[1]),
+        Number(localDateTime[2]) - 1,
+        Number(localDateTime[3]),
+        Number(localDateTime[4]),
+        Number(localDateTime[5]),
+        Number(localDateTime[6] ?? 0),
+      )
+      return Number.isNaN(date.getTime()) ? null : date
+    }
+  }
+
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date
+}
+
+/** OpenVue DatePicker modelValue — Date or null (strings do not display). */
+export function toDatePickerModelValue(value: unknown): Date | null {
+  if (value === null || value === undefined || value === '') return null
+  return toDate(value)
 }
 
 export function formatLocalDate(date: Date): string {

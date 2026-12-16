@@ -143,9 +143,9 @@ export async function stripAutoNumberWrites(
 }
 
 /**
- * Assign Auto Number values on create. Non-empty client values are kept
- * (after stripAutoNumberWrites, that is mainly editable fields like
- * `doc_template:name`).
+ * Assign Auto Number values on create. Non-editable fields always allocate
+ * (system Name cannot keep a seed/import string). Editable exceptions such as
+ * `doc_template:name` keep a non-empty client value.
  *
  * When the entity is location-scoped (Share between locations Off), the
  * sequence is per `locationId` and `{LOC}` resolves from that location's code.
@@ -174,7 +174,14 @@ export async function applyAutoNumbersOnCreate(
   const next = { ...patch }
   for (const field of fields) {
     const existing = next[field.apiName]
-    if (existing != null && String(existing).trim() !== '') {
+    // Only editable Auto Number fields (e.g. doc_template:name) may keep a
+    // client-supplied value. System Name must always allocate — otherwise
+    // seed/import payloads that set name=description stick forever.
+    if (
+      isEditableAutoNumberField(entityApiName, field.apiName) &&
+      existing != null &&
+      String(existing).trim() !== ''
+    ) {
       continue
     }
     const sequence = await allocateNextNumber(

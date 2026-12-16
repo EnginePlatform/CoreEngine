@@ -10,7 +10,12 @@ import {
   SOURCE_NESTED_VALUES_KEY,
   type RelatedTransferResolveContext,
 } from '@/core/relatedTransferResolver'
-import { readPath, resolveRecordKey } from '@/core/utils/object'
+import {
+  relatedCollectionForCollectionField,
+  relationField,
+  relationManyCollection,
+} from '@/core/relationHelpers'
+import { readPath, resolveRecordKey, setPathValue } from '@/core/utils/object'
 import type {
   FieldDefinition,
   RelationDefinition,
@@ -47,6 +52,7 @@ import {
 import {
   assertLookupTokensResolved,
   filterTokenMissingMessage,
+  flattenParentM2MFilterValues,
   isMissingFilterTokenValue,
   unresolvedFilterTokens,
   formatTransferValue,
@@ -57,6 +63,13 @@ import {
   defaultValueSourceFields,
   lookupSourceFields,
 } from '@/modules/entities/utils/relatedTransferLookups'
+import {
+  isFieldM2M,
+  m2mJunctionCollectionName,
+  m2mJunctionFieldName,
+  m2mParentFkFieldName,
+  m2mValueToOptions,
+} from '@/modules/entities/utils/m2mSchema'
 import {
   collectionFields,
   keysEqual,
@@ -138,6 +151,11 @@ export interface RelatedTransferDataContext {
   targetParentField?: string
   sourcePrimaryKey: string
   lookupRowsByTargetField: Map<string, Map<string, Record<string, unknown>>>
+  /**
+   * Parent-context reads for `$CURRENT_USER` / session actors: use the real
+   * admin session so View-as-role Owner RLS does not hide Profile M2M links.
+   */
+  skipRolePreview?: boolean
 }
 
 export function relatedTransferRequestError(
@@ -167,9 +185,10 @@ export async function readDynamicItems(
   params: Record<string, unknown>,
   contextLabel: string,
   t: TranslateFn,
+  options?: { skipRolePreview?: boolean },
 ): Promise<Record<string, unknown>[]> {
   try {
-    return await readRelatedTransferItems(collection, params)
+    return await readRelatedTransferItems(collection, params, options)
   } catch (err) {
     throw relatedTransferRequestError(err, collection, contextLabel, t)
   }
@@ -410,6 +429,7 @@ async function enrichParentRecordFromWildcard(
     },
     ctx.t('relatedTransfer.lookupParentContext', 'lookup parent relation'),
     ctx.t,
+    { skipRolePreview: ctx.skipRolePreview === true },
   )
   const row = rows[0]
   if (!row) return
@@ -448,6 +468,7 @@ async function enrichParentRecordFromDirectFields(
     },
     ctx.t('relatedTransfer.lookupParentContext', 'lookup parent relation'),
     ctx.t,
+    { skipRolePreview: ctx.skipRolePreview === true },
   )
   const row = rows[0]
   if (!row) return
@@ -490,82 +511,322 @@ export async function enrichedParentRecordForLookup(
   const nestedParentPaths = parentTokenPaths
     .filter((parts) => parts.length > 1 && isMissingFilterTokenValue(readPath(parentRecord, parts.join('.'))))
 
-  if (nestedParentPaths.length === 0) return parentRecord
+  if (nestedParentPaths.length > 0) {
+    await enrichParentRecordFromDirectFields(parentCollection, parentRecord, nestedParentPaths, ctx)
+    normalizeParentTokenPaths(parentRecord, nestedParentPaths)
 
-  await enrichParentRecordFromDirectFields(parentCollection, parentRecord, nestedParentPaths, ctx)
-  normalizeParentTokenPaths(parentRecord, nestedParentPaths)
-
-  const remainingNestedParentPaths = nestedParentPaths.filter(
-    (parts) => isMissingFilterTokenValue(readPath(parentRecord, parts.join('.'))),
-  )
-  if (remainingNestedParentPaths.length === 0) return parentRecord
-
-  await enrichParentRecordFromWildcard(parentCollection, parentRecord, ctx)
-  normalizeParentTokenPaths(parentRecord, remainingNestedParentPaths)
-
-  const wildcardRemainingNestedParentPaths = remainingNestedParentPaths.filter(
-    (parts) => isMissingFilterTokenValue(readPath(parentRecord, parts.join('.'))),
-  )
-  if (wildcardRemainingNestedParentPaths.length === 0) return parentRecord
-
-  const relations = await getCachedRelations() as RelationDefinition[]
-  const parentFields = await collectionFields(parentCollection)
-  for (const parts of wildcardRemainingNestedParentPaths) {
-    const relationField = resolveRecordKey(parentRecord, parts[0]) ?? parts[0]
-    const relationValue = parentRecord[relationField]
-    const relatedId = scalarId(relationValue)
-    if (relatedId === null) continue
-
-    const relation = relations.find((item) =>
-      isParentRelation(item, parentCollection, relationField),
+    const remainingNestedParentPaths = nestedParentPaths.filter(
+      (parts) => isMissingFilterTokenValue(readPath(parentRecord, parts.join('.'))),
     )
-    const parentField = parentFields?.find((field) => keysEqual(field.field, relationField))
-    const relatedCollection = relation?.related_collection ??
-      relation?.meta?.one_collection ??
-      parentField?.schema?.foreign_key_table ??
-      relationField ??
-      null
-    if (!relatedCollection) continue
+    if (remainingNestedParentPaths.length > 0) {
+      await enrichParentRecordFromWildcard(parentCollection, parentRecord, ctx)
+      normalizeParentTokenPaths(parentRecord, remainingNestedParentPaths)
 
-    const resolvedRelatedCollection = await resolveCollectionKey(relatedCollection)
-    const relatedFields = await collectionFields(resolvedRelatedCollection)
-    const primaryKey = primaryKeyField(relatedFields)
-    const nestedPath = parts.slice(1).join('.')
-    const nestedField = resolveFieldPath(relatedFields, nestedPath)
-    // Request nested relation deeply (e.g. patient.group → group + group.*)
-    const requestFields = Array.from(new Set([
-      primaryKey,
-      nestedPath,
-      nestedField,
-      nestedField ? `${nestedField}.id` : '',
-      nestedField ? `${nestedField}.*` : '',
-      '*.*',
-    ].filter(Boolean)))
-    const rows = await readDynamicItems(
-      resolvedRelatedCollection,
-      {
-        limit: 1,
-        fields: requestFields as never,
-        filter: {
-          [primaryKey]: { _eq: relatedId },
-        },
-      },
-      ctx.t('relatedTransfer.lookupParentContext', 'lookup parent relation'),
-      ctx.t,
-    )
-    const relatedRecord = rows[0]
-    if (!relatedRecord) continue
+      const wildcardRemainingNestedParentPaths = remainingNestedParentPaths.filter(
+        (parts) => isMissingFilterTokenValue(readPath(parentRecord, parts.join('.'))),
+      )
+      if (wildcardRemainingNestedParentPaths.length > 0) {
+        const relations = await getCachedRelations() as RelationDefinition[]
+        const parentFields = await collectionFields(parentCollection)
+        for (const parts of wildcardRemainingNestedParentPaths) {
+          const relationField = resolveRecordKey(parentRecord, parts[0]) ?? parts[0]
+          const relationValue = parentRecord[relationField]
+          const relatedId = scalarId(relationValue)
+          if (relatedId === null) continue
 
-    parentRecord[relationField] = {
-      ...(relationValue && typeof relationValue === 'object'
-        ? relationValue as Record<string, unknown>
-        : { [primaryKey]: relatedId, id: relatedId }),
-      ...relatedRecord,
+          const relation = relations.find((item) =>
+            isParentRelation(item, parentCollection, relationField),
+          )
+          const parentField = parentFields?.find((field) => keysEqual(field.field, relationField))
+          const relatedCollection = relation?.related_collection ??
+            relation?.meta?.one_collection ??
+            parentField?.schema?.foreign_key_table ??
+            relationField ??
+            null
+          if (!relatedCollection) continue
+
+          const resolvedRelatedCollection = await resolveCollectionKey(relatedCollection)
+          const relatedFields = await collectionFields(resolvedRelatedCollection)
+          const primaryKey = primaryKeyField(relatedFields)
+          const nestedPath = parts.slice(1).join('.')
+          const nestedField = resolveFieldPath(relatedFields, nestedPath)
+          const nestedLeaf = parts[1] ?? nestedField
+          const nestedLeafM2M =
+            Boolean(nestedLeaf) &&
+            isFieldM2M(
+              resolvedRelatedCollection,
+              nestedLeaf,
+              relatedFields ?? [],
+              relations,
+            )
+          const nestedJunctionField = nestedLeafM2M
+            ? m2mJunctionFieldName(
+                resolvedRelatedCollection,
+                nestedLeaf,
+                relations,
+              )
+            : null
+          // Request nested relation deeply (e.g. patient.group → group + group.*).
+          // M2M leaves need junction FK expand (profile.equipment → equipment.equipment_id).
+          const requestFields = Array.from(new Set([
+            primaryKey,
+            nestedPath,
+            nestedField,
+            nestedField ? `${nestedField}.id` : '',
+            nestedField ? `${nestedField}.*` : '',
+            nestedJunctionField ? `${nestedLeaf}.${nestedJunctionField}` : '',
+            nestedJunctionField ? `${nestedLeaf}.${nestedJunctionField}.*` : '',
+            '*.*',
+          ].filter(Boolean)))
+          const rows = await readDynamicItems(
+            resolvedRelatedCollection,
+            {
+              limit: 1,
+              fields: requestFields as never,
+              filter: {
+                [primaryKey]: { _eq: relatedId },
+              },
+            },
+            ctx.t('relatedTransfer.lookupParentContext', 'lookup parent relation'),
+            ctx.t,
+            { skipRolePreview: ctx.skipRolePreview === true },
+          )
+          const relatedRecord = rows[0]
+          if (!relatedRecord) continue
+
+          parentRecord[relationField] = {
+            ...(relationValue && typeof relationValue === 'object'
+              ? relationValue as Record<string, unknown>
+              : { [primaryKey]: relatedId, id: relatedId }),
+            ...relatedRecord,
+          }
+          normalizeParentTokenPaths(parentRecord, [parts])
+        }
+      }
     }
-    normalizeParentTokenPaths(parentRecord, [parts])
   }
 
+  await flattenParentM2MTokensForFilter(
+    parentRecord,
+    parentCollection,
+    filter,
+    ctx.parentId,
+    ctx.skipRolePreview === true,
+  )
   return parentRecord
+}
+
+function isScalarIdArray(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (item) =>
+        typeof item === 'string' ||
+        typeof item === 'number' ||
+        typeof item === 'bigint',
+    )
+  )
+}
+
+function fieldKeysMatchLoose(left: string, right: string): boolean {
+  if (keysEqual(left, right)) return true
+  const strip = (value: string) => {
+    const normalized = value.replace(/[_\s-]/g, '').toLowerCase()
+    return normalized.endsWith('id') && normalized.length > 2
+      ? normalized.slice(0, -2)
+      : normalized
+  }
+  const a = strip(left)
+  const b = strip(right)
+  return a.length > 0 && a === b
+}
+
+function relationFieldName(relation: RelationDefinition): string {
+  return relationField(relation)
+}
+
+/**
+ * Ensure `$parent.*.m2mField` tokens resolve to related ids.
+ * Loads junction rows when expand did not attach the M2M alias (common for
+ * `$CURRENT_USER.profile.equipment` on create forms).
+ */
+function nestedM2MOwnerId(
+  parentRecord: Record<string, unknown>,
+  hostPath: string[],
+  parentId?: string | number,
+): string | number | null {
+  if (hostPath.length === 0) {
+    return (
+      scalarId(parentRecord.id) ??
+      (parentId !== undefined && parentId !== null ? parentId : null)
+    )
+  }
+  const path = hostPath.join('.')
+  const direct = scalarId(readPath(parentRecord, path))
+  if (direct !== null) return direct
+
+  // users.profile vs users.profile_id (Setup FK naming)
+  if (hostPath.length === 1) {
+    const field = hostPath[0]!
+    const altKey = field.endsWith('_id') ? field.slice(0, -3) : `${field}_id`
+    const alt = parentRecord[altKey]
+    const fromAlt = scalarId(alt)
+    if (fromAlt !== null) return fromAlt
+  }
+  return null
+}
+
+async function flattenParentM2MTokensForFilter(
+  parentRecord: Record<string, unknown>,
+  parentCollection: string,
+  filter: Record<string, unknown> | null | undefined,
+  parentId?: string | number,
+  skipRolePreview = false,
+): Promise<void> {
+  const relations = await getCachedRelations() as RelationDefinition[]
+  const fieldsCache = new Map<string, FieldDefinition[] | null>()
+  const readOpts = skipRolePreview ? { skipRolePreview: true } : undefined
+
+  const fieldsFor = async (collection: string): Promise<FieldDefinition[]> => {
+    if (!fieldsCache.has(collection)) {
+      fieldsCache.set(collection, await collectionFields(collection))
+    }
+    return fieldsCache.get(collection) ?? []
+  }
+
+  for (const token of lookupFilterTokens(filter ?? {})) {
+    if (!token.startsWith('$parent.')) continue
+    const parts = token
+      .slice('$parent.'.length)
+      .split('.')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    if (parts.length === 0) continue
+
+    let collection = parentCollection
+    for (let index = 0; index < parts.length; index += 1) {
+      const fieldName = parts[index]!
+      const fields = await fieldsFor(collection)
+      if (isFieldM2M(collection, fieldName, fields, relations)) {
+        const path = parts.slice(0, index + 1)
+        const existing = readPath(parentRecord, path.join('.'))
+        if (isScalarIdArray(existing)) break
+
+        const junctionCollection = m2mJunctionCollectionName(
+          collection,
+          fieldName,
+          relations,
+        )
+        const parentFk = m2mParentFkFieldName(collection, fieldName, relations)
+        const junctionField = m2mJunctionFieldName(collection, fieldName, relations)
+        const hostPath = parts.slice(0, index)
+        const ownerId = nestedM2MOwnerId(parentRecord, hostPath, parentId)
+
+        // Missing host (e.g. user.profile not loaded) — do not write `_in: []`.
+        if (ownerId === null || ownerId === undefined || ownerId === '') {
+          break
+        }
+
+        let rows: unknown = existing
+        // 1) Direct junction query (fast path when object access allows it).
+        if (junctionCollection && parentFk && junctionField) {
+          try {
+            rows = await readRelatedTransferItems(
+              junctionCollection,
+              {
+                limit: -1,
+                fields: Array.from(
+                  new Set([
+                    'id',
+                    junctionField,
+                    `${junctionField}.id`,
+                    parentFk,
+                  ]),
+                ) as never,
+                filter: {
+                  [parentFk]: { _eq: ownerId },
+                },
+              },
+              readOpts,
+            )
+          } catch {
+            rows = Array.isArray(existing) ? existing : []
+          }
+        }
+
+        // 2) Fallback: expand M2M alias on the host record (same path as Profile detail).
+        // Needed when Sales cannot list the junction object directly but can read Profile.equipment.
+        const extracted = m2mValueToOptions(rows, junctionField)
+        if (extracted.length === 0 && junctionField) {
+          try {
+            const hostRows = await readRelatedTransferItems(
+              collection,
+              {
+                limit: 1,
+                fields: Array.from(
+                  new Set([
+                    'id',
+                    fieldName,
+                    `${fieldName}.${junctionField}`,
+                    `${fieldName}.${junctionField}.id`,
+                    `${fieldName}.${junctionField}.*`,
+                  ]),
+                ) as never,
+                filter: {
+                  id: { _eq: ownerId },
+                },
+              },
+              readOpts,
+            )
+            const expanded = hostRows[0]?.[fieldName]
+            if (expanded !== undefined) rows = expanded
+          } catch {
+            // keep rows from junction attempt / existing
+          }
+        }
+
+        const ids = m2mValueToOptions(rows, junctionField).map(
+          (option) => option.value,
+        )
+        setPathValue(parentRecord, path, ids)
+        break
+      }
+
+      // M2O hop (users.profile / users.profile_id → profile).
+      let related = relatedCollectionForCollectionField(
+        relations,
+        collection,
+        fieldName,
+      )
+      if (!related) {
+        const loose = relations.find((item) => {
+          if (!keysEqual(relationManyCollection(item), collection)) return false
+          // Skip M2M alias faces (many_collection is the junction).
+          if (String(item.meta?.kind ?? '').toUpperCase() === 'M2M') return false
+          return (
+            isParentRelation(item, collection, fieldName) ||
+            fieldKeysMatchLoose(relationFieldName(item), fieldName)
+          )
+        })
+        related =
+          loose?.related_collection ??
+          loose?.meta?.one_collection ??
+          ''
+      }
+      if (!related) break
+      collection = await resolveCollectionKey(related)
+    }
+  }
+
+  // Final pass: convert any still-loaded junction row arrays to related ids.
+  flattenParentM2MFilterValues(
+    parentRecord,
+    parentCollection,
+    filter,
+    relations,
+    (name) => fieldsCache.get(name) ?? null,
+  )
 }
 
 export async function lookupResolveContext(
