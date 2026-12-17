@@ -7,7 +7,7 @@ Community support only — **no paid SLA** and no dedicated support desk. Produc
 | Kind | Where |
 |------|--------|
 | **Security vulnerability** | Private only — see [`SECURITY.md`](SECURITY.md) (GitHub Security Advisories preferred). Do **not** open a public issue. |
-| **Bug / install failure** | [GitHub Issues](https://github.com/YuriiOsypov/CoreEngine/issues) — use the bug or install templates when present. |
+| **Bug / install failure** | [GitHub Issues](https://github.com/EnginePlatform/CoreEngine/issues) — use the bug or install templates when present. |
 | **Question / design discussion** | GitHub Issues (label as question) until Discussions are enabled. |
 | **Code contribution** | [`CONTRIBUTING.md`](CONTRIBUTING.md). Conduct: [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). |
 | **Commercial / custom work** | Contact the maintainer via the GitHub profile of [YuriiOsypov](https://github.com/YuriiOsypov). No committed response time. |

@@ -8,7 +8,7 @@ By participating you agree to the [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 
 | Kind | Where |
 |------|--------|
-| Bug or install failure | [GitHub Issues](https://github.com/YuriiOsypov/CoreEngine/issues) — use the templates. Read “Before you open an issue” in [`SUPPORT.md`](SUPPORT.md). |
+| Bug or install failure | [GitHub Issues](https://github.com/EnginePlatform/CoreEngine/issues) — use the templates. Read “Before you open an issue” in [`SUPPORT.md`](SUPPORT.md). |
 | Question or design discussion | GitHub Issues (label as question) until Discussions are enabled. |
 | Security vulnerability | Private only — [`SECURITY.md`](SECURITY.md). Do **not** open a public issue. |
 | Code change | A pull request against `main`, after the checks below. |

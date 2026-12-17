@@ -12,7 +12,7 @@ Security fixes are applied on the default branch (`main`). There is no long-term
 
 Please report privately via one of:
 
-1. **GitHub Security Advisories** — [Report a vulnerability](https://github.com/YuriiOsypov/CoreEngine/security/advisories/new) on this repository (preferred when available).
+1. **GitHub Security Advisories** — [Report a vulnerability](https://github.com/EnginePlatform/CoreEngine/security/advisories/new) on this repository (preferred when available).
 2. **Email the maintainer** — use the contact on the GitHub profile of [YuriiOsypov](https://github.com/YuriiOsypov) if advisories are unavailable.
 
 Include:
