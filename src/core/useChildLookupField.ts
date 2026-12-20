@@ -13,6 +13,7 @@ import { collectSourceTokenFields } from '@/modules/entities/utils/relatedTransf
 import { extractRelationFieldId, scalarId } from '@/modules/entities/utils/recordDisplay'
 import { keysEqual } from '@/core/utils/object'
 import { lookupFilterTokens } from '@/modules/entities/utils/relatedTransferFilters'
+import { getProfilePreviewOverride } from '@/core/profilePreview'
 
 /** Synthetic Parent collection — resolves via session / View-as-role actor. */
 const CURRENT_USER_PARENT_FIELD = '$CURRENT_USER'
@@ -209,6 +210,8 @@ export function useChildLookupField(options: UseChildLookupFieldOptions) {
       options.preloadedOptions?.value,
       // Re-seed when the stored value arrives after the first options fetch.
       extractRelationFieldId(options.modelValue.value) ?? scalarId(options.modelValue.value),
+      // Profile override (avatar menu) changes $parent.profile.* picklists.
+      getProfilePreviewOverride() ?? '',
     ] as const,
     () => {
       void syncFieldState()
@@ -319,6 +322,7 @@ export function useChildLookupField(options: UseChildLookupFieldOptions) {
       sourceRecordDependency.value,
       resolvedMode.value,
       options.preloadedOptions?.value,
+      getProfilePreviewOverride() ?? '',
     ])
     if (loadKey.value === key) {
       // Same filter context — only make sure a late-arriving stored value has an option.

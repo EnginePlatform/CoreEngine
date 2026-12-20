@@ -612,12 +612,15 @@ function buildCreateTableSql(
     includeDeleted: boolean
     includeArchived: boolean
     includeActive: boolean
+    statusDefault?: string | null
   },
 ): string {
   const relation = crmQualifiedTable({ schema, table }, entityApiName)
   const cols = [
     'record_id text PRIMARY KEY',
-    ...(envelope.includeStatus ? [`status text NOT NULL DEFAULT 'published'`] : []),
+    ...(envelope.includeStatus
+      ? [`status ${buildStatusEnvelopeColumnDdl(envelope.statusDefault)}`]
+      : []),
     ...(envelope.includeDeleted
       ? ['is_deleted boolean NOT NULL DEFAULT false']
       : []),
@@ -782,6 +785,44 @@ async function entityHasRegistryField(
   return Boolean(rows[0]?.exists)
 }
 
+/** Safe SQL string literal for envelope DEFAULT (snake/alnum picklist values). */
+export function quoteStatusDefaultLiteral(raw: string | null | undefined): string {
+  const value = String(raw ?? '').trim()
+  if (!value || !/^[a-zA-Z0-9_-]{1,64}$/.test(value)) {
+    return 'published'
+  }
+  return value
+}
+
+/** status column DDL; picklist/default from registry when present. */
+export function buildStatusEnvelopeColumnDdl(
+  defaultValue?: string | null,
+): string {
+  const def = quoteStatusDefaultLiteral(defaultValue)
+  return `text NOT NULL DEFAULT '${def}'`
+}
+
+async function loadStatusFieldDefault(
+  entityApiName: string,
+): Promise<string | null> {
+  const rows = await query<{ options: Record<string, unknown> | null }>(
+    `SELECT f.options
+     FROM public.fields f
+     JOIN public.entities e ON e.id = f.entity_id
+     WHERE e.api_name = $1
+       AND e.deleted_at IS NULL
+       AND f.api_name = 'status'
+     LIMIT 1`,
+    [entityApiName],
+  )
+  const options = rows[0]?.options
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    return null
+  }
+  const raw = options.default
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+}
+
 /** Envelope columns from CREATE TABLE; archive/status columns follow the registry. */
 function planEnvelopeColumns(
   entityApiName: string,
@@ -793,6 +834,7 @@ function planEnvelopeColumns(
     includeDeleted: boolean
     includeArchived: boolean
     includeActive: boolean
+    statusDefault?: string | null
   },
 ): DdlAction[] {
   const relation = crmQualifiedTable({ schema, table }, entityApiName)
@@ -810,7 +852,7 @@ function planEnvelopeColumns(
     },
     {
       name: 'status',
-      ddl: `text NOT NULL DEFAULT 'published'`,
+      ddl: buildStatusEnvelopeColumnDdl(envelope.statusDefault),
       include: envelope.includeStatus,
     },
     {
@@ -1074,11 +1116,15 @@ export async function planEntityDdlSync(
   }
 
   const exists = await tableExists(schema, table)
+  const includeStatus = await entityHasRegistryField(entityApiName, 'status')
   const envelopeFlags = {
-    includeStatus: await entityHasRegistryField(entityApiName, 'status'),
+    includeStatus,
     includeDeleted: await entityHasRegistryField(entityApiName, 'is_deleted'),
     includeArchived: await entityHasRegistryField(entityApiName, 'is_archived'),
     includeActive: await entityHasRegistryField(entityApiName, 'is_active'),
+    statusDefault: includeStatus
+      ? await loadStatusFieldDefault(entityApiName)
+      : null,
   }
 
   if (!exists) {
@@ -1142,6 +1188,23 @@ export async function planEntityDdlSync(
     envelopeFlags,
   )
   actions.push(...envelope)
+  // Recreate/edit of business status picklist: column may already exist with
+  // legacy DEFAULT 'published' — align default to registry options.
+  if (
+    envelopeFlags.includeStatus &&
+    byName.has('status') &&
+    envelopeFlags.statusDefault
+  ) {
+    const def = quoteStatusDefaultLiteral(envelopeFlags.statusDefault)
+    actions.push({
+      type: 'COERCE_COLUMN_TYPE',
+      entityApiName,
+      fieldApiName: 'status',
+      sql: `ALTER TABLE ${relation}
+       ALTER COLUMN ${quoteIdent('status')} SET DEFAULT '${def}'`,
+      message: `Set default ${entityApiName}.status = '${def}'`,
+    })
+  }
   const hasStatusColumn =
     byName.has('status') || envelope.some((action) => action.fieldApiName === 'status')
   const hasDeletedColumn =

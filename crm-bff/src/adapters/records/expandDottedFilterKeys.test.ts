@@ -25,4 +25,22 @@ describe('expandDottedFilterKeys', () => {
     const nested = { account: { margin: { _eq: 1 } } }
     expect(expandDottedFilterKeys(nested)).toEqual(nested)
   })
+
+  it('expands dotted keys inside _related_list.filter only', () => {
+    expect(
+      expandDottedFilterKeys({
+        _related_list: {
+          collection: 'equipment_set',
+          parentField: 'work_order_item',
+          filter: { 'equipment_test.name': { _eq: 'ECG' } },
+        },
+      }),
+    ).toEqual({
+      _related_list: {
+        collection: 'equipment_set',
+        parentField: 'work_order_item',
+        filter: { equipment_test: { name: { _eq: 'ECG' } } },
+      },
+    })
+  })
 })

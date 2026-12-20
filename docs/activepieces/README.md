@@ -86,7 +86,7 @@ npm run registry:seed-n8n-automation-user   # Integration user for BFF login pie
 npm run registry:seed-activepieces-flows    # or --sign-up on a fresh instance; --dry-run; --only=sync_promo_prices
 ```
 
-Imports `docs/activepieces/*.flow.json`, publishes them, and upserts Setup → External Flows (`sync_promo_prices`, `dispatch_outbound_message`) with `target=activepieces` + `flowId`. Also upserts Activepieces **project variables** (encrypted): `CRM_N8N_EMAIL`, `CRM_N8N_PASSWORD`, `BFF_URL`, `ACTIVEPIECES_WEBHOOK_SECRET` — flows use `{{variables['…']}}` (no secrets baked into steps). Idempotent via `externalId=ce-{connectionKey}`. Does not need the Developers → API Keys screen.
+Imports `docs/activepieces/*.flow.json`, publishes them, and upserts Setup → External Flows (`sync_promo_prices`, `dispatch_outbound_message`, `generate_worklist_items`, `snapshot_parameter_reference`) with `target=activepieces` + `flowId`. Also upserts Activepieces **project variables** (encrypted): `CRM_N8N_EMAIL`, `CRM_N8N_PASSWORD`, `BFF_URL`, `ACTIVEPIECES_WEBHOOK_SECRET` — flows use `{{variables['…']}}` (no secrets baked into steps). Idempotent via `externalId=ce-{connectionKey}`. Does not need the Developers → API Keys screen.
 
 ## Setup → External Flows (manual)
 
@@ -122,6 +122,26 @@ Full match / winner / compute / clear logic runs in Activepieces (same algorithm
 3. Setup → Tasks → **Promo Price updates** (job type **Call external flow**, `connectionKey: sync_promo_prices`) → enable when ready.
 
 The flow: login → GET `promotion` / `item` / `item_price` → CODE sync → LOOP PATCH `item_price` → Return summary.
+
+## Generate Worklist items (record automation)
+
+Worklist create no longer uses a BFF hook. Setup → Object Manager → **Worklist** → Automations → **Generate Worklist items** (On create, `equipment_set` is not empty) calls External Flow **`generate_worklist_items`**.
+
+1. `npm run registry:seed-activepieces-flows -- --only=generate_worklist_items`
+2. Keep the Worklist automation enabled. The flow is fire-and-forget (`sync=false`); refresh the Worklist page after create.
+3. The flow logs in as the Integration user, lists Equipment Test / Work order item / Worklist Item / Test status / Reference / Reference version rows, POSTs `worklist_item` records only for Work order items whose Test Status is **Specimen is drawn**, PATCHes those Work order items to **Processing**, then POSTs `work_order_item_param` rows with live `reference` and frozen `reference_version`. Matching uses Equipment set + Parameter + Work order item Option and prefers `is_active`. Existing Worklist Item + Parameter params are skipped; leftover params with an empty Worklist are patched onto the new item. Writes go only through the BFF.
+
+Importable template: [`generate-worklist-items.flow.json`](./generate-worklist-items.flow.json).
+
+## Snapshot parameter reference (record automation)
+
+Reference create/update no longer relies on Activity history for result ranges. Setup → Object Manager → **Test parameter reference** → Automations → **Snapshot parameter reference** (On create and On update) calls External Flow **`snapshot_parameter_reference`**.
+
+1. `npm run registry:seed-activepieces-flows -- --only=snapshot_parameter_reference`
+2. Keep the Reference automation enabled. The flow is fire-and-forget (`sync=false`).
+3. The flow logs in as the Integration user, reads the live Reference, lists versions for that `source_reference`, and POSTs a new `test_parameter_reference_version` only when a clinical field differs from the latest snapshot. Writes go only through the BFF.
+
+Importable template: [`snapshot-parameter-reference.flow.json`](./snapshot-parameter-reference.flow.json).
 
 ## Hardening
 

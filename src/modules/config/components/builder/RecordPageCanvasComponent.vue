@@ -291,6 +291,16 @@ const subtitle = computed(() => {
     const openField =
       props.component.field
       || t('recordPage.path.selectField', 'Select a picklist field')
+    const terminalValues = Array.isArray(props.component.terminalValues)
+      ? props.component.terminalValues.filter(
+          (value): value is string => typeof value === 'string' && value.trim().length > 0,
+        )
+      : []
+    if (terminalValues.length > 0) {
+      return `${openField} · ${t('recordPage.path.closedCount', '{count} closed', {
+        count: terminalValues.length,
+      })}`
+    }
     if (props.component.terminalField) {
       return `${openField} · ${props.component.terminalField}`
     }

@@ -10,7 +10,12 @@ import AppHeaderUtilities from '@/core/ui-kit/AppHeaderUtilities.vue'
 import {
   getRolePreviewDisplayLabel,
   isRolePreviewActive,
+  resolveRolePreviewDisplayLabel,
 } from '@/core/rolePreview'
+import {
+  getProfilePreviewDisplayLabel,
+  isProfilePreviewActive,
+} from '@/core/profilePreview'
 import { subscribeAutomationToasts } from '@/core/automationToasts'
 import {
   createIncomingMessageAlertPoller,
@@ -38,6 +43,8 @@ const navOpen = ref(false)
 const rolePreviewActive = ref(isRolePreviewActive())
 const sandboxEnvironment = ref(false)
 const rolePreviewLabel = ref(getRolePreviewDisplayLabel())
+const profilePreviewActive = ref(isProfilePreviewActive())
+const profilePreviewLabel = ref(getProfilePreviewDisplayLabel())
 const maintenanceStatus = ref<PublicMaintenanceStatus>({
   enabled: false,
   freezeWrites: false,
@@ -52,6 +59,14 @@ const rolePreviewBannerText = computed(() => {
     'app.rolePreviewBanner',
         'Preview mode: layouts, views, and access (including Read) follow role "{role}". API calls still use your admin account.',
     { role: rolePreviewLabel.value },
+  )
+})
+const profilePreviewBannerText = computed(() => {
+  if (!profilePreviewActive.value) return ''
+  return t(
+    'app.profilePreviewBanner',
+    'Profile override: "$CURRENT_USER.profile" filters (e.g. Equipment set) use "{profile}". This does not impersonate a login user.',
+    { profile: profilePreviewLabel.value },
   )
 })
 const maintenanceBannerText = computed(() => {
@@ -72,6 +87,17 @@ const maintenanceBannerText = computed(() => {
 let maintenancePollTimer: number | null = null
 
 onMounted(() => {
+  // Banner label must resolve outside the user Popover — RolePreviewSelector
+  // only mounts when that menu is open, so a stale sessionStorage label would
+  // otherwise linger after switching roles.
+  if (rolePreviewActive.value) {
+    void resolveRolePreviewDisplayLabel(
+      t('layoutRole.defaultRole', 'Default (all roles)'),
+    ).then((label) => {
+      if (label) rolePreviewLabel.value = label
+    })
+  }
+
   const base = bffBaseUrl()
   void fetch(`${base}/health`)
     .then((response) => (response.ok ? response.json() : null))
@@ -114,6 +140,14 @@ function handlePreviewActive(active: boolean): void {
 
 function handlePreviewLabel(label: string): void {
   rolePreviewLabel.value = label
+}
+
+function handleProfilePreviewActive(active: boolean): void {
+  profilePreviewActive.value = active
+}
+
+function handleProfilePreviewLabel(label: string): void {
+  profilePreviewLabel.value = label
 }
 
 function toggleNav(): void {
@@ -251,6 +285,8 @@ onErrorCaptured((error) => {
       @toggle-nav="toggleNav"
       @preview-active="handlePreviewActive"
       @preview-label="handlePreviewLabel"
+      @profile-preview-active="handleProfilePreviewActive"
+      @profile-preview-label="handleProfilePreviewLabel"
     />
 
     <div class="app-root__body flex min-h-0 flex-1 flex-row overflow-hidden">
@@ -292,6 +328,14 @@ onErrorCaptured((error) => {
           class="app-chrome-banner"
         >
           {{ rolePreviewBannerText }}
+        </Message>
+        <Message
+          v-if="profilePreviewActive"
+          severity="info"
+          :closable="false"
+          class="app-chrome-banner"
+        >
+          {{ profilePreviewBannerText }}
         </Message>
         <Message
           v-if="runtimeError"

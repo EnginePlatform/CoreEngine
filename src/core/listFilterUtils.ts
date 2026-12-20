@@ -2,10 +2,13 @@ import type {
   FilterLogic,
   FilterableField,
   ListFilterCondition,
+  ListFilterRelatedListRef,
 } from '@/modules/config/services/listFilterSettings'
 import {
+  RELATED_LIST_FILTER_KEY,
   listFilterableFields,
   resolveConditionFieldWidth,
+  resolveListFilterConditionLabel,
 } from '@/modules/config/services/listFilterSettings'
 import {
   isDynamicFilterValue,
@@ -32,6 +35,7 @@ export interface ListFilterConditionInput {
   operator: string
   value: unknown
   type?: string
+  relatedList?: ListFilterRelatedListRef
 }
 
 const OPERATOR_LABELS: Record<string, string> = {
@@ -175,14 +179,41 @@ export function buildListFilter(
 ): Record<string, unknown> {
   const filters = conditions
     .filter(isApplicableFilterCondition)
-    .map((condition) => ({
-      [condition.field]: {
+    .map((condition) => {
+      const comparison = {
         [condition.operator]: normalizeConditionValue({
           ...condition,
           value: resolveConditionValueForQuery(condition),
         }),
-      },
-    }))
+      }
+      const leafFilter = nestRelationFilter(condition.field, comparison)
+      const relatedList = condition.relatedList
+      if (relatedList?.collection?.trim() && relatedList.parentField?.trim()) {
+        const linkKind =
+          relatedList.linkKind === 'shared'
+          || relatedList.relatedField?.trim()
+            ? 'shared'
+            : 'reverse'
+        return {
+          [RELATED_LIST_FILTER_KEY]: {
+            collection: relatedList.collection.trim(),
+            parentField: relatedList.parentField.trim(),
+            linkKind,
+            ...(relatedList.relatedField?.trim()
+              ? { relatedField: relatedList.relatedField.trim() }
+              : {}),
+            ...(relatedList.hubCollection?.trim()
+              ? { hubCollection: relatedList.hubCollection.trim() }
+              : {}),
+            ...(relatedList.bindingKey?.trim()
+              ? { bindingKey: relatedList.bindingKey.trim() }
+              : {}),
+            filter: leafFilter,
+          },
+        }
+      }
+      return leafFilter
+    })
 
   if (filters.length === 0) return {}
   if (filters.length === 1) return filters[0]
@@ -458,10 +489,11 @@ export async function buildListFilterMetaBlock(
     const field = condition.field?.trim() || ''
     if (!field) continue
     const fieldMeta = fieldsByName.get(field)
-    const baseLabel =
+    const fallbackLabel =
       fieldMeta?.label ||
       field.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase()) ||
       field
+    const baseLabel = resolveListFilterConditionLabel(condition, fallbackLabel)
     const key = uniqueFilterMetaKey(baseLabel, field, usedKeys)
 
     const rawValue = condition.value ?? null

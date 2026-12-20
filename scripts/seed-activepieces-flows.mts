@@ -9,6 +9,8 @@
  *   npm run registry:seed-activepieces-flows -- --dry-run
  *   npm run registry:seed-activepieces-flows -- --sign-up
  *   npm run registry:seed-activepieces-flows -- --only=sync_promo_prices
+ *   npm run registry:seed-activepieces-flows -- --only=generate_worklist_items
+ *   npm run registry:seed-activepieces-flows -- --only=snapshot_parameter_reference
  *
  * Env:
  *   AP_EMAIL / AP_PASSWORD (or ACTIVEPIECES_EMAIL / ACTIVEPIECES_PASSWORD)
@@ -74,6 +76,20 @@ const SEED_FLOWS: SeedFlow[] = [
     sync: false,
     description:
       'Sales Message outbox via Activepieces Catch Webhook. Seeded by registry:seed-activepieces-flows.',
+  },
+  {
+    connectionKey: 'generate_worklist_items',
+    file: 'generate-worklist-items.flow.json',
+    sync: false,
+    description:
+      'On Worklist create: generate Worklist Items and Work order item params. Seeded by registry:seed-activepieces-flows.',
+  },
+  {
+    connectionKey: 'snapshot_parameter_reference',
+    file: 'snapshot-parameter-reference.flow.json',
+    sync: false,
+    description:
+      'On Test parameter reference create/update: publish an immutable reference version. Seeded by registry:seed-activepieces-flows.',
   },
 ]
 

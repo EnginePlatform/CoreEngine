@@ -884,16 +884,51 @@ export async function searchRelatedCollectionOptions(
   query: string,
   template?: string,
   excludeIds?: Array<string | number> | null,
+  options?: { filter?: Record<string, unknown> | null },
 ): Promise<Array<{ label: string; value: string | number }>> {
   const excluded = new Set(
     (excludeIds ?? []).map((id) => String(id)).filter(Boolean),
   )
+  const scopeFilter =
+    options?.filter && typeof options.filter === 'object' && !Array.isArray(options.filter)
+      ? options.filter
+      : null
+
+  function mergeItemFilter(
+    extra: Record<string, unknown> | null | undefined,
+  ): Record<string, unknown> | undefined {
+    const parts = [scopeFilter, extra].filter(
+      (part): part is Record<string, unknown> =>
+        part != null &&
+        typeof part === 'object' &&
+        !Array.isArray(part) &&
+        Object.keys(part).length > 0,
+    )
+    if (!parts.length) return undefined
+    if (parts.length === 1) return parts[0]
+    return { _and: parts }
+  }
 
   function withoutExcluded(
     options: Array<{ label: string; value: string | number }>,
   ): Array<{ label: string; value: string | number }> {
     if (!excluded.size) return options
     return options.filter((option) => !excluded.has(String(option.value)))
+  }
+
+  function withinScopeFilter(
+    next: Array<{ label: string; value: string | number }>,
+  ): Array<{ label: string; value: string | number }> {
+    const idFilter =
+      scopeFilter
+      && typeof scopeFilter.id === 'object'
+      && scopeFilter.id
+      && !Array.isArray(scopeFilter.id)
+        ? (scopeFilter.id as Record<string, unknown>)
+        : null
+    if (!idFilter || !Array.isArray(idFilter._in)) return next
+    const allowed = new Set(idFilter._in.map((id) => String(id)))
+    return next.filter((option) => allowed.has(String(option.value)))
   }
 
   if (isUsersAssetCollection(relatedCollection)) {
@@ -975,11 +1010,12 @@ export async function searchRelatedCollectionOptions(
     const excludeFilter = excluded.size
       ? { id: { _nin: [...excluded] } }
       : null
+    const listFilter = mergeItemFilter(excludeFilter)
     const items = await bridgeReadItems(relatedCollection, {
       limit: 20,
       fields,
       ...(search ? { search } : {}),
-      ...(excludeFilter ? { filter: excludeFilter } : {}),
+      ...(listFilter ? { filter: listFilter } : {}),
       sort: [sortField],
     })
 
@@ -1006,29 +1042,22 @@ export async function searchRelatedCollectionOptions(
       })),
     )
 
-    if (!search) return withoutExcluded(mapped)
+    if (!search) return withinScopeFilter(withoutExcluded(mapped))
 
+    const idSearchFilter = {
+      _or: [
+        { id: { _eq: search } },
+        { id: { _starts_with: search } },
+      ],
+    }
     const idHits = await bridgeReadItems(relatedCollection, {
       limit: 20,
       fields,
-      filter: excludeFilter
-        ? {
-            _and: [
-              excludeFilter,
-              {
-                _or: [
-                  { id: { _eq: search } },
-                  { id: { _starts_with: search } },
-                ],
-              },
-            ],
-          }
-        : {
-            _or: [
-              { id: { _eq: search } },
-              { id: { _starts_with: search } },
-            ],
-          },
+      filter: mergeItemFilter(
+        excludeFilter
+          ? { _and: [excludeFilter, idSearchFilter] }
+          : idSearchFilter,
+      ),
       sort: ['id'],
     }).catch(() => [] as Record<string, unknown>[])
 
@@ -1050,7 +1079,7 @@ export async function searchRelatedCollectionOptions(
       byId.set(String(option.value), option)
     }
 
-    return withoutExcluded([...byId.values()])
+    return withinScopeFilter(withoutExcluded([...byId.values()]))
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error'
     console.warn(

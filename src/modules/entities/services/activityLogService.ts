@@ -107,8 +107,8 @@ const HIDDEN_DELTA_FIELDS = new Set([
   'created_at',
   'updated_at',
   // Storage envelope — not business fields on the Path / form surface.
+  // `is_active` is user-editable on forms/lists, so it is shown like other booleans.
   'status',
-  'is_active',
   'is_deleted',
 ])
 

@@ -66,6 +66,11 @@ const messages = {
     locationContextAll: 'All locations',
     locationContextPlaceholder: 'Select location',
     locationContextSaveError: 'Failed to update location.',
+    profilePreview: 'Preview profile',
+    profilePreviewActual: 'My profile',
+    profilePreviewPlaceholder: 'Select profile',
+    profilePreviewBanner:
+      'Profile override: "$CURRENT_USER.profile" filters (e.g. Equipment set) use "{profile}". This does not impersonate a login user.',
     sandboxBanner: 'Sandbox. Changes here are not in production.',
     rolePreviewBanner:
       'Preview mode: layouts, views, object access, field security, Owner row security, and Created By follow role "{role}" (as a sample user of that role). Setup admin actions still use your admin account.',
@@ -1102,11 +1107,11 @@ const messages = {
       shareAcrossLocations: 'Share between locations',
       shareAcrossLocationsConfirmHeader: 'Share between locations',
       shareAcrossLocationsEnableConfirm:
-        'Removes Location isolation for {object}. Existing rows become visible in every site.',
+        'Turns off Location visibility ACL for {object}. Rows stay stamped with Location but become visible in every site.',
       shareAcrossLocationsEnableSensitiveConfirm:
-        'Removes Location isolation for {object}. All sites will see the same rows. Avoid on Patient/Appointment unless intentional.',
+        'Turns off Location visibility ACL for {object}. All sites will see the same rows (Location field is kept for origin). Avoid on Patient/Appointment unless intentional.',
       shareAcrossLocationsDisableConfirm:
-        'Restores the Location field. Rows with no Location are stamped to Default.',
+        'Restores Location visibility ACL. Rows with no Location are stamped to Default.',
       internalHint:
         'Internal objects are hidden from collection pickers and from Object Manager unless Show internal is on.',
       singleton: 'Treat as single object',
@@ -1442,7 +1447,7 @@ const messages = {
       setValuePlaceholder:
         'Value, $NOW / $NULL, or {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsHint:
-        'Lookups and picklists show a value picker. You can also use $NOW / $NULL, {{ templates }}, related paths (item.options), FIND / FIND_BETWEEN, and JSON_GET. Example: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
+        'Lookups and picklists show a value picker. Formula values such as {{worklist_item.worklist_id}}, $NOW / $NULL, related paths (item.options), FIND / FIND_BETWEEN, and JSON_GET appear as text. Example: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsRequired: 'Each rule needs at least one field to set.',
       effectRequired:
         'Each rule needs at least one field to set, or a notify / call external flow / break action.',
@@ -1667,6 +1672,7 @@ const messages = {
     addFieldsEmpty: 'Add fields to show table columns.',
     allFieldsSelected: 'All available fields are selected.',
     availableFields: 'Available fields',
+    showSystemFields: 'Show system fields',
     ascending: 'Ascending',
     dateFormatExample: 'yy-mm-dd HH:mm',
     defaultSort: 'Default sort',
@@ -1732,7 +1738,8 @@ const messages = {
     displayTemplateExample: '{{name}}',
     listActions: 'List actions',
     listActionsHint:
-      'Toolbar buttons for this list: document reports (records) or bulk update with a formula on filtered / visible rows. After saving a Document report with a template, use Template on the action to design Field Mapping — meta.filter comes from this list layout Filter list.',
+      'Toolbar buttons for this list: External Flow, document reports, or bulk update on filtered / visible rows. After saving a Document report with a template, use Template on the action to design Field Mapping — meta.filter comes from this list layout Filter list.',
+    addListFlowAction: '+ Action',
     addListAction: '+ Document report',
     addListBulkAction: '+ Bulk update',
     addListActionTitle: 'Add list action',
@@ -1740,13 +1747,25 @@ const messages = {
     listActionLabel: 'Button label',
     listActionDefaultLabel: 'Document report',
     listActionBulkDefaultLabel: 'Bulk update',
+    listActionFlowDefaultLabel: 'New Action',
     listActionBulkSummary: 'Update {field}',
+    listActionBehaviorFlow: 'External Flow',
     listActionBehaviorDocument: 'Document report',
     listActionBehaviorBulkUpdate: 'Bulk update',
+    listActionFlowHint:
+      'Runs an External Flow with collection and recordIds from the selected record scope. Configure flows under Setup → External Flows.',
+    listActionRefreshAfterRun: 'Refresh list after run',
+    listActionIncludeRecords: 'Include full records in payload',
+    listActionIncludeRecordsHint:
+      'When off, the payload only includes collection and recordIds. When on, also sends the matched row objects.',
     listActionNoTemplate: 'No template',
     listActionDocumentTemplatePlaceholder: 'Select a template',
     listActionDocumentTemplateHint:
       'Pick an existing template (create one under Document Templates if needed). After Apply, use Template on the action to open the designer — Field Mapping meta.filter uses this list layout Filter list.',
+    listActionUniqueByField: 'Unique by field',
+    listActionUniqueByFieldHint:
+      'Keep only the first matching row per distinct value before generating the document (e.g. specimen on Work Order Items to avoid duplicate labels). Rows with empty values are excluded.',
+    listActionUniqueByNone: 'None (one row per record)',
     listActionRecordScope: 'Records to include',
     listActionScopeFiltered:
       'Current filter results (includes selected tree group in Tree layout)',
@@ -1754,6 +1773,18 @@ const messages = {
     listActionScopeFilteredShort: 'Filter results',
     listActionScopeVisibleShort: 'Visible rows',
     listBulkUpdateCompleted: 'Records updated.',
+    listBulkValueMode: 'Value mode',
+    listBulkValueModeHint:
+      'Formula updates a numeric field from Source path + prompt. Constant sets every matched row to a fixed value (use lookup for M2O fields).',
+    listBulkValueModeFormula: 'Formula (numeric)',
+    listBulkValueModeConstant: 'Constant value',
+    listBulkConstantTargetHint:
+      'Field to set on each matched row (M2O lookups supported).',
+    listBulkConstantValue: 'Constant value',
+    listBulkConstantValueHint:
+      'For M2O fields, search and pick a related record. Use $NULL to clear.',
+    listBulkConstantLookupPlaceholder: 'Search related record',
+    listBulkConstantValuePlaceholder: 'Value or $NULL',
     listBulkNoRecords: 'No records match the current filter.',
     listBulkSelectTreeGroup: 'Select a tree group to update its nested list.',
     listBulkSourceHint:
@@ -2234,6 +2265,7 @@ const messages = {
     anyCondition: 'Any condition (OR)',
     chooseSavedFilter: 'Choose saved filter',
     clear: 'Clear',
+    conditionLabel: 'Label',
     contains: 'Contains',
     deleteConfirm: 'Delete filter "{name}"?',
     deleteError: 'Failed to delete list filter.',

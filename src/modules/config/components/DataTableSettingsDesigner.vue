@@ -14,6 +14,7 @@ import type {
   DataTableSettings,
   FieldDefinition,
   ListViewAction,
+  ListViewBulkUpdateValueMode,
   RelationDefinition,
   RelatedTransferSettings,
 } from '@/interfaces'
@@ -22,6 +23,7 @@ import {
   buildFieldTreeNodes,
   collectExpandedTreeKeys,
   filterFieldTreeNodes,
+  filterRequestOnlySystemFieldTreeNodes,
   MAX_NESTED_FIELD_TREE_DEPTH,
   pruneSelectedFieldTreeNodes,
 } from '@/core/fieldOptions'
@@ -37,13 +39,21 @@ import { isFieldM2O } from '@/modules/entities/utils/relatedTransferSchema'
 import { listDataTableFields, normalizeTableSettings, DEFAULT_RELATED_ROW_LIMIT } from '@/modules/entities/services/tableSettings'
 import {
   fetchCollectionDisplayTemplate,
+  fetchRelatedCollectionOptionById,
   getCachedCollectionFields,
   getCachedRelations,
+  searchRelatedCollectionOptions,
 } from '@/modules/entities/services/collectionSchema'
 import { loadDocTemplateListItems } from '@/modules/documents/services/docTemplateService'
+import {
+  fetchFlowTriggers,
+  type GraphQlFlowTrigger,
+} from '@/core/graphql/flowTriggersApi'
+import { flowTriggerKeyFromWebhook } from '@/core/graphql/flowsProxy'
 import { buildListFilterMetaBlock } from '@/core/listFilterUtils'
 import {
   ALL_RECORDS_FILTER_ID,
+  type ListFilterCondition,
 } from '@/modules/config/services/listFilterSettings'
 import { loadListViews } from '@/modules/config/services/listViewSettings'
 import { RECENTLY_VIEWED_FILTER_ID } from '@/modules/dashboard/services/recentRecords'
@@ -61,16 +71,7 @@ const props = defineProps<{
   hideDetailPanel?: boolean
   disableGrouping?: boolean
   /** Current list view filter conditions for `meta.filter` sample. */
-  listViewConditions?: Array<{
-    id: string
-    field: string
-    operator: string
-    value: unknown
-    type?: string
-    userVisible?: boolean
-    required?: boolean
-    fieldWidth?: number
-  }> | null
+  listViewConditions?: ListFilterCondition[] | null
   /** List layout / view id — used to reload Filter conditions when opening Template. */
   listViewId?: string | null
   modelValue: DataTableSettings
@@ -93,6 +94,8 @@ const fixedTargetParentField = ref('')
 const loading = ref(false)
 const error = ref<string | null>(null)
 const availableFieldSearch = ref('')
+/** When false, system fields are hidden in Available fields except Name. */
+const showSystemFields = ref(false)
 const expandedTreeKeys = ref<Record<string, boolean>>({})
 const listActionsCollapsed = ref(true)
 
@@ -150,9 +153,16 @@ const availableTreeNodes = computed(() => {
   return pruneSelectedFieldTreeNodes(tree, selectedFieldSet.value)
 })
 
-const filteredAvailableTreeNodes = computed(() =>
-  filterFieldTreeNodes(availableTreeNodes.value, availableFieldSearch.value),
-)
+const filteredAvailableTreeNodes = computed(() => {
+  const withoutRequestOnly = filterRequestOnlySystemFieldTreeNodes(
+    availableTreeNodes.value,
+    {
+      showSystemFields: showSystemFields.value,
+      searchQuery: availableFieldSearch.value,
+    },
+  )
+  return filterFieldTreeNodes(withoutRequestOnly, availableFieldSearch.value)
+})
 
 watch(
   [filteredAvailableTreeNodes, availableFieldSearch],
@@ -518,6 +528,7 @@ const listActions = computed<ListViewAction[]>({
 })
 
 const docTemplateOptions = ref<Array<{ label: string; value: string }>>([])
+const flowConnections = ref<GraphQlFlowTrigger[]>([])
 /** Related-entity Display Template (authoritative label) for M2O column hints. */
 const relatedDisplayTemplates = ref<Record<string, string>>({})
 const actionDraftVisible = ref(false)
@@ -528,16 +539,7 @@ const templateEditorLayoutId = ref<string | null>(null)
 const templateEditorListContext = ref<{
   viewLabel?: string | null
   filter?: Record<string, unknown> | null
-  filterConditions?: Array<{
-    id: string
-    field: string
-    operator: string
-    value: unknown
-    type?: string
-    userVisible?: boolean
-    required?: boolean
-    fieldWidth?: number
-  }> | null
+  filterConditions?: ListFilterCondition[] | null
   parentCollection?: string | null
 } | null>(null)
 
@@ -554,6 +556,10 @@ const recordScopeOptions = computed(() => [
 
 const listActionBehaviorOptions = computed(() => [
   {
+    label: t('tableSettings.listActionBehaviorFlow', 'External Flow'),
+    value: 'flow' as const,
+  },
+  {
     label: t('tableSettings.listActionBehaviorDocument', 'Document report'),
     value: 'openDocument' as const,
   },
@@ -562,6 +568,32 @@ const listActionBehaviorOptions = computed(() => [
     value: 'bulkUpdate' as const,
   },
 ])
+
+const flowConnectionOptions = computed(() => {
+  const options = flowConnections.value.map((entry) => ({
+    label: entry.enabled
+      ? entry.key
+      : t('setup.tasks.connectionDisabled', '{key} (disabled)', { key: entry.key }),
+    value: entry.key,
+  }))
+  const current = actionDraft.value?.flow?.webhook?.trim()
+  const key = current ? flowTriggerKeyFromWebhook(current) || current : ''
+  if (key && !options.some((opt) => opt.value === key)) {
+    options.unshift({ label: key, value: key })
+  }
+  return options
+})
+
+const actionDraftFlowWebhook = computed({
+  get: () => {
+    const raw = actionDraft.value?.flow?.webhook?.trim() ?? ''
+    return raw ? flowTriggerKeyFromWebhook(raw) || raw : ''
+  },
+  set: (webhook: string) => {
+    if (!actionDraft.value?.flow) return
+    actionDraft.value.flow.webhook = webhook
+  },
+})
 
 const viewModeOptions = computed(() => [
   { label: t('formBuilder.documentViewPdf', 'PDF'), value: 'pdf' as const },
@@ -579,6 +611,23 @@ const LIST_BULK_FORMULA_PRESETS = computed(() => [
     value: '{{source}} * (1 - {{prompt}} / 100)',
   },
 ])
+
+const listBulkValueModeOptions = computed(() => [
+  {
+    label: t('tableSettings.listBulkValueModeFormula', 'Formula (numeric)'),
+    value: 'formula' as const,
+  },
+  {
+    label: t('tableSettings.listBulkValueModeConstant', 'Constant value'),
+    value: 'constant' as const,
+  },
+])
+
+type BulkLookupOption = { label: string; value: string | number }
+
+const listBulkConstantLookupSelection = ref<BulkLookupOption | null>(null)
+const listBulkConstantLookupSuggestions = ref<BulkLookupOption[]>([])
+const listBulkConstantDisplayTemplate = ref<string>('')
 
 function isNumericFieldDefinition(field: FieldDefinition): boolean {
   const type = String(field.type ?? '').toLowerCase()
@@ -612,15 +661,139 @@ function fieldOptionLabel(field: FieldDefinition): string {
   return translated?.trim() || field.field
 }
 
+const actionDraftBulkValueMode = computed({
+  get: (): ListViewBulkUpdateValueMode =>
+    actionDraft.value?.bulkUpdate?.valueMode === 'constant'
+      ? 'constant'
+      : 'formula',
+  set: (mode: ListViewBulkUpdateValueMode) => {
+    if (!actionDraft.value?.bulkUpdate) return
+    actionDraft.value.bulkUpdate.valueMode = mode
+    if (mode === 'constant') {
+      actionDraft.value.bulkUpdate.sourcePath = ''
+      actionDraft.value.bulkUpdate.promptLabel = ''
+      void syncListBulkConstantLookup()
+    } else {
+      actionDraft.value.bulkUpdate.constantValue = ''
+      listBulkConstantLookupSelection.value = null
+      listBulkConstantLookupSuggestions.value = []
+    }
+  },
+})
+
 const listBulkTargetFieldOptions = computed(() => {
-  const numeric = schemaFields.value
-    .filter((field) => isNumericFieldDefinition(field) && !field.schema?.is_primary_key)
+  const nonPk = schemaFields.value.filter((field) => !field.schema?.is_primary_key)
+  if (actionDraftBulkValueMode.value === 'constant') {
+    return nonPk.map((field) => ({
+      label: fieldOptionLabel(field),
+      value: field.field,
+    }))
+  }
+  const numeric = nonPk
+    .filter((field) => isNumericFieldDefinition(field))
     .map((field) => ({ label: fieldOptionLabel(field), value: field.field }))
   if (numeric.length > 0) return numeric
-  return schemaFields.value
-    .filter((field) => !field.schema?.is_primary_key)
-    .map((field) => ({ label: fieldOptionLabel(field), value: field.field }))
+  return nonPk.map((field) => ({ label: fieldOptionLabel(field), value: field.field }))
 })
+
+function listBulkTargetRelatedCollection(fieldName: string): string {
+  const field = fieldName.trim()
+  if (!field) return ''
+  return (
+    relatedCollectionForCollectionField(
+      relationDefinitions.value,
+      props.collection,
+      field,
+    )?.trim() || ''
+  )
+}
+
+const listBulkConstantTargetIsM2o = computed(() => {
+  if (actionDraftBulkValueMode.value !== 'constant') return false
+  const field = actionDraft.value?.bulkUpdate?.targetField?.trim() ?? ''
+  if (!field) return false
+  return isFieldM2O(
+    props.collection,
+    field,
+    schemaFields.value,
+    relationDefinitions.value,
+  )
+})
+
+async function syncListBulkConstantLookup(): Promise<void> {
+  const field = actionDraft.value?.bulkUpdate?.targetField?.trim() ?? ''
+  const rawValue = actionDraft.value?.bulkUpdate?.constantValue?.trim() ?? ''
+  const related = listBulkTargetRelatedCollection(field)
+  if (!related || !rawValue || rawValue === '$NULL') {
+    listBulkConstantLookupSelection.value = null
+    listBulkConstantDisplayTemplate.value = ''
+    return
+  }
+  try {
+    const template = await fetchCollectionDisplayTemplate(related)
+    listBulkConstantDisplayTemplate.value = template?.trim() || ''
+    listBulkConstantLookupSelection.value = await fetchRelatedCollectionOptionById(
+      related,
+      rawValue,
+      listBulkConstantDisplayTemplate.value || undefined,
+    )
+  } catch {
+    listBulkConstantLookupSelection.value = { label: rawValue, value: rawValue }
+  }
+}
+
+async function searchListBulkConstantLookup(event: { query?: string }): Promise<void> {
+  const field = actionDraft.value?.bulkUpdate?.targetField?.trim() ?? ''
+  const related = listBulkTargetRelatedCollection(field)
+  if (!related) {
+    listBulkConstantLookupSuggestions.value = []
+    return
+  }
+  if (!listBulkConstantDisplayTemplate.value) {
+    try {
+      const template = await fetchCollectionDisplayTemplate(related)
+      listBulkConstantDisplayTemplate.value = template?.trim() || ''
+    } catch {
+      listBulkConstantDisplayTemplate.value = ''
+    }
+  }
+  listBulkConstantLookupSuggestions.value = await searchRelatedCollectionOptions(
+    related,
+    event.query ?? '',
+    listBulkConstantDisplayTemplate.value || undefined,
+  )
+}
+
+function onListBulkConstantLookupSelect(value: BulkLookupOption | null): void {
+  listBulkConstantLookupSelection.value = value
+  if (!actionDraft.value?.bulkUpdate) return
+  actionDraft.value.bulkUpdate.constantValue =
+    value?.value === null || value?.value === undefined
+      ? ''
+      : String(value.value)
+}
+
+function onListBulkTargetFieldChange(field: string): void {
+  if (!actionDraft.value?.bulkUpdate) return
+  actionDraft.value.bulkUpdate.targetField = field
+  if (actionDraftBulkValueMode.value === 'constant') {
+    actionDraft.value.bulkUpdate.constantValue = ''
+    listBulkConstantLookupSelection.value = null
+    listBulkConstantLookupSuggestions.value = []
+    listBulkConstantDisplayTemplate.value = ''
+  }
+}
+
+/** Optional unique-by field for list Document reports (dedupe before generate). */
+const listDocumentUniqueByFieldOptions = computed(() => [
+  {
+    label: t('tableSettings.listActionUniqueByNone', 'None (one row per record)'),
+    value: null as string | null,
+  },
+  ...schemaFields.value
+    .filter((field) => !field.schema?.is_primary_key)
+    .map((field) => ({ label: fieldOptionLabel(field), value: field.field as string | null })),
+])
 
 const listBulkSourceM2oOptions = computed(() =>
   schemaFields.value
@@ -699,6 +872,13 @@ const listBulkFormulaPreview = computed(() => {
   const target =
     actionDraft.value?.bulkUpdate?.targetField?.trim()
     || t('formBuilder.bulkFormulaTargetPlaceholder', 'target')
+  if (actionDraftBulkValueMode.value === 'constant') {
+    const constant =
+      listBulkConstantLookupSelection.value?.label?.trim()
+      || actionDraft.value?.bulkUpdate?.constantValue?.trim()
+      || '…'
+    return `${target} = ${constant}`
+  }
   const formula =
     actionDraft.value?.bulkUpdate?.formula?.trim() || DEFAULT_LIST_BULK_FORMULA
   return `${target} = ${formula}`
@@ -728,6 +908,14 @@ async function loadDocTemplateOptions(collection: string): Promise<void> {
   }
 }
 
+async function loadFlowConnectionOptions(): Promise<void> {
+  try {
+    flowConnections.value = await fetchFlowTriggers()
+  } catch {
+    flowConnections.value = []
+  }
+}
+
 function createEmptyListAction(
   behavior: ListViewAction['behavior'] = 'openDocument',
 ): ListViewAction {
@@ -738,11 +926,29 @@ function createEmptyListAction(
       behavior: 'bulkUpdate',
       bulkUpdate: {
         targetField: '',
+        valueMode: 'formula',
+        constantValue: '',
         sourcePath: '',
         formula: DEFAULT_LIST_BULK_FORMULA,
         promptLabel: '',
         confirmBeforeRun: true,
         successMessage: t('tableSettings.listBulkUpdateCompleted', 'Records updated.'),
+      },
+      recordScope: 'filtered',
+    }
+  }
+  if (behavior === 'flow') {
+    return {
+      id: `list_action_${Date.now()}`,
+      label: t('tableSettings.listActionFlowDefaultLabel', 'New Action'),
+      behavior: 'flow',
+      flow: {
+        webhook: '',
+        method: 'POST',
+        confirmBeforeRun: true,
+        successMessage: t('formBuilder.actionCompleted', 'Action completed.'),
+        refreshListAfterRun: true,
+        includeRecords: false,
       },
       recordScope: 'filtered',
     }
@@ -755,6 +961,7 @@ function createEmptyListAction(
       templateId: null,
       viewMode: 'pdf',
       skipInteractiveFill: true,
+      uniqueByField: null,
     },
     recordScope: 'filtered',
   }
@@ -762,8 +969,14 @@ function createEmptyListAction(
 
 function openAddListAction(behavior: ListViewAction['behavior'] = 'openDocument'): void {
   editingActionId.value = null
+  listBulkConstantLookupSelection.value = null
+  listBulkConstantLookupSuggestions.value = []
+  listBulkConstantDisplayTemplate.value = ''
   actionDraft.value = createEmptyListAction(behavior)
   actionDraftVisible.value = true
+  if (behavior === 'flow') {
+    void loadFlowConnectionOptions()
+  }
 }
 
 function openEditListAction(action: ListViewAction): void {
@@ -773,6 +986,9 @@ function openEditListAction(action: ListViewAction): void {
       ...action,
       bulkUpdate: {
         targetField: action.bulkUpdate?.targetField ?? '',
+        valueMode:
+          action.bulkUpdate?.valueMode === 'constant' ? 'constant' : 'formula',
+        constantValue: action.bulkUpdate?.constantValue ?? '',
         sourcePath: action.bulkUpdate?.sourcePath ?? '',
         formula: action.bulkUpdate?.formula?.trim() || DEFAULT_LIST_BULK_FORMULA,
         promptLabel: action.bulkUpdate?.promptLabel ?? '',
@@ -782,6 +998,23 @@ function openEditListAction(action: ListViewAction): void {
           || t('tableSettings.listBulkUpdateCompleted', 'Records updated.'),
       },
     }
+    void syncListBulkConstantLookup()
+  } else if (action.behavior === 'flow') {
+    actionDraft.value = {
+      ...action,
+      behavior: 'flow',
+      flow: {
+        webhook: action.flow?.webhook ?? '',
+        method: 'POST',
+        confirmBeforeRun: action.flow?.confirmBeforeRun !== false,
+        successMessage:
+          action.flow?.successMessage
+          || t('formBuilder.actionCompleted', 'Action completed.'),
+        refreshListAfterRun: action.flow?.refreshListAfterRun !== false,
+        includeRecords: action.flow?.includeRecords === true,
+      },
+    }
+    void loadFlowConnectionOptions()
   } else {
     actionDraft.value = {
       ...action,
@@ -790,6 +1023,7 @@ function openEditListAction(action: ListViewAction): void {
         templateId: action.document?.templateId ?? null,
         viewMode: action.document?.viewMode === 'html' ? 'html' : 'pdf',
         skipInteractiveFill: action.document?.skipInteractiveFill !== false,
+        uniqueByField: action.document?.uniqueByField?.trim() || null,
       },
     }
   }
@@ -809,7 +1043,13 @@ function onListActionBehaviorChange(behavior: ListViewAction['behavior']): void 
   next.id = id
   next.label = label
   next.recordScope = recordScope
+  listBulkConstantLookupSelection.value = null
+  listBulkConstantLookupSuggestions.value = []
+  listBulkConstantDisplayTemplate.value = ''
   actionDraft.value = next
+  if (behavior === 'flow') {
+    void loadFlowConnectionOptions()
+  }
 }
 
 function applyListActionDraft(): void {
@@ -821,21 +1061,56 @@ function applyListActionDraft(): void {
   let next: ListViewAction
   if (draft.behavior === 'bulkUpdate') {
     const targetField = draft.bulkUpdate?.targetField?.trim() ?? ''
+    const valueMode =
+      draft.bulkUpdate?.valueMode === 'constant' ? 'constant' : 'formula'
+    const constantValue = draft.bulkUpdate?.constantValue?.trim() ?? ''
     const sourcePath = draft.bulkUpdate?.sourcePath?.trim() ?? ''
-    if (!targetField || !sourcePath || sourcePath.endsWith('.')) return
+    if (!targetField) return
+    if (valueMode === 'constant') {
+      if (!constantValue) return
+    } else if (!sourcePath || sourcePath.endsWith('.')) {
+      return
+    }
     next = {
       id: draft.id,
       label,
       behavior: 'bulkUpdate',
       bulkUpdate: {
         targetField,
-        sourcePath,
-        formula: draft.bulkUpdate?.formula?.trim() || DEFAULT_LIST_BULK_FORMULA,
-        promptLabel: draft.bulkUpdate?.promptLabel?.trim() ?? '',
+        valueMode,
+        constantValue: valueMode === 'constant' ? constantValue : '',
+        sourcePath: valueMode === 'constant' ? '' : sourcePath,
+        formula:
+          valueMode === 'constant'
+            ? DEFAULT_LIST_BULK_FORMULA
+            : draft.bulkUpdate?.formula?.trim() || DEFAULT_LIST_BULK_FORMULA,
+        promptLabel:
+          valueMode === 'constant'
+            ? ''
+            : draft.bulkUpdate?.promptLabel?.trim() ?? '',
         confirmBeforeRun: draft.bulkUpdate?.confirmBeforeRun !== false,
         successMessage:
           draft.bulkUpdate?.successMessage?.trim()
           || t('tableSettings.listBulkUpdateCompleted', 'Records updated.'),
+      },
+      recordScope: draft.recordScope === 'visible' ? 'visible' : 'filtered',
+    }
+  } else if (draft.behavior === 'flow') {
+    const webhook = draft.flow?.webhook?.trim() ?? ''
+    if (!webhook) return
+    next = {
+      id: draft.id,
+      label,
+      behavior: 'flow',
+      flow: {
+        webhook,
+        method: 'POST',
+        confirmBeforeRun: draft.flow?.confirmBeforeRun !== false,
+        successMessage:
+          draft.flow?.successMessage?.trim()
+          || t('formBuilder.actionCompleted', 'Action completed.'),
+        refreshListAfterRun: draft.flow?.refreshListAfterRun !== false,
+        includeRecords: draft.flow?.includeRecords === true,
       },
       recordScope: draft.recordScope === 'visible' ? 'visible' : 'filtered',
     }
@@ -849,6 +1124,9 @@ function applyListActionDraft(): void {
         templateId: draft.document.templateId.trim(),
         viewMode: draft.document.viewMode === 'html' ? 'html' : 'pdf',
         skipInteractiveFill: true,
+        ...(draft.document.uniqueByField?.trim()
+          ? { uniqueByField: draft.document.uniqueByField.trim() }
+          : { uniqueByField: null }),
       },
       recordScope: draft.recordScope === 'visible' ? 'visible' : 'filtered',
     }
@@ -872,8 +1150,15 @@ const canApplyListActionDraft = computed(() => {
   if (!draft?.label?.trim()) return false
   if (draft.behavior === 'bulkUpdate') {
     const target = draft.bulkUpdate?.targetField?.trim() ?? ''
+    if (!target) return false
+    if (draft.bulkUpdate?.valueMode === 'constant') {
+      return Boolean(draft.bulkUpdate?.constantValue?.trim())
+    }
     const source = draft.bulkUpdate?.sourcePath?.trim() ?? ''
-    return Boolean(target && source && !source.endsWith('.'))
+    return Boolean(source && !source.endsWith('.'))
+  }
+  if (draft.behavior === 'flow') {
+    return Boolean(draft.flow?.webhook?.trim())
   }
   return Boolean(draft.document?.templateId?.trim())
 })
@@ -887,16 +1172,7 @@ function applyListBulkFormulaPreset(formula: string): void {
  * Prefer live List layout Filter panel conditions; if empty, reload from the saved view.
  * Document Templates (no list action) never get these — only this entry point.
  */
-async function resolveListActionFilterConditions(): Promise<Array<{
-  id: string
-  field: string
-  operator: string
-  value: unknown
-  type?: string
-  userVisible?: boolean
-  required?: boolean
-  fieldWidth?: number
-}> | null> {
+async function resolveListActionFilterConditions(): Promise<ListFilterCondition[] | null> {
   if (props.listViewConditions?.length) {
     return props.listViewConditions.map((condition) => ({ ...condition }))
   }
@@ -1369,7 +1645,7 @@ const batchInsertHint = computed(() =>
               class="table-settings-hint"
               v-tooltip.bottom="hintTooltip(t(
                 'tableSettings.listActionsHint',
-                'Toolbar buttons for this list: document reports (records) or bulk update with a formula on filtered / visible rows. After saving a Document report with a template, use Template on the action to design Field Mapping — meta.filter comes from this list layout Filter list.',
+                'Toolbar buttons for this list: External Flow, document reports, or bulk update on filtered / visible rows. After saving a Document report with a template, use Template on the action to design Field Mapping — meta.filter comes from this list layout Filter list.',
               ))"
               :aria-label="t('common.moreInfo', 'More information')"
               @click.stop
@@ -1415,7 +1691,7 @@ const batchInsertHint = computed(() =>
                   {{ action.label }}
                 </button>
                 <Button
-                  v-if="action.behavior !== 'bulkUpdate' && action.document?.templateId?.trim()"
+                  v-if="action.behavior === 'openDocument' && action.document?.templateId?.trim()"
                   :label="t('tableSettings.openListActionTemplate', 'Template')"
                   size="small"
                   severity="secondary"
@@ -1433,6 +1709,14 @@ const batchInsertHint = computed(() =>
                 />
               </div>
             </VueDraggableNext>
+            <Button
+              class="table-settings-actions-add shrink-0"
+              :label="t('tableSettings.addListFlowAction', '+ Action')"
+              size="small"
+              severity="secondary"
+              text
+              @click="openAddListAction('flow')"
+            />
             <Button
               class="table-settings-actions-add shrink-0"
               :label="t('tableSettings.addListAction', '+ Document report')"
@@ -1504,10 +1788,17 @@ const batchInsertHint = computed(() =>
           :min-size="22"
           class="table-settings-designer__split-pane min-h-0 min-w-0"
         >
-        <div class="table-settings-panel table-settings-panel--available grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-1.5">
+        <div class="table-settings-panel table-settings-panel--available grid min-h-0 grid-rows-[auto_auto_auto_minmax(0,1fr)] gap-1.5">
           <h3 class="table-settings-panel__title m-0">
             {{ t('tableSettings.availableFields', 'Available fields') }}
           </h3>
+          <label class="table-settings-panel__system-toggle inline-flex align-items-center gap-2 shrink-0">
+            <ToggleSwitch
+              v-model="showSystemFields"
+              input-id="table-settings-show-system"
+            />
+            <span>{{ t('tableSettings.showSystemFields', 'Show system fields') }}</span>
+          </label>
           <IconField class="table-settings-panel__search shrink-0">
             <InputIcon class="pi pi-search" />
             <InputText
@@ -1978,108 +2269,231 @@ const batchInsertHint = computed(() =>
             />
           </div>
 
-          <template v-if="actionDraft.behavior === 'bulkUpdate' && actionDraft.bulkUpdate">
+          <template v-if="actionDraft.behavior === 'flow' && actionDraft.flow">
+            <div class="flex flex-col gap-[0.35rem]">
+              <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
+                {{ t('formBuilder.flowWebhook', 'External flow key') }}
+                <button
+                  type="button"
+                  class="table-settings-hint"
+                  v-tooltip.bottom="hintTooltip(t(
+                    'tableSettings.listActionFlowHint',
+                    'Runs an External Flow with collection and recordIds from the selected record scope. Configure flows under Setup → External Flows.',
+                  ))"
+                  :aria-label="t('common.moreInfo', 'More information')"
+                />
+              </label>
+              <Select
+                v-model="actionDraftFlowWebhook"
+                :options="flowConnectionOptions"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('formBuilder.flowWebhookPlaceholder', 'Select external flow')"
+                filter
+                fluid
+              />
+            </div>
+            <div class="flex flex-col gap-[0.35rem]">
+              <label class="text-[0.85rem] font-medium">
+                {{ t('formBuilder.successMessage', 'Success message') }}
+              </label>
+              <InputText
+                v-model="actionDraft.flow.successMessage"
+                fluid
+              />
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[0.85rem]">
+                {{ t('formBuilder.confirmBeforeRun', 'Confirm before running') }}
+              </span>
+              <ToggleSwitch v-model="actionDraft.flow.confirmBeforeRun" />
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[0.85rem]">
+                {{ t('tableSettings.listActionRefreshAfterRun', 'Refresh list after run') }}
+              </span>
+              <ToggleSwitch v-model="actionDraft.flow.refreshListAfterRun" />
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-flex items-center gap-1 text-[0.85rem]">
+                {{ t('tableSettings.listActionIncludeRecords', 'Include full records in payload') }}
+                <button
+                  type="button"
+                  class="table-settings-hint"
+                  v-tooltip.bottom="hintTooltip(t(
+                    'tableSettings.listActionIncludeRecordsHint',
+                    'When off, the payload only includes collection and recordIds. When on, also sends the matched row objects.',
+                  ))"
+                  :aria-label="t('common.moreInfo', 'More information')"
+                />
+              </span>
+              <ToggleSwitch v-model="actionDraft.flow.includeRecords" />
+            </div>
+          </template>
+
+          <template v-else-if="actionDraft.behavior === 'bulkUpdate' && actionDraft.bulkUpdate">
+            <div class="flex flex-col gap-[0.35rem]">
+              <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
+                {{ t('tableSettings.listBulkValueMode', 'Value mode') }}
+                <button
+                  type="button"
+                  class="table-settings-hint"
+                  v-tooltip.bottom="hintTooltip(t('tableSettings.listBulkValueModeHint', 'Formula updates a numeric field from Source path + prompt. Constant sets every matched row to a fixed value (use lookup for M2O fields).'))"
+                  :aria-label="t('common.moreInfo', 'More information')"
+                />
+              </label>
+              <Select
+                v-model="actionDraftBulkValueMode"
+                :options="listBulkValueModeOptions"
+                option-label="label"
+                option-value="value"
+                fluid
+              />
+            </div>
             <div class="flex flex-col gap-[0.35rem]">
               <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
                 {{ t('formBuilder.bulkTargetField', 'Target field') }}
                 <button
                   type="button"
                   class="table-settings-hint"
-                  v-tooltip.bottom="hintTooltip(t('formBuilder.bulkTargetFieldHint', 'Numeric field on the related collection to update (e.g. new_price).'))"
+                  v-tooltip.bottom="hintTooltip(
+                    actionDraftBulkValueMode === 'constant'
+                      ? t('tableSettings.listBulkConstantTargetHint', 'Field to set on each matched row (M2O lookups supported).')
+                      : t('formBuilder.bulkTargetFieldHint', 'Numeric field on the related collection to update (e.g. new_price).'),
+                  )"
                   :aria-label="t('common.moreInfo', 'More information')"
                 />
               </label>
               <Select
-                v-model="actionDraft.bulkUpdate.targetField"
+                :model-value="actionDraft.bulkUpdate.targetField"
                 :options="listBulkTargetFieldOptions"
                 option-label="label"
                 option-value="value"
                 :placeholder="t('formBuilder.bulkTargetFieldPlaceholder', 'Select target field')"
                 filter
                 fluid
+                @update:model-value="onListBulkTargetFieldChange(String($event ?? ''))"
               />
             </div>
-            <div class="flex flex-col gap-[0.35rem]">
-              <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
-                {{ t('formBuilder.bulkSourcePath', 'Source path') }}
-                <button
-                  type="button"
-                  class="table-settings-hint"
-                  v-tooltip.bottom="hintTooltip(t('tableSettings.listBulkSourceHint', 'Direct numeric field, or M2O → nested field (e.g. item.base_price).'))"
-                  :aria-label="t('common.moreInfo', 'More information')"
+            <template v-if="actionDraftBulkValueMode === 'constant'">
+              <div class="flex flex-col gap-[0.35rem]">
+                <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
+                  {{ t('tableSettings.listBulkConstantValue', 'Constant value') }}
+                  <button
+                    type="button"
+                    class="table-settings-hint"
+                    v-tooltip.bottom="hintTooltip(t('tableSettings.listBulkConstantValueHint', 'For M2O fields, search and pick a related record. Use $NULL to clear.'))"
+                    :aria-label="t('common.moreInfo', 'More information')"
+                  />
+                </label>
+                <AutoComplete
+                  v-if="listBulkConstantTargetIsM2o"
+                  :model-value="listBulkConstantLookupSelection"
+                  :suggestions="listBulkConstantLookupSuggestions"
+                  option-label="label"
+                  dropdown
+                  force-selection
+                  show-clear
+                  append-to="body"
+                  fluid
+                  :placeholder="t('tableSettings.listBulkConstantLookupPlaceholder', 'Search related record')"
+                  @complete="searchListBulkConstantLookup"
+                  @update:model-value="onListBulkConstantLookupSelect($event)"
                 />
-              </label>
-              <Select
-                v-model="actionDraftBulkDirectSource"
-                :options="listBulkDirectSourceOptions"
-                option-label="label"
-                option-value="value"
-                :placeholder="t('tableSettings.listBulkDirectSourcePlaceholder', 'Direct field (optional)')"
-                show-clear
-                filter
-                fluid
-              />
-              <Select
-                v-model="actionDraftBulkSourceM2o"
-                :options="listBulkSourceM2oOptions"
-                option-label="label"
-                option-value="value"
-                :placeholder="t('formBuilder.bulkSourceM2oPlaceholder', 'Related M2O field')"
-                show-clear
-                filter
-                fluid
-              />
-              <Select
-                v-model="actionDraftBulkSourceNested"
-                :options="listBulkSourceNestedOptions"
-                option-label="label"
-                option-value="value"
-                :placeholder="t('formBuilder.bulkSourceNestedPlaceholder', 'Nested numeric field')"
-                :disabled="!actionDraftBulkSourceM2o"
-                filter
-                fluid
-              />
-            </div>
-            <div class="flex flex-col gap-[0.35rem]">
-              <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
-                {{ t('formBuilder.bulkFormula', 'Formula') }}
-                <button
-                  type="button"
-                  class="table-settings-hint"
-                  v-tooltip.bottom="hintTooltip(t('formBuilder.bulkFormulaHint', 'Custom arithmetic using {{source}} (from Source path) and {{prompt}} (user input). Example: {{source}} * (1 - {{prompt}} / 100)'))"
-                  :aria-label="t('common.moreInfo', 'More information')"
-                />
-              </label>
-              <InputText
-                v-model="actionDraft.bulkUpdate.formula"
-                :placeholder="t('formBuilder.bulkFormulaPlaceholder', '{{source}} * (1 - {{prompt}} / 100)')"
-                fluid
-              />
-              <div class="flex flex-wrap gap-1">
-                <Button
-                  v-for="preset in LIST_BULK_FORMULA_PRESETS"
-                  :key="preset.value"
-                  :label="preset.label"
-                  size="small"
-                  text
-                  type="button"
-                  @click="applyListBulkFormulaPreset(preset.value)"
+                <InputText
+                  v-else
+                  v-model="actionDraft.bulkUpdate.constantValue"
+                  :placeholder="t('tableSettings.listBulkConstantValuePlaceholder', 'Value or $NULL')"
+                  fluid
                 />
               </div>
               <code class="m-0 rounded border border-surface-200 bg-surface-50 px-2 py-1.5 text-[0.8rem] text-surface-700 dark:border-surface-700 dark:bg-surface-800 dark:text-surface-200">
                 {{ listBulkFormulaPreview }}
               </code>
-            </div>
-            <div class="flex flex-col gap-[0.35rem]">
-              <label class="text-[0.85rem] font-medium">
-                {{ t('formBuilder.bulkPromptLabel', 'Prompt label') }}
-              </label>
-              <InputText
-                v-model="actionDraft.bulkUpdate.promptLabel"
-                :placeholder="t('formBuilder.bulkPromptLabelPlaceholder', 'Multiplier')"
-                fluid
-              />
-            </div>
+            </template>
+            <template v-else>
+              <div class="flex flex-col gap-[0.35rem]">
+                <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
+                  {{ t('formBuilder.bulkSourcePath', 'Source path') }}
+                  <button
+                    type="button"
+                    class="table-settings-hint"
+                    v-tooltip.bottom="hintTooltip(t('tableSettings.listBulkSourceHint', 'Direct numeric field, or M2O → nested field (e.g. item.base_price).'))"
+                    :aria-label="t('common.moreInfo', 'More information')"
+                  />
+                </label>
+                <Select
+                  v-model="actionDraftBulkDirectSource"
+                  :options="listBulkDirectSourceOptions"
+                  option-label="label"
+                  option-value="value"
+                  :placeholder="t('tableSettings.listBulkDirectSourcePlaceholder', 'Direct field (optional)')"
+                  show-clear
+                  filter
+                  fluid
+                />
+                <Select
+                  v-model="actionDraftBulkSourceM2o"
+                  :options="listBulkSourceM2oOptions"
+                  option-label="label"
+                  option-value="value"
+                  :placeholder="t('formBuilder.bulkSourceM2oPlaceholder', 'Related M2O field')"
+                  show-clear
+                  filter
+                  fluid
+                />
+                <Select
+                  v-model="actionDraftBulkSourceNested"
+                  :options="listBulkSourceNestedOptions"
+                  option-label="label"
+                  option-value="value"
+                  :placeholder="t('formBuilder.bulkSourceNestedPlaceholder', 'Nested numeric field')"
+                  :disabled="!actionDraftBulkSourceM2o"
+                  filter
+                  fluid
+                />
+              </div>
+              <div class="flex flex-col gap-[0.35rem]">
+                <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
+                  {{ t('formBuilder.bulkFormula', 'Formula') }}
+                  <button
+                    type="button"
+                    class="table-settings-hint"
+                    v-tooltip.bottom="hintTooltip(t('formBuilder.bulkFormulaHint', 'Custom arithmetic using {{source}} (from Source path) and {{prompt}} (user input). Example: {{source}} * (1 - {{prompt}} / 100)'))"
+                    :aria-label="t('common.moreInfo', 'More information')"
+                  />
+                </label>
+                <InputText
+                  v-model="actionDraft.bulkUpdate.formula"
+                  :placeholder="t('formBuilder.bulkFormulaPlaceholder', '{{source}} * (1 - {{prompt}} / 100)')"
+                  fluid
+                />
+                <div class="flex flex-wrap gap-1">
+                  <Button
+                    v-for="preset in LIST_BULK_FORMULA_PRESETS"
+                    :key="preset.value"
+                    :label="preset.label"
+                    size="small"
+                    text
+                    type="button"
+                    @click="applyListBulkFormulaPreset(preset.value)"
+                  />
+                </div>
+                <code class="m-0 rounded border border-surface-200 bg-surface-50 px-2 py-1.5 text-[0.8rem] text-surface-700 dark:border-surface-700 dark:bg-surface-800 dark:text-surface-200">
+                  {{ listBulkFormulaPreview }}
+                </code>
+              </div>
+              <div class="flex flex-col gap-[0.35rem]">
+                <label class="text-[0.85rem] font-medium">
+                  {{ t('formBuilder.bulkPromptLabel', 'Prompt label') }}
+                </label>
+                <InputText
+                  v-model="actionDraft.bulkUpdate.promptLabel"
+                  :placeholder="t('formBuilder.bulkPromptLabelPlaceholder', 'Multiplier')"
+                  fluid
+                />
+              </div>
+            </template>
             <div class="flex flex-col gap-[0.35rem]">
               <label class="text-[0.85rem] font-medium">
                 {{ t('formBuilder.successMessage', 'Success message') }}
@@ -2130,6 +2544,30 @@ const batchInsertHint = computed(() =>
                 :options="viewModeOptions"
                 option-label="label"
                 option-value="value"
+                fluid
+              />
+            </div>
+            <div class="flex flex-col gap-[0.35rem]">
+              <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
+                {{ t('tableSettings.listActionUniqueByField', 'Unique by field') }}
+                <button
+                  type="button"
+                  class="table-settings-hint"
+                  v-tooltip.bottom="hintTooltip(t(
+                    'tableSettings.listActionUniqueByFieldHint',
+                    'Keep only the first matching row per distinct value before generating the document (e.g. specimen on Work Order Items to avoid duplicate labels). Rows with empty values are excluded.',
+                  ))"
+                  :aria-label="t('common.moreInfo', 'More information')"
+                />
+              </label>
+              <Select
+                v-model="actionDraft.document.uniqueByField"
+                :options="listDocumentUniqueByFieldOptions"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('tableSettings.listActionUniqueByNone', 'None (one row per record)')"
+                show-clear
+                filter
                 fluid
               />
             </div>
@@ -2353,6 +2791,12 @@ const batchInsertHint = computed(() =>
   font-size: 0.88rem;
   font-weight: 600;
   color: var(--list-ink);
+}
+
+.table-settings-panel__system-toggle {
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--list-ink-muted);
 }
 
 .table-settings-panel__search :deep(.p-inputtext) {

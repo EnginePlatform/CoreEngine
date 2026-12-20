@@ -111,13 +111,19 @@ export async function fetchLayoutSettingsFromGraphQL(filters?: {
   groupKey?: string
   subGroup?: string
 }): Promise<LayoutSettingRecordLike[]> {
+  // Field / form layouts are admin config — do not apply View-as-role ACL here
+  // or child-lookup filters ($CURRENT_USER.profile.*) disappear under preview.
   const data = await graphqlRequest<{
     layoutSettings: GraphQlLayoutSetting[]
-  }>(LAYOUT_SETTINGS_QUERY, {
-    entity: filters?.entity ?? null,
-    groupKey: filters?.groupKey ?? null,
-    subGroup: filters?.subGroup ?? null,
-  })
+  }>(
+    LAYOUT_SETTINGS_QUERY,
+    {
+      entity: filters?.entity ?? null,
+      groupKey: filters?.groupKey ?? null,
+      subGroup: filters?.subGroup ?? null,
+    },
+    { skipRolePreview: true },
+  )
   return (data.layoutSettings ?? []).map(mapGraphQlLayoutToSettingRecord)
 }
 

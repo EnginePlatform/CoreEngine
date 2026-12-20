@@ -72,9 +72,9 @@ export interface EntityMetaInput {
    */
   rowLevelFilterByUserRegion?: boolean | null | undefined
   /**
-   * When true, object is shared across regions: no system `region_id`
-   * (no stamp/filter). Pass false/null to restore region scope.
-   * Omit to leave unchanged.
+   * When true, skip location visibility ACL (rows visible in every site).
+   * System `location_id` is kept for stamp/display. Pass false to restore
+   * location scope. Omit to leave unchanged.
    */
   shareAcrossLocations?: boolean | null | undefined
   /**
@@ -110,8 +110,8 @@ export interface EntityMetaRow {
   /** Restrict by user region_id (AND with owner/peer). */
   rowLevelFilterByUserRegion: boolean
   /**
-   * Shared across regions — no system `region_id` stamp/filter.
-   * Hardcoded document objects also behave as shared regardless of flag.
+   * Shared across locations — skip location visibility ACL; keep `location_id`.
+   * Hardcoded document objects omit `location_id` entirely.
    */
   shareAcrossLocations: boolean
   /** ArchiveEngine package config (disabled by default). */
@@ -155,7 +155,7 @@ export function readDefaultFieldSensitivity(
   return parseDefaultFieldSensitivity(config.defaultFieldSensitivity)
 }
 
-/** Setup / pack flag: omit system region_id (global / shared object). */
+/** Setup / pack flag: skip location ACL (keep location_id for stamp/display). */
 export function parseShareAcrossLocations(raw: unknown): boolean {
   return raw === true || raw === 'true' || raw === 1 || raw === '1'
 }
@@ -341,15 +341,17 @@ export async function updateEntityMeta(
     clearRowLevelSecurityCache()
   }
 
-  if (shareChanged && nextShareAcrossRegions !== undefined) {
-    // Dynamic import avoids entityMeta ↔ entityRegistry cycle at module load.
+  const shareEffective =
+    nextShareAcrossRegions !== undefined
+      ? nextShareAcrossRegions
+      : current.shareAcrossLocations
+  // Sync Location field when Share flips, or re-ensure when Share stays On
+  // (older builds may have retired location_id while Share was true).
+  if (shareChanged || shareEffective) {
     const { syncEntityLocationFieldForShareFlag } = await import(
       './entityRegistry.js'
     )
-    await syncEntityLocationFieldForShareFlag(
-      entityApiName,
-      nextShareAcrossRegions,
-    )
+    await syncEntityLocationFieldForShareFlag(entityApiName, shareEffective)
   }
 
   const updated = await loadEntityMeta(entityApiName)

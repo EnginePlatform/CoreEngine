@@ -285,6 +285,12 @@ function normalizeComponent(
       type === 'path' && typeof component.terminalField === 'string' && component.terminalField.trim()
         ? component.terminalField.trim()
         : undefined,
+    terminalValues:
+      type === 'path' && Array.isArray(component.terminalValues)
+        ? component.terminalValues
+            .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+            .map((value) => value.trim())
+        : undefined,
     successTerminalValues:
       type === 'path' && Array.isArray(component.successTerminalValues)
         ? component.successTerminalValues

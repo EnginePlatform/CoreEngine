@@ -58,6 +58,8 @@ export function useDataTableCompact(options: UseDataTableCompactOptions) {
 
   function updateRows(rows: Record<string, unknown>[]): void {
     if (!runtime.value) return
+    // Invalidate in-flight loads so a stale snapshot cannot overwrite a patch.
+    loadToken += 1
     runtime.value = {
       ...runtime.value,
       rows,

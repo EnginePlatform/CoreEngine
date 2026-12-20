@@ -22,7 +22,42 @@ export const SYSTEM_AUDIT_USER_DISPLAY_FIELDS = [
   'email',
 ] as const
 
+/**
+ * Platform-seeded field api_names (entityRegistry SYSTEM_FIELDS + common variants).
+ * Used by field pickers to gate system columns behind “Show system fields”.
+ */
+export const PLATFORM_SYSTEM_FIELD_NAMES = new Set([
+  'id',
+  'name',
+  'is_deleted',
+  'is_archived',
+  'is_active',
+  'user_created',
+  'owner_id',
+  'location_id',
+  'region_id',
+  'date_created',
+  'user_updated',
+  'date_updated',
+  'status',
+  'created_at',
+])
+
+/** System fields that stay visible in Available-fields pickers without the toggle. */
+export const ALWAYS_VISIBLE_SYSTEM_FIELD_NAMES = new Set(['name'])
+
 export type SystemAuditFieldName = (typeof SYSTEM_AUDIT_FIELDS)[number]
+
+export function isPlatformSystemFieldName(field: string): boolean {
+  return PLATFORM_SYSTEM_FIELD_NAMES.has(String(field || '').trim().toLowerCase())
+}
+
+/** True for system fields hidden until “Show system fields” (Name stays visible). */
+export function isRequestOnlySystemFieldName(field: string): boolean {
+  const key = String(field || '').trim().toLowerCase()
+  if (!key || ALWAYS_VISIBLE_SYSTEM_FIELD_NAMES.has(key)) return false
+  return PLATFORM_SYSTEM_FIELD_NAMES.has(key)
+}
 
 export function isSystemAuditFieldName(field: string): boolean {
   return (SYSTEM_AUDIT_FIELDS as readonly string[]).includes(field)

@@ -109,7 +109,13 @@ import DocListReportDialog from '@/modules/documents/components/DocListReportDia
 import CollectionImportExportDialog from '../components/CollectionImportExportDialog.vue'
 import ActionNumberPromptDialog from '@/core/ui-kit/ActionNumberPromptDialog.vue'
 import { DOC_LIST_REPORT_MAX_RECORDS } from '@/modules/documents/services/docPopulation'
+import { uniqueListDocumentRecordIds } from '../services/listDocumentUniqueBy'
 import { applyBulkUpdateFilteredAction } from '../services/bulkUpdateFilteredAction'
+import { triggerListFlowAction } from '../services/listFlowAction'
+import {
+  externalFlowFallbackMessage,
+  presentExternalFlowResponse,
+} from '../services/presentExternalFlowResponse'
 import {
   collectionExistsInRegistry,
   fetchCollectionIcon,
@@ -169,8 +175,9 @@ const sideBySideActionItems = computed((): MenuItem[] => {
   for (const action of listToolbarActions.value) {
     items.push({
       label: action.label,
-      icon: action.behavior === 'bulkUpdate' ? 'pi pi-pencil' : 'pi pi-file',
-      disabled: listReportLoading.value || listBulkRunning.value,
+      icon: listActionIcon(action),
+      disabled:
+        listReportLoading.value || listBulkRunning.value || listFlowRunning.value,
       command: () => {
         void runListToolbarAction(action)
       },
@@ -255,15 +262,21 @@ const listToolbarActions = computed(
   () =>
     tableSettings.value?.actions?.filter((action) => {
       if (action.behavior === 'bulkUpdate') {
-        return Boolean(
-          action.bulkUpdate?.targetField?.trim()
-          && action.bulkUpdate?.sourcePath?.trim(),
-        )
+        const target = action.bulkUpdate?.targetField?.trim()
+        if (!target) return false
+        if (action.bulkUpdate?.valueMode === 'constant') {
+          return Boolean(action.bulkUpdate?.constantValue?.trim())
+        }
+        return Boolean(action.bulkUpdate?.sourcePath?.trim())
+      }
+      if (action.behavior === 'flow') {
+        return Boolean(action.flow?.webhook?.trim())
       }
       return Boolean(action.document?.templateId)
     }) ?? [],
 )
 const listBulkRunning = ref(false)
+const listFlowRunning = ref(false)
 const listBulkPromptVisible = ref(false)
 const listBulkPromptLabel = ref('')
 const listBulkPromptHeader = ref('')
@@ -1681,16 +1694,163 @@ function handleListSearchClear(): void {
   void loadRecords(collectionName.value, { inPlace: true })
 }
 
+function listActionIcon(action: ListViewAction): string {
+  if (action.behavior === 'bulkUpdate') return 'pi pi-pencil'
+  if (action.behavior === 'flow') return 'pi pi-bolt'
+  return 'pi pi-file'
+}
+
 function runListToolbarAction(action: ListViewAction): void {
   if (action.behavior === 'bulkUpdate') {
     openListBulkUpdatePrompt(action)
     return
   }
+  if (action.behavior === 'flow') {
+    openListFlowAction(action)
+    return
+  }
   void runListDocumentAction(action)
+}
+
+function openListFlowAction(action: ListViewAction): void {
+  if (listFlowRunning.value || !collectionName.value) return
+  if (action.flow?.confirmBeforeRun === false) {
+    void runListFlowConfirmed(action)
+    return
+  }
+  confirm.require({
+    message: t('recordDetails.confirmActionMessage', 'Run "{label}"?', {
+      label: action.label,
+    }),
+    header: t('recordDetails.confirmActionHeader', 'Confirm Action'),
+    rejectProps: {
+      label: t('common.cancel', 'Cancel'),
+      severity: 'secondary',
+      text: true,
+    },
+    acceptProps: {
+      label: t('recordDetails.runAction', 'Run'),
+    },
+    accept: () => {
+      void runListFlowConfirmed(action)
+    },
+  })
+}
+
+async function runListFlowConfirmed(action: ListViewAction): Promise<void> {
+  if (!collectionName.value || listFlowRunning.value) return
+  listFlowRunning.value = true
+  try {
+    if (listLayout.value === 'tree' && selectedTreeGroupId.value == null) {
+      toast.add({
+        severity: 'warn',
+        summary: t('common.warning', 'Warning'),
+        detail: t(
+          'tableSettings.listBulkSelectTreeGroup',
+          'Select a tree group to update its nested list.',
+        ),
+        life: 4000,
+      })
+      return
+    }
+
+    const recordIds = await resolveListActionRecordIds(action, {
+      limit: LIST_BULK_UPDATE_MAX_RECORDS,
+      includeTreeSubtree: true,
+    })
+    if (recordIds.length === 0) {
+      toast.add({
+        severity: 'warn',
+        summary: t('common.warning', 'Warning'),
+        detail: t(
+          'tableSettings.listBulkNoRecords',
+          'No records match the current filter.',
+        ),
+        life: 4000,
+      })
+      return
+    }
+
+    let records: Record<string, unknown>[] | undefined
+    if (action.flow?.includeRecords === true) {
+      if (action.recordScope === 'visible') {
+        const pk = objectList.value?.primaryKey ?? 'id'
+        const idSet = new Set(recordIds)
+        records = (objectList.value?.rows ?? []).filter((row) =>
+          idSet.has(String(row[pk] ?? '')),
+        )
+      } else {
+        const list = await fetchObjectRecordsByIds(
+          collectionName.value,
+          recordIds,
+          recordIds.length,
+          tableSettings.value,
+        )
+        records = list.records
+      }
+    }
+
+    const body = await triggerListFlowAction(
+      action,
+      collectionName.value,
+      recordIds,
+      { records },
+    )
+    const completed = t('recordDetails.actionCompleted', 'Action completed.')
+    await presentExternalFlowResponse({
+      body,
+      successMessage: externalFlowFallbackMessage(
+        action.flow?.successMessage,
+        completed,
+      ),
+      refreshAfterRun: action.flow?.refreshListAfterRun !== false,
+      refresh: () => loadRecords(collectionName.value, { inPlace: true }),
+      toast,
+      t,
+    })
+  } catch (err) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error', 'Error'),
+      detail:
+        err instanceof Error
+          ? err.message
+          : t('recordDetails.actionFailed', 'Action failed.'),
+      life: 6000,
+    })
+  } finally {
+    listFlowRunning.value = false
+  }
 }
 
 function openListBulkUpdatePrompt(action: ListViewAction): void {
   if (listBulkRunning.value || !collectionName.value) return
+
+  if (action.bulkUpdate?.valueMode === 'constant') {
+    if (action.bulkUpdate?.confirmBeforeRun === false) {
+      void runListBulkUpdateConfirmed(action, 0)
+      return
+    }
+    confirm.require({
+      message: t('recordDetails.confirmActionMessage', 'Run "{label}"?', {
+        label: action.label,
+      }),
+      header: t('recordDetails.confirmActionHeader', 'Confirm Action'),
+      rejectProps: {
+        label: t('common.cancel', 'Cancel'),
+        severity: 'secondary',
+        text: true,
+      },
+      acceptProps: {
+        label: t('recordDetails.runAction', 'Run'),
+      },
+      accept: () => {
+        void runListBulkUpdateConfirmed(action, 0)
+      },
+    })
+    return
+  }
+
   pendingListBulkAction.value = action
   listBulkPromptHeader.value = action.label
   listBulkPromptLabel.value =
@@ -1811,7 +1971,13 @@ async function runListDocumentAction(action: ListViewAction): Promise<void> {
   listReportLoading.value = true
   try {
     const ids = await resolveListActionRecordIds(action)
-    if (ids.length === 0) {
+    const uniqueIds = await uniqueListDocumentRecordIds(
+      collectionName.value,
+      ids,
+      action.document?.uniqueByField,
+      { primaryKey: objectList.value?.primaryKey },
+    )
+    if (uniqueIds.length === 0) {
       toast.add({
         severity: 'warn',
         summary: t('common.warning', 'Warning'),
@@ -1822,7 +1988,7 @@ async function runListDocumentAction(action: ListViewAction): Promise<void> {
     }
 
     listReportTemplateId.value = templateId
-    listReportRecordIds.value = ids
+    listReportRecordIds.value = uniqueIds
     listReportViewMode.value = action.document?.viewMode === 'html' ? 'html' : 'pdf'
     const reportConditions = resolveListReportConditions()
     let filterMeta: ListFilterMetaBlock = reportConditions?.length
@@ -2386,9 +2552,9 @@ function syncListLayoutWithAvailableSettings(): void {
                     v-for="action in listToolbarActions"
                     :key="action.id"
                     :label="action.label"
-                    :icon="action.behavior === 'bulkUpdate' ? 'pi pi-pencil' : 'pi pi-file'"
+                    :icon="listActionIcon(action)"
                     size="small"
-                    :loading="listReportLoading || listBulkRunning"
+                    :loading="listReportLoading || listBulkRunning || listFlowRunning"
                     @click="runListToolbarAction(action)"
                   />
                   <Button
@@ -2507,9 +2673,9 @@ function syncListLayoutWithAvailableSettings(): void {
               v-for="action in listToolbarActions"
               :key="action.id"
               :label="action.label"
-              :icon="action.behavior === 'bulkUpdate' ? 'pi pi-pencil' : 'pi pi-file'"
+              :icon="listActionIcon(action)"
               size="small"
-              :loading="listReportLoading || listBulkRunning"
+              :loading="listReportLoading || listBulkRunning || listFlowRunning"
               @click="runListToolbarAction(action)"
             />
           </template>
@@ -2598,9 +2764,9 @@ function syncListLayoutWithAvailableSettings(): void {
               v-for="action in listToolbarActions"
               :key="action.id"
               :label="action.label"
-              :icon="action.behavior === 'bulkUpdate' ? 'pi pi-pencil' : 'pi pi-file'"
+              :icon="listActionIcon(action)"
               size="small"
-              :loading="listReportLoading || listBulkRunning"
+              :loading="listReportLoading || listBulkRunning || listFlowRunning"
               @click="runListToolbarAction(action)"
             />
             <Button
@@ -2747,9 +2913,9 @@ function syncListLayoutWithAvailableSettings(): void {
                         v-for="action in listToolbarActions"
                         :key="action.id"
                         :label="action.label"
-                        :icon="action.behavior === 'bulkUpdate' ? 'pi pi-pencil' : 'pi pi-file'"
+                        :icon="listActionIcon(action)"
                         size="small"
-                        :loading="listReportLoading || listBulkRunning"
+                        :loading="listReportLoading || listBulkRunning || listFlowRunning"
                         @click="runListToolbarAction(action)"
                       />
                     </template>
@@ -2865,9 +3031,9 @@ function syncListLayoutWithAvailableSettings(): void {
                     v-for="action in listToolbarActions"
                     :key="action.id"
                     :label="action.label"
-                    :icon="action.behavior === 'bulkUpdate' ? 'pi pi-pencil' : 'pi pi-file'"
+                    :icon="listActionIcon(action)"
                     size="small"
-                    :loading="listReportLoading || listBulkRunning"
+                    :loading="listReportLoading || listBulkRunning || listFlowRunning"
                     @click="runListToolbarAction(action)"
                   />
                 </template>

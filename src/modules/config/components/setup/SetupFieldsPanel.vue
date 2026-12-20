@@ -321,7 +321,7 @@ async function doDelete(row: RegistryFieldListRow): Promise<void> {
     await deleteRegistryFieldViaGraphQL(
       props.collection,
       row.apiName,
-      false,
+      true,
       true,
     )
     try {

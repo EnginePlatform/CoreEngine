@@ -35,9 +35,10 @@ Independent of Owner RLS (both can apply).
 |----------------------|-----------------------------------------------------|
 | Set to a Location | Users scoped to that home location; users with Access all locations; roles with **All locations** on that object (read only) |
 | **Empty / null** | **Shared globally** — visible to every scoped user and to all-locations users |
-| Object has no `location_id` | Not location-filtered (Share between locations, or document catalogs) |
+| Object has Share between locations On | Not location-filtered (ACL off); `location_id` kept for origin |
+| Object has no `location_id` | Not location-filtered (document catalogs: `profile`, `doc_*`) |
 
-**How to share one equipment / catalog row across sites:** clear Location on the record (all-locations users can do this on edit). Scoped users then see it in every location; site-specific rows stay filtered.
+**How to share one equipment / catalog row across sites:** clear Location on the record (all-locations users or Admin can do this on edit). Scoped users then see it in every location; site-specific rows stay filtered.
 
 ## Share between locations (object-level)
 
@@ -45,10 +46,12 @@ Per-object opt-out in **Setup → Object Manager → Entity parameters → Share
 
 | Action | Effect |
 |--------|--------|
-| **Enable** | Retires system `location_id` for that object — all sites see the same rows |
-| **Disable** | Restores Location; **backfills NULL → Default** so scoped users do not lose rows created while shared |
+| **Enable** | Skips location **visibility ACL** — all sites see the same rows; system `location_id` stays for stamp/display (origin) |
+| **Disable** | Restores location ACL; **backfills NULL → Default** so scoped users do not lose rows created while shared |
 
 Document objects (`profile`, `doc_*`) stay locationless by design. Prefer that path for document catalogs. Do **not** enable share on Patient / Appointment (or similar PII / booking) unless cross-site visibility is intentional. Packs/snapshots: [`domain-packs.md`](./domain-packs.md#backendconfigshareacrosslocations).
+
+If an older DB retired `location_id` while Share was On, restore with `npm run registry:ensure-location-lookup-fields` (preserves Share).
 
 ## Setup → Locations
 

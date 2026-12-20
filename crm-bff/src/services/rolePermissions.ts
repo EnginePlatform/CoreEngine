@@ -603,9 +603,88 @@ export async function assertMeEntityPermission(
     : false
 
   if (!allowed) {
+    // Internal M2M junctions (profile_equipment, …) are hidden from the role
+    // matrix. Allow **read** when the parent object is readable so Profile.equipment
+    // and similar catalog filters work without impersonation.
+    if (
+      action === 'read' &&
+      (await canReadInternalM2mJunctionViaParent(me, entity))
+    ) {
+      return me
+    }
     throw new Error(`Permission denied: ${action} on ${entity}`)
   }
   return me
+}
+
+/**
+ * True when `entity` is an internal M2M junction and the caller may read at
+ * least one declared parent (`meta.one_collection` / owning entity).
+ * Uses matrix flags only (no recursive assertMeEntityPermission) so a bad
+ * parent graph cannot stack-overflow.
+ */
+async function canReadInternalM2mJunctionViaParent(
+  me: MeUser,
+  entityApiName: string,
+): Promise<boolean> {
+  const parents = await m2mParentApiNamesForInternalJunction(entityApiName)
+  for (const parent of parents) {
+    if (!parent || parent === entityApiName) continue
+    if (
+      parent === 'users' ||
+      parent === 'roles' ||
+      parent === 'location'
+    ) {
+      return true
+    }
+    if (ROLE_PERMISSION_EXCLUDED_ENTITIES.has(parent)) continue
+    const flags = await loadPermissionFlags(me.roleId, parent)
+    if (flags?.canRead) return true
+  }
+  return false
+}
+
+async function m2mParentApiNamesForInternalJunction(
+  junctionApiName: string,
+): Promise<string[]> {
+  const key = String(junctionApiName || '').trim()
+  if (!key) return []
+  const rows = await query<{ parent_api: string }>(
+    `SELECT DISTINCT parent_api
+     FROM (
+       SELECT NULLIF(TRIM(r.meta->>'one_collection'), '') AS parent_api
+       FROM public.entities e
+       JOIN public.relations r
+         ON r.junction_entity_id = e.id
+         OR lower(COALESCE(r.meta->>'many_collection', '')) = lower(e.api_name)
+       WHERE e.deleted_at IS NULL
+         AND e.api_name = $1
+         AND COALESCE((e.backend_config->>'internal')::boolean, false) = true
+         AND upper(COALESCE(r.kind, '')) = 'M2M'
+       UNION ALL
+       SELECT pe.api_name AS parent_api
+       FROM public.entities e
+       JOIN public.relations r ON r.junction_entity_id = e.id
+       JOIN public.entities pe
+         ON pe.id = r.entity_id AND pe.deleted_at IS NULL
+       WHERE e.deleted_at IS NULL
+         AND e.api_name = $1
+         AND COALESCE((e.backend_config->>'internal')::boolean, false) = true
+         AND upper(COALESCE(r.kind, '')) = 'M2M'
+     ) t
+     WHERE parent_api IS NOT NULL
+       AND parent_api <> $1`,
+    [key],
+  )
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const parent = String(row.parent_api || '').trim()
+    if (!parent || seen.has(parent)) continue
+    seen.add(parent)
+    out.push(parent)
+  }
+  return out
 }
 
 /**
@@ -628,6 +707,30 @@ export async function readableEntityNames(me: MeUser): Promise<Set<string> | nul
   for (const row of rows) {
     if (!ROLE_PERMISSION_EXCLUDED_ENTITIES.has(row.entity_api_name)) {
       out.add(row.entity_api_name)
+    }
+  }
+  // Internal M2M junctions readable via parent (same rule as assertMeEntityPermission).
+  if (out.size > 0) {
+    const junctions = await query<{ junction_api: string; parent_api: string }>(
+      `SELECT e.api_name AS junction_api,
+              COALESCE(
+                NULLIF(TRIM(r.meta->>'one_collection'), ''),
+                pe.api_name
+              ) AS parent_api
+       FROM public.entities e
+       JOIN public.relations r
+         ON r.junction_entity_id = e.id
+         OR lower(COALESCE(r.meta->>'many_collection', '')) = lower(e.api_name)
+       LEFT JOIN public.entities pe
+         ON pe.id = r.entity_id AND pe.deleted_at IS NULL
+       WHERE e.deleted_at IS NULL
+         AND COALESCE((e.backend_config->>'internal')::boolean, false) = true
+         AND upper(COALESCE(r.kind, '')) = 'M2M'`,
+    )
+    for (const row of junctions) {
+      const junction = String(row.junction_api || '').trim()
+      const parent = String(row.parent_api || '').trim()
+      if (junction && parent && out.has(parent)) out.add(junction)
     }
   }
   return out

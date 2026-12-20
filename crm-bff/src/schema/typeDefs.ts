@@ -237,8 +237,9 @@ export const typeDefs = /* GraphQL */ `
     """
     rowLevelFilterByUserRegion: Boolean!
     """
-    When true, object is shared across regions: no system region_id
-    (no stamp/filter). Document objects are always shared.
+    When true, skip location visibility ACL (rows visible in every site).
+    System location_id is kept for stamp/display. Document catalogs omit
+    location_id entirely.
     """
     shareAcrossLocations: Boolean!
     """
@@ -286,14 +287,14 @@ export const typeDefs = /* GraphQL */ `
     """
     rowLevelReadAlsoIfSameTeam: Boolean
     """
-    Legacy pack flag only — ignored at runtime. Region stamp/filter applies
-    whenever the entity has the system region_id field (fail closed from
-    verified app_users.location_id / access_all_locations).
+    Legacy pack flag only — ignored at runtime. Location stamp/filter applies
+    when the entity is location-scoped (has location_id and Share off; fail
+    closed from verified app_users.location_id / access_all_locations).
     """
     rowLevelFilterByUserRegion: Boolean
     """
-    Pass true to share records across all regions (retire system region_id).
-    Pass false to restore region stamp/filter. Independent of Owner RLS.
+    Pass true to skip location visibility ACL (keep location_id for origin).
+    Pass false to restore location stamp/filter. Independent of Owner RLS.
     """
     shareAcrossLocations: Boolean
     """
@@ -1105,7 +1106,7 @@ export const typeDefs = /* GraphQL */ `
     deleteRegistryField(
       entity: String!
       field: String!
-      applyDdl: Boolean = false
+      applyDdl: Boolean = true
       dropPhysical: Boolean = true
     ): Boolean!
     upsertUserSetting(
@@ -1159,15 +1160,19 @@ export const typeDefs = /* GraphQL */ `
       activeSourcesOnly: Boolean = true
     ): BulkUpdateRelatedResult!
     """
-    Patch rows in a list collection matching filter or explicit ids using a custom formula.
+    Patch rows in a list collection matching filter or explicit ids.
+    valueMode=formula (default): custom arithmetic from sourcePath × prompt.
+    valueMode=constant: set targetField to constantValue on every matched row ($NULL clears).
     Used by List View Action behavior bulkUpdate (filtered / visible scope).
     """
     bulkUpdateFilteredFromAction(
       collection: String!
       targetField: String!
-      sourcePath: String!
-      multiplier: Float!
+      sourcePath: String = ""
+      multiplier: Float = 0
       formula: String = "{{source}} * {{prompt}}"
+      valueMode: String = "formula"
+      constantValue: String
       filter: JSON
       recordIds: [ID!]
     ): BulkUpdateRelatedResult!

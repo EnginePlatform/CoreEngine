@@ -11,9 +11,11 @@ const BULK_UPDATE_FILTERED = `
   mutation BulkUpdateFilteredFromAction(
     $collection: String!
     $targetField: String!
-    $sourcePath: String!
-    $multiplier: Float!
+    $sourcePath: String
+    $multiplier: Float
     $formula: String
+    $valueMode: String
+    $constantValue: String
     $filter: JSON
     $recordIds: [ID!]
   ) {
@@ -23,6 +25,8 @@ const BULK_UPDATE_FILTERED = `
       sourcePath: $sourcePath
       multiplier: $multiplier
       formula: $formula
+      valueMode: $valueMode
+      constantValue: $constantValue
       filter: $filter
       recordIds: $recordIds
     ) {
@@ -48,13 +52,22 @@ export async function applyBulkUpdateFilteredAction(
   }
 
   const targetField = settings.targetField?.trim() ?? ''
+  const valueMode =
+    settings.valueMode === 'constant' ? 'constant' : 'formula'
+  const constantValue = settings.constantValue?.trim() ?? ''
   const sourcePath = settings.sourcePath?.trim() ?? ''
   const formula = settings.formula?.trim() || '{{source}} * {{prompt}}'
 
-  if (!targetField || !sourcePath) {
-    throw new Error('Bulk update requires target field and source path.')
+  if (!targetField) {
+    throw new Error('Bulk update requires a target field.')
   }
-  if (!Number.isFinite(multiplier)) {
+  if (valueMode === 'constant') {
+    if (!constantValue) {
+      throw new Error('Bulk update requires a constant value.')
+    }
+  } else if (!sourcePath) {
+    throw new Error('Bulk update requires target field and source path.')
+  } else if (!Number.isFinite(multiplier)) {
     throw new Error('Multiplier must be a finite number.')
   }
 
@@ -75,9 +88,11 @@ export async function applyBulkUpdateFilteredAction(
   }>(BULK_UPDATE_FILTERED, {
     collection,
     targetField,
-    sourcePath,
-    multiplier,
-    formula,
+    sourcePath: valueMode === 'constant' ? '' : sourcePath,
+    multiplier: valueMode === 'constant' ? 0 : multiplier,
+    formula: valueMode === 'constant' ? null : formula,
+    valueMode,
+    constantValue: valueMode === 'constant' ? constantValue : null,
     filter,
     recordIds: recordIds.length > 0 ? recordIds : null,
   })

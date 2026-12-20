@@ -2716,8 +2716,9 @@ export const resolvers = {
         throw new Error('entity and field are required')
       }
       const dropPhysical = args.dropPhysical !== false
+      const applyDdl = args.applyDdl !== false
       const ok = await deleteRegistryField(entityApiName, fieldApiName, {
-        applyDdl: Boolean(args.applyDdl),
+        applyDdl,
         dropPhysical,
       })
       await recordConfigAudit(me, {
@@ -2971,9 +2972,11 @@ export const resolvers = {
       args: {
         collection: string
         targetField: string
-        sourcePath: string
-        multiplier: number
+        sourcePath?: string | null
+        multiplier?: number | null
         formula?: string | null
+        valueMode?: string | null
+        constantValue?: string | null
         filter?: Record<string, unknown> | null
         recordIds?: string[] | null
       },
@@ -2982,18 +2985,26 @@ export const resolvers = {
       await assertEntityPermission(ctx, args.collection, 'read')
       const me = await assertEntityPermission(ctx, args.collection, 'update')
       await assertFieldEditable(me, args.collection, args.targetField)
+      const valueMode =
+        String(args.valueMode ?? '').trim().toLowerCase() === 'constant'
+          ? 'constant'
+          : 'formula'
+      const sourcePath = String(args.sourcePath ?? '').trim()
       await assertReadableQuery(me, args.collection, {
         filter: args.filter,
-        paths: [args.sourcePath],
+        paths: valueMode === 'formula' && sourcePath ? [sourcePath] : [],
       })
       const actorUserId = actorIdFromMe(me)
       try {
         return await bulkUpdateFilteredFromAction({
           collection: args.collection,
           targetField: args.targetField,
-          sourcePath: args.sourcePath,
-          multiplier: Number(args.multiplier),
+          sourcePath,
+          multiplier:
+            args.multiplier == null ? 0 : Number(args.multiplier),
           formula: args.formula ?? '{{source}} * {{prompt}}',
+          valueMode,
+          constantValue: args.constantValue ?? null,
           filter: args.filter ?? null,
           recordIds: args.recordIds ?? null,
           actorUserId,

@@ -32,6 +32,7 @@ import {
   isAutoCompleteFilterComponent,
 } from '@/core/listFilterUtils'
 import { resolvePrimeVueComponent } from '@/core/primevue'
+import { isAutomationExpressionValue } from '@/modules/config/utils/automationExpressionValue'
 import type { PrimeVueComponentType } from '@/interfaces'
 
 export type AutomationSetFieldRow = { field: string; value: string }
@@ -461,7 +462,12 @@ function updateAutoCompleteSetValue(
 async function syncSetAutoCompleteSelections(): Promise<void> {
   for (let index = 0; index < draftSetRows.value.length; index += 1) {
     const row = draftSetRows.value[index]
-    if (!row || !isAutoCompleteConditionField(row.field) || !row.value.trim()) {
+    if (
+      !row ||
+      !isAutoCompleteConditionField(row.field) ||
+      !row.value.trim() ||
+      isAutomationExpressionValue(row.value)
+    ) {
       setAutoCompleteSelections[index] = null
       continue
     }
@@ -842,7 +848,10 @@ watch(
           />
           <component
             :is="conditionValueComponent(row.field)"
-            v-else-if="conditionValueComponent(row.field)"
+            v-else-if="
+              conditionValueComponent(row.field) &&
+              !isAutomationExpressionValue(row.value)
+            "
             :model-value="setAutoCompleteSelections[sIndex]"
             :suggestions="setAutoCompleteSuggestions[sIndex] ?? []"
             v-bind="conditionValueProps(row.field)"

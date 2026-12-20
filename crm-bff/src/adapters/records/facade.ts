@@ -70,6 +70,15 @@ import {
 } from '../../computed/applyRecordAutomations.js'
 import { scheduleAutomationFlows } from '../../computed/dispatchAutomationFlows.js'
 import {
+  applyWorkOrderFromSalesOrder,
+  WORK_ORDER_ENTITY,
+} from '../../computed/applyWorkOrderFromSalesOrder.js'
+import {
+  applyWorkOrderItemSpecimenId,
+  WORK_ORDER_ITEM_ENTITY,
+} from '../../computed/applyWorkOrderItemSpecimenId.js'
+import { query } from '../../db/pool.js'
+import {
   enforceCascadeRestore,
   enforceSoftDeleteConstraints,
 } from './softDeleteConstraints.js'
@@ -209,8 +218,8 @@ function stripClientAuditUserFields(
 }
 
 /**
- * Strip client region_id unless the caller has access_all_locations
- * (scoped users never move records across regions via update).
+ * Strip client location_id unless the caller may reassign Location
+ * (Access all locations or Admin). Scoped users never move records via update.
  */
 async function stripClientRegionField(
   entityApiName: string,
@@ -220,6 +229,7 @@ async function stripClientRegionField(
   if (!(ROW_LOCATION_FIELD in data)) return data
   if (!(await entityHasLocationField(entityApiName))) return data
   if (me?.accessAllLocations === true) return data
+  if (me?.adminAccess === true || me?.roleAdminAccess === true) return data
   const next = { ...data }
   delete next[ROW_LOCATION_FIELD]
   return next
@@ -920,6 +930,18 @@ async function resolveEntity(entity: string): Promise<string> {
   return resolveCanonicalEntityApiName(normalizeEntityApiName(entity))
 }
 
+async function entityApiNameExists(apiName: string): Promise<boolean> {
+  const key = String(apiName || '').trim()
+  if (!key) return false
+  const rows = await query<{ id: string }>(
+    `SELECT id::text AS id FROM public.entities
+     WHERE deleted_at IS NULL AND lower(api_name) = lower($1)
+     LIMIT 1`,
+    [key],
+  )
+  return Boolean(rows[0]?.id)
+}
+
 /** Store backends only see physical columns; aliases / live rollups hydrate after. */
 async function physicalStoreFields(
   entity: string,
@@ -1250,7 +1272,40 @@ export async function createRecord(
   const strippedRollups = await stripRollupWrites(apiName, withoutClientRegion)
   const stripped = await stripAutoNumberWrites(apiName, strippedRollups)
   const withDefaults = await applyFieldDefaultsOnCreate(apiName, stripped)
-  const withFormulas = await applyFormulasOnWrite(apiName, withDefaults, null)
+  let withFormulas = await applyFormulasOnWrite(apiName, withDefaults, null)
+  const findOneSafe = async (
+    entity: string,
+    id: string,
+    fields: string[] | null,
+    access: RecordAccess,
+  ) => {
+    try {
+      return await findOneRecord(entity, id, fields, access)
+    } catch {
+      return null
+    }
+  }
+  if (apiName === WORK_ORDER_ENTITY) {
+    withFormulas = await applyWorkOrderFromSalesOrder(
+      withFormulas,
+      options.access,
+      {
+        findOne: findOneSafe,
+        loadM2O: loadM2ORelations,
+        entityExists: entityApiNameExists,
+      },
+    )
+  }
+  if (apiName === WORK_ORDER_ITEM_ENTITY) {
+    withFormulas = await applyWorkOrderItemSpecimenId(
+      withFormulas,
+      options.access,
+      {
+        findOne: findOneSafe,
+        entityExists: entityApiNameExists,
+      },
+    )
+  }
   const autoNumberFields = await loadAutoNumberFields(apiName)
   const maxAttempts = autoNumberFields.length > 0 ? 5 : 1
 
@@ -1319,7 +1374,8 @@ export async function createRecord(
         trigger: 'create',
         flowTriggers: automationResult.flowTriggers,
       })
-      return attachAutomationToasts(record, automationResult.toasts)
+      const toasts: AutomationToast[] = [...automationResult.toasts]
+      return attachAutomationToasts(record, toasts)
     } catch (err) {
       lastError = err
       if (
@@ -1426,7 +1482,42 @@ export async function updateRecord(
   )
   const strippedRollups = await stripRollupWrites(apiName, withoutClientRegion)
   const stripped = await stripAutoNumberWrites(apiName, strippedRollups)
-  const withFormulas = await applyFormulasOnWrite(apiName, stripped, existing)
+  let withFormulas = await applyFormulasOnWrite(apiName, stripped, existing)
+  const findOneSafe = async (
+    entity: string,
+    id: string,
+    fields: string[] | null,
+    access: RecordAccess,
+  ) => {
+    try {
+      return await findOneRecord(entity, id, fields, access)
+    } catch {
+      return null
+    }
+  }
+  if (apiName === WORK_ORDER_ENTITY) {
+    withFormulas = await applyWorkOrderFromSalesOrder(
+      withFormulas,
+      options.access,
+      {
+        findOne: findOneSafe,
+        loadM2O: loadM2ORelations,
+        entityExists: entityApiNameExists,
+      },
+      { fillEmptyOnly: true, existing },
+    )
+  }
+  if (apiName === WORK_ORDER_ITEM_ENTITY) {
+    withFormulas = await applyWorkOrderItemSpecimenId(
+      withFormulas,
+      options.access,
+      {
+        findOne: findOneSafe,
+        entityExists: entityApiNameExists,
+      },
+      { fillEmptyOnly: true, existing },
+    )
+  }
   const automationResult = await applyRecordAutomations(
     apiName,
     withFormulas,

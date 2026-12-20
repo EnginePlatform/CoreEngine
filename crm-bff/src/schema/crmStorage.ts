@@ -229,7 +229,7 @@ export function crmQualifiedTable(
   return `${quoteIdent(schema)}.${quoteIdent(table)}`
 }
 
-const ENVELOPE_FIELD_NAMES = new Set([
+export const ENVELOPE_FIELD_NAMES = new Set([
   'id',
   'status',
   'is_deleted',
@@ -239,6 +239,14 @@ const ENVELOPE_FIELD_NAMES = new Set([
   'date_updated',
   'created_at',
   'updated_at',
+])
+
+/** Envelope fields that still need planEntityDdlSync on create (physical columns). */
+export const ENVELOPE_DDL_FIELD_NAMES = new Set([
+  'status',
+  'is_deleted',
+  'is_archived',
+  'is_active',
 ])
 
 /** Default NUMERIC(precision, scale) for FLOAT / Number fields. */

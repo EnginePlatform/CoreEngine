@@ -736,54 +736,81 @@ const pathPicklistFieldOptions = computed(() =>
     })),
 )
 
-const pathTerminalSuccessOptions = ref<Array<{ label: string; value: string }>>([])
+const pathFieldChoiceOptions = ref<Array<{ label: string; value: string }>>([])
+
+const pathTerminalValueOptions = computed(() => pathFieldChoiceOptions.value)
+
+const pathTerminalSuccessOptions = computed(() => {
+  const selected = new Set(
+    (selectedComponent.value?.terminalValues ?? []).map((value) => String(value)),
+  )
+  if (selected.size === 0) return []
+  return pathFieldChoiceOptions.value.filter((opt) => selected.has(opt.value))
+})
 
 const selectedComponent = computed(() => {
   if (!selectedComponentId.value) return null
   return findComponentById(selectedComponentId.value)
 })
 
+function normalizePathChoiceOptions(raw: unknown): Array<{ label: string; value: string }> {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null
+      const row = item as Record<string, unknown>
+      if (row.value === undefined || row.value === null) return null
+      const value = String(row.value)
+      const label =
+        typeof row.label === 'string' && row.label.trim()
+          ? row.label.trim()
+          : value
+      return { label, value }
+    })
+    .filter((item): item is { label: string; value: string } => item !== null)
+}
+
 watch(
   () =>
     [
       selectedComponent.value?.type,
-      selectedComponent.value?.terminalField,
+      selectedComponent.value?.field,
       props.collection,
     ] as const,
-  async ([type, terminalField, collection]) => {
-    if (type !== 'path' || !terminalField || !collection) {
-      pathTerminalSuccessOptions.value = []
+  async ([type, field, collection]) => {
+    if (type !== 'path' || !field || !collection) {
+      pathFieldChoiceOptions.value = []
       return
     }
     try {
-      const metadata = await fetchFieldRuntimeMetadata(collection, terminalField, 'Select')
-      const options = Array.isArray(metadata.props?.options)
-        ? metadata.props.options
-        : []
-      pathTerminalSuccessOptions.value = options
-        .map((item) => {
-          if (!item || typeof item !== 'object') return null
-          const row = item as Record<string, unknown>
-          if (row.value === undefined || row.value === null) return null
-          const value = String(row.value)
-          const label =
-            typeof row.label === 'string' && row.label.trim()
-              ? row.label.trim()
-              : value
-          return { label, value }
-        })
-        .filter((item): item is { label: string; value: string } => item !== null)
+      const metadata = await fetchFieldRuntimeMetadata(collection, field, 'Select')
+      pathFieldChoiceOptions.value = normalizePathChoiceOptions(metadata.props?.options)
     } catch {
-      pathTerminalSuccessOptions.value = []
+      pathFieldChoiceOptions.value = []
     }
   },
   { immediate: true },
 )
 
-function updatePathTerminalField(value: string | null): void {
+function updatePathField(value: string | null): void {
   updateSelected({
-    terminalField: value ?? undefined,
-    successTerminalValues: value ? selectedComponent.value?.successTerminalValues : undefined,
+    field: value ?? undefined,
+    terminalValues: undefined,
+    successTerminalValues: undefined,
+    // Prefer same-field terminal values over a separate outcome picklist.
+    terminalField: undefined,
+  })
+}
+
+function updatePathTerminalValues(values: string[]): void {
+  const next = values.map((value) => String(value))
+  const success = (selectedComponent.value?.successTerminalValues ?? []).filter((value) =>
+    next.includes(String(value)),
+  )
+  updateSelected({
+    terminalValues: next.length > 0 ? next : undefined,
+    successTerminalValues: success.length > 0 ? success : undefined,
+    terminalField: undefined,
   })
 }
 
@@ -2384,37 +2411,40 @@ watch(
               :placeholder="t('recordPage.path.selectField', 'Select a picklist field')"
               show-clear
               class="w-full"
-              @update:model-value="updateSelected({ field: ($event as string | null) ?? undefined })"
+              @update:model-value="updatePathField(($event as string | null) ?? null)"
             />
           </div>
 
           <div class="flex flex-col gap-[0.35rem]">
             <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
-              {{ t('recordPage.path.terminalField', 'Terminal / outcome field') }}
+              {{ t('recordPage.path.terminalValues', 'Closed / terminal values') }}
               <button
                 type="button"
                 class="record-page-hint"
                 v-tooltip.bottom="hintTooltip(t(
-                  'recordPage.path.terminalFieldHint',
-                  'Won / Lost / Cancel live on this field. Select Closed Status is always available; the open stage is kept so you know where progress stopped.',
+                  'recordPage.path.terminalValuesHint',
+                  'Pick values from this Status field that close the path (e.g. Completed, Canceled). They leave the open stages and appear under Select Closed Status.',
                 ))"
                 :aria-label="t('common.moreInfo', 'More information')"
               />
             </label>
-            <Select
-              :model-value="selectedComponent.terminalField ?? null"
-              :options="pathPicklistFieldOptions.filter((opt) => opt.value !== selectedComponent?.field)"
+            <MultiSelect
+              :model-value="selectedComponent.terminalValues ?? []"
+              :options="pathTerminalValueOptions"
               option-label="label"
               option-value="value"
-              :placeholder="t('recordPage.path.selectTerminalField', 'Optional closed-status field')"
-              show-clear
+              display="chip"
+              :disabled="!selectedComponent.field"
+              :placeholder="t('recordPage.path.selectTerminalValues', 'e.g. Canceled')"
               class="w-full"
-              @update:model-value="updatePathTerminalField(($event as string | null) ?? null)"
+              @update:model-value="updatePathTerminalValues(
+                Array.isArray($event) ? ($event as string[]) : [],
+              )"
             />
           </div>
 
           <div
-            v-if="selectedComponent.terminalField"
+            v-if="(selectedComponent.terminalValues?.length ?? 0) > 0"
             class="flex flex-col gap-[0.35rem]"
           >
             <label class="inline-flex items-center gap-1 text-[0.85rem] font-medium">
@@ -2435,7 +2465,7 @@ watch(
               option-label="label"
               option-value="value"
               display="chip"
-              :placeholder="t('recordPage.path.selectSuccessOutcomes', 'e.g. Won')"
+              :placeholder="t('recordPage.path.selectSuccessOutcomes', 'e.g. Completed')"
               class="w-full"
               @update:model-value="updateSelected({
                 successTerminalValues: Array.isArray($event) ? ($event as string[]) : [],

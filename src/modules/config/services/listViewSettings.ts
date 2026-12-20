@@ -25,8 +25,7 @@ import {
   parseSettingRoleId,
 } from '@/core/settingRoleUtils'
 import {
-  normalizeConditionFieldWidth,
-  type ListFilterCondition,
+  normalizeListFilterCondition,
   type SavedListFilter,
 } from '@/modules/config/services/listFilterSettings'
 import {
@@ -648,21 +647,6 @@ function normalizeListViewBody(body: ListViewBody): ListViewBody {
     sort: table.sort ?? null,
     groupBy: table.groupBy ?? null,
     recordLinkField: table.recordLinkField ?? null,
-  }
-}
-
-function normalizeListFilterCondition(condition: ListFilterCondition): ListFilterCondition {
-  return {
-    id: condition.id,
-    field: condition.field,
-    operator: condition.operator,
-    value: condition.value,
-    ...(condition.type ? { type: condition.type } : {}),
-    ...(condition.userVisible === false ? { userVisible: false } : {}),
-    ...(condition.required === true ? { required: true } : {}),
-    ...(normalizeConditionFieldWidth(condition.fieldWidth)
-      ? { fieldWidth: normalizeConditionFieldWidth(condition.fieldWidth)! }
-      : {}),
   }
 }
 

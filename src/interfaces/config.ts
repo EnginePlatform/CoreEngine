@@ -554,10 +554,19 @@ export interface RecordPageComponent {
   /** Registry field key for `field`, `files`, and `path` components. */
   field?: string
   /**
-   * Path only: optional picklist for terminal outcomes (Won / Lost / Cancel).
-   * Open stages stay on `field`; closed outcomes write here.
+   * Path only (legacy): separate picklist for terminal outcomes.
+   * Prefer {@link terminalValues} on the same {@link field} picklist.
+   * When set to a different field than {@link field}, closed outcomes write here
+   * and open stages stay on {@link field}.
    */
   terminalField?: string
+  /**
+   * Path only: values of {@link field} treated as closed outcomes
+   * (e.g. Completed / Canceled). Those values are omitted from the open path
+   * and offered via Select Closed Status. Ignored when {@link terminalField}
+   * points at a different field.
+   */
+  terminalValues?: string[]
   /**
    * Path only: terminal picklist values styled as success (green).
    * Other terminal values are styled as failure (red).

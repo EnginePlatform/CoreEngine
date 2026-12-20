@@ -209,7 +209,7 @@ export async function updateRegistryFieldViaGraphQL(
 export async function deleteRegistryFieldViaGraphQL(
   entity: string,
   field: string,
-  applyDdl = false,
+  applyDdl = true,
   dropPhysical = true,
 ): Promise<boolean> {
   if (!featureFlags.schemaFromGraphQL) {

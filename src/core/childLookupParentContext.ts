@@ -1,6 +1,10 @@
 import type { RelationDefinition } from '@/interfaces'
 import { currentUserId } from '@/core/currentUser'
 import {
+  applyProfilePreviewToUserRecord,
+  getProfilePreviewOverride,
+} from '@/core/profilePreview'
+import {
   keysEqual,
   relatedCollectionForCollectionField,
   relationField,
@@ -17,12 +21,44 @@ import type { RelatedTransferDataContext } from '@/modules/entities/services/rel
 import { readRelatedTransferItems } from '@/modules/entities/services/relatedTransfer'
 import { lookupFilterTokens } from '@/modules/entities/utils/relatedTransferFilters'
 import { scalarId } from '@/modules/entities/utils/recordDisplay'
+import {
+  m2mJunctionFieldName,
+  m2mValueToOptions,
+} from '@/modules/entities/utils/m2mSchema'
+import { isMissingFilterTokenValue } from '@/modules/entities/utils/relatedTransferLookups'
+import { readPath, setPathValueByPath } from '@/core/utils/object'
 
 /** Audit / ownership FKs that stamp the session user on create (often empty on drafts). */
 const ACTOR_USER_FIELDS = new Set(['user_created', 'owner_id', 'user_updated'])
 const USERS_COLLECTION = 'users'
 /** Synthetic Parent collection value from Child value lookup UI. */
 const CURRENT_USER_PARENT_FIELD = '$CURRENT_USER'
+
+/**
+ * Build record `fields` for `$parent.a.b` / `$CURRENT_USER.a.b` tokens.
+ * Do **not** use bare `*.*` — BFF expand treats that as a literal base `*`, so
+ * `users.profile` stays a scalar UUID and Profile M2M (equipment) never loads.
+ */
+export function nestedParentLookupFields(
+  tokenFields: string[],
+  primaryKeys: string[] = ['id'],
+): string[] {
+  const fields = new Set<string>([...primaryKeys.filter(Boolean), '*'])
+  for (const path of tokenFields) {
+    const parts = path
+      .split('.')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    if (parts.length === 0) continue
+    let prefix = ''
+    for (const part of parts) {
+      prefix = prefix ? `${prefix}.${part}` : part
+      fields.add(prefix)
+      fields.add(`${prefix}.*`)
+    }
+  }
+  return Array.from(fields)
+}
 
 export interface ChildLookupFilterContext {
   parentRecord: Record<string, unknown>
@@ -210,7 +246,7 @@ export async function resolveChildLookupFilterContext(options: {
       {
         limit: 1,
         fields: (needsNested
-          ? ['*', '*.*']
+          ? nestedParentLookupFields(tokenFields, [primaryKey, 'id'])
           : Array.from(new Set([primaryKey, 'id', ...tokenFields]))
         ) as never,
         filter: {
@@ -232,15 +268,33 @@ export async function resolveChildLookupFilterContext(options: {
     parentRecord = { id: parentId }
   }
 
+  const sessionParentEnrichment =
+    configuredParentField === CURRENT_USER_PARENT_FIELD ||
+    ACTOR_USER_FIELDS.has(configuredParentField)
+
+  // Admin Profile override (avatar menu) — swap users.profile before M2M enrich.
+  // Apply even on an empty parent shell so junction hydrate can use the override id.
+  if (
+    (sessionParentEnrichment || Boolean(getProfilePreviewOverride())) &&
+    (keysEqual(parentCollection, USERS_COLLECTION) ||
+      !parentCollection ||
+      Boolean(getProfilePreviewOverride()))
+  ) {
+    if (!keysEqual(parentCollection, USERS_COLLECTION)) {
+      parentCollection = USERS_COLLECTION
+    }
+    if (Object.keys(parentRecord).length === 0 && parentId != null) {
+      parentRecord = { id: parentId }
+    }
+    parentRecord = applyProfilePreviewToUserRecord(parentRecord)
+  }
+
   const normalizedParentId =
     parentId === null || parentId === undefined ? undefined : parentId
 
   // Session / View-as-role actor parents: load Profile M2M with the real admin
   // session so Owner RLS under the previewed role does not hide catalog links
   // (e.g. Profile.equipment → Cobas) used only to build the picklist filter.
-  const sessionParentEnrichment =
-    configuredParentField === CURRENT_USER_PARENT_FIELD ||
-    ACTOR_USER_FIELDS.has(configuredParentField)
 
   if (hasParentTokens && parentCollection) {
     const ctx: RelatedTransferDataContext = {
@@ -254,7 +308,43 @@ export async function resolveChildLookupFilterContext(options: {
       lookupRowsByTargetField: new Map(),
       skipRolePreview: sessionParentEnrichment,
     }
-    parentRecord = await enrichedParentRecordForLookup(options.filter, ctx)
+    try {
+      parentRecord = await enrichedParentRecordForLookup(options.filter, ctx)
+    } catch (error) {
+      // Enrich must not block the authoritative profile_equipment junction path.
+      if (import.meta.env.DEV) {
+        console.warn('[childLookup] enrichedParentRecordForLookup failed', error)
+      }
+    }
+  }
+
+  // users.profile often has no registry M2O; Profile override also replaces the
+  // FK with a scalar. Load Profile (+ M2M) directly so $parent.profile.equipment
+  // resolves even when users→profile enrich/hop fails.
+  // Also run when Profile override is active even if Parent collection was
+  // misconfigured — otherwise Equipment set stays `_in: []`.
+  const needsProfileEquipment =
+    hasParentTokens &&
+    lookupFilterTokens(options.filter ?? {}).some(
+      (token) =>
+        token === '$parent.profile.equipment' ||
+        token.endsWith('.profile.equipment'),
+    )
+  if (
+    needsProfileEquipment &&
+    (sessionParentEnrichment ||
+      keysEqual(parentCollection, USERS_COLLECTION) ||
+      Boolean(getProfilePreviewOverride()))
+  ) {
+    if (!keysEqual(parentCollection, USERS_COLLECTION)) {
+      parentCollection = USERS_COLLECTION
+    }
+    parentRecord = await hydrateUsersProfileNestedFields(
+      parentRecord,
+      options.filter,
+      true,
+    )
+    parentRecord = await ensureProfileEquipmentIds(parentRecord, options.filter)
   }
 
   let resolvedCurrentUserId: string | number | undefined
@@ -279,6 +369,164 @@ export async function resolveChildLookupFilterContext(options: {
   }
 }
 
+/**
+ * Ensure `parentRecord.profile` is a hydrated Profile row with M2M leaf paths
+ * flattened to related-id arrays (for `$parent.profile.equipment` → `_in`).
+ */
+async function hydrateUsersProfileNestedFields(
+  parentRecord: Record<string, unknown>,
+  filter: Record<string, unknown> | null | undefined,
+  skipRolePreview: boolean,
+): Promise<Record<string, unknown>> {
+  const profilePaths = lookupFilterTokens(filter ?? {})
+    .filter((token) => token.startsWith('$parent.profile.'))
+    .map((token) => token.slice('$parent.profile.'.length).trim())
+    .filter(Boolean)
+  if (profilePaths.length === 0) return parentRecord
+
+  const overrideId = getProfilePreviewOverride()
+  const profileId =
+    overrideId ??
+    scalarId(parentRecord.profile) ??
+    (typeof parentRecord.profile === 'string' ? parentRecord.profile : null)
+  if (profileId === null || profileId === undefined || profileId === '') {
+    return parentRecord
+  }
+
+  // Empty M2M arrays from a denied/failed expand must not count as resolved —
+  // otherwise Profile override / $CURRENT_USER.profile.equipment stays `_in: []`.
+  const needsLoad = profilePaths.some((path) => {
+    const value = readPath(parentRecord, `profile.${path}`)
+    if (isMissingFilterTokenValue(value)) return true
+    return Array.isArray(value) && value.length === 0
+  })
+  // Still reload when profile is a bare id (override / unexpanded FK).
+  const profileIsScalar =
+    parentRecord.profile === null ||
+    parentRecord.profile === undefined ||
+    typeof parentRecord.profile === 'string' ||
+    typeof parentRecord.profile === 'number'
+  if (!needsLoad && !profileIsScalar) {
+    return flattenProfileM2MLeaves(parentRecord, profilePaths, skipRolePreview)
+  }
+
+  const readOpts = skipRolePreview ? { skipRolePreview: true } : undefined
+  try {
+    const rows = await readRelatedTransferItems(
+      'profile',
+      {
+        limit: 1,
+        fields: nestedParentLookupFields(profilePaths, ['id']) as never,
+        filter: { id: { _eq: profileId } },
+      },
+      readOpts,
+    )
+    const profileRow = rows[0]
+    if (!profileRow) {
+      // Expand may have been stripped; still try junction rows by profile id.
+      return flattenProfileM2MLeaves(
+        {
+          ...parentRecord,
+          profile: { id: profileId },
+        },
+        profilePaths,
+        skipRolePreview,
+      )
+    }
+    const next = {
+      ...parentRecord,
+      profile: { ...profileRow, id: profileRow.id ?? profileId },
+    }
+    return flattenProfileM2MLeaves(next, profilePaths, skipRolePreview)
+  } catch {
+    return flattenProfileM2MLeaves(
+      {
+        ...parentRecord,
+        profile: { id: profileId },
+      },
+      profilePaths,
+      skipRolePreview,
+    )
+  }
+}
+
+async function flattenProfileM2MLeaves(
+  parentRecord: Record<string, unknown>,
+  profilePaths: string[],
+  skipRolePreview = true,
+): Promise<Record<string, unknown>> {
+  const relations = (await getCachedRelations()) as RelationDefinition[]
+  const next = { ...parentRecord }
+  const profile =
+    next.profile && typeof next.profile === 'object' && !Array.isArray(next.profile)
+      ? { ...(next.profile as Record<string, unknown>) }
+      : null
+  if (!profile) return next
+
+  const readOpts = skipRolePreview ? { skipRolePreview: true } : undefined
+
+  for (const path of profilePaths) {
+    const leaf = path.split('.')[0]?.trim()
+    if (!leaf) continue
+    const existing = profile[leaf]
+    if (
+      Array.isArray(existing) &&
+      existing.length > 0 &&
+      existing.every(
+        (item) =>
+          typeof item === 'string' ||
+          typeof item === 'number' ||
+          typeof item === 'bigint',
+      )
+    ) {
+      continue
+    }
+    const junctionField = m2mJunctionFieldName('profile', leaf, relations)
+    const ids = m2mValueToOptions(existing, junctionField).map((opt) => opt.value)
+    if (ids.length > 0) {
+      profile[leaf] = ids
+      setPathValueByPath(next, `profile.${leaf}`, ids)
+      continue
+    }
+
+    // Missing expand, empty [], or non-array — always try the junction table.
+    const m2mRelation = relations.find(
+      (relation) =>
+        String(relation.meta?.one_collection ?? '').toLowerCase() === 'profile' &&
+        String(relation.meta?.one_field ?? '').toLowerCase() === leaf.toLowerCase(),
+    )
+    const junctionCollection =
+      m2mRelation?.meta?.many_collection ??
+      (junctionField ? `profile_${leaf}` : null)
+    const parentFk = m2mRelation?.meta?.many_field ?? 'profile_id'
+    const relatedFk = junctionField ?? m2mRelation?.meta?.junction_field ?? null
+    if (!junctionCollection || !relatedFk) continue
+
+    const profileId = scalarId(profile.id) ?? scalarId(next.profile)
+    if (profileId === null) continue
+    try {
+      const rows = await readRelatedTransferItems(
+        String(junctionCollection),
+        {
+          limit: -1,
+          fields: ['id', String(relatedFk), String(parentFk)] as never,
+          filter: { [String(parentFk)]: { _eq: profileId } },
+        },
+        readOpts,
+      )
+      const fromJunction = m2mValueToOptions(rows, String(relatedFk)).map(
+        (opt) => opt.value,
+      )
+      profile[leaf] = fromJunction
+      setPathValueByPath(next, `profile.${leaf}`, fromJunction)
+    } catch {
+      // leave unresolved — caller treats missing as no options
+    }
+  }
+  next.profile = profile
+  return next
+}
+
 async function loadCurrentUserFilterRecord(
   userId: string | number,
   currentUserTokens: string[],
@@ -295,7 +543,7 @@ async function loadCurrentUserFilterRecord(
       {
         limit: 1,
         fields: (needsNested
-          ? ['*', '*.*']
+          ? nestedParentLookupFields(pathFields, ['id'])
           : Array.from(new Set(['id', ...pathFields]))
         ) as never,
         filter: {
@@ -308,6 +556,8 @@ async function loadCurrentUserFilterRecord(
   } catch {
     record = { id: userId }
   }
+
+  record = applyProfilePreviewToUserRecord(record)
 
   // Reuse parent enrichment (M2M flatten, nested hops) by mapping tokens to $parent.*.
   const parentShapedFilter = mapCurrentUserTokensToParentFilter(currentUserTokens)
@@ -324,7 +574,96 @@ async function loadCurrentUserFilterRecord(
     lookupRowsByTargetField: new Map(),
     skipRolePreview: true,
   }
-  return enrichedParentRecordForLookup(parentShapedFilter, ctx)
+  record = await enrichedParentRecordForLookup(parentShapedFilter, ctx)
+  record = await hydrateUsersProfileNestedFields(record, parentShapedFilter, true)
+  return ensureProfileEquipmentIds(record, parentShapedFilter)
+}
+
+/**
+ * Last-resort / authoritative path for `$parent.profile.equipment`:
+ * always read `profile_equipment` by profile id (Profile override or users.profile).
+ * Does not depend on registry M2M metadata or expand succeeding under View-as-role.
+ */
+export async function ensureProfileEquipmentIds(
+  parentRecord: Record<string, unknown>,
+  filter: Record<string, unknown> | null | undefined,
+): Promise<Record<string, unknown>> {
+  const needsEquipment = lookupFilterTokens(filter ?? {}).some(
+    (token) =>
+      token === '$parent.profile.equipment' ||
+      token.endsWith('.profile.equipment'),
+  )
+  if (!needsEquipment) return parentRecord
+
+  const existing = readPath(parentRecord, 'profile.equipment')
+  if (
+    Array.isArray(existing) &&
+    existing.length > 0 &&
+    existing.every(
+      (item) =>
+        typeof item === 'string' ||
+        typeof item === 'number' ||
+        typeof item === 'bigint',
+    )
+  ) {
+    return parentRecord
+  }
+
+  const overrideId = getProfilePreviewOverride()
+  const profileId =
+    overrideId ??
+    scalarId(parentRecord.profile) ??
+    (typeof parentRecord.profile === 'string' ? parentRecord.profile : null)
+  if (profileId === null || profileId === undefined || profileId === '') {
+    return parentRecord
+  }
+
+  try {
+    const rows = await readRelatedTransferItems(
+      'profile_equipment',
+      {
+        limit: -1,
+        fields: ['id', 'equipment_id', 'profile_id'] as never,
+        filter: { profile_id: { _eq: profileId } },
+      },
+      { skipRolePreview: true },
+    )
+    const ids: Array<string | number> = []
+    for (const row of rows) {
+      const id =
+        scalarId(row.equipment_id) ??
+        (row.equipment_id &&
+        typeof row.equipment_id === 'object' &&
+        !Array.isArray(row.equipment_id)
+          ? scalarId((row.equipment_id as Record<string, unknown>).id)
+          : null)
+      if (id !== null && id !== undefined && id !== '') ids.push(id)
+    }
+    if (import.meta.env.DEV && ids.length === 0) {
+      console.warn('[childLookup] profile_equipment returned no equipment ids', {
+        profileId,
+        rowCount: rows.length,
+        rows,
+      })
+    }
+    const profile: Record<string, unknown> =
+      parentRecord.profile &&
+      typeof parentRecord.profile === 'object' &&
+      !Array.isArray(parentRecord.profile)
+        ? { ...(parentRecord.profile as Record<string, unknown>) }
+        : { id: profileId }
+    profile.id = profile.id ?? profileId
+    profile.equipment = ids
+    return { ...parentRecord, profile }
+  } catch (error) {
+    if (import.meta.env.DEV) {
+      console.warn('[childLookup] ensureProfileEquipmentIds failed', {
+        profileId,
+        error,
+      })
+    }
+    return parentRecord
+  }
 }
 
 function mapCurrentUserTokensToParentFilter(

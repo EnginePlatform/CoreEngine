@@ -38,6 +38,8 @@ vi.mock('./crmStorage.js', async () => {
 import {
   backfillNullLocationIdsForEntity,
   resolveDefaultLocationIdForBackfill,
+  shouldOmitLocationSystemField,
+  syncEntityLocationFieldForShareFlag,
 } from './entityRegistry.js'
 
 describe('shareAcrossLocations NULL location backfill', () => {
@@ -80,5 +82,82 @@ describe('shareAcrossLocations NULL location backfill', () => {
     })
     expect(count).toBe(1)
     expect(String(query.mock.calls[1]?.[0])).toMatch(/business_records/)
+  })
+})
+
+describe('shouldOmitLocationSystemField', () => {
+  it('omits only hardcoded document catalogs, not Share On', () => {
+    expect(shouldOmitLocationSystemField('profile')).toBe(true)
+    expect(shouldOmitLocationSystemField('doc_template')).toBe(true)
+    expect(
+      shouldOmitLocationSystemField('order', { shareAcrossLocations: true }),
+    ).toBe(false)
+    expect(
+      shouldOmitLocationSystemField('order', { shareAcrossLocations: false }),
+    ).toBe(false)
+  })
+})
+
+describe('syncEntityLocationFieldForShareFlag', () => {
+  beforeEach(() => {
+    query.mockReset()
+  })
+
+  it('Share On ensures location_id field (no DELETE)', async () => {
+    query
+      .mockResolvedValueOnce([
+        { id: 'ent-1', backend_config: { shareAcrossLocations: true } },
+      ])
+      .mockResolvedValue([]) // remaining queries
+
+    await syncEntityLocationFieldForShareFlag('order', true)
+
+    const sqlCalls = query.mock.calls.map((c) => String(c[0]))
+    expect(sqlCalls.some((s) => /DELETE FROM public\.fields/.test(s))).toBe(
+      false,
+    )
+    const insertFields = query.mock.calls.find((c) =>
+      /INSERT INTO public\.fields/.test(String(c[0])),
+    )
+    expect(insertFields).toBeTruthy()
+    expect(insertFields?.[1]).toEqual(
+      expect.arrayContaining(['location_id']),
+    )
+    expect(
+      sqlCalls.some((s) => /SET location_id/.test(s) && /IS NULL/.test(s)),
+    ).toBe(false)
+  })
+
+  it('Share Off ensures field and does not delete location_id', async () => {
+    query.mockImplementation(async (sql: unknown) => {
+      const text = String(sql)
+      if (text.includes('FROM public.entities') && text.includes('api_name')) {
+        return [{ id: 'ent-1', backend_config: { storage: 'typed' } }]
+      }
+      if (text.includes('FROM public.app_locations')) {
+        return [{ id: 'loc-default' }]
+      }
+      if (text.includes('information_schema.columns')) {
+        return [{ column_name: 'location_id' }]
+      }
+      if (text.includes('UPDATE crm_schema') && text.includes('location_id')) {
+        return [{ id: 'row-1' }]
+      }
+      return []
+    })
+
+    await syncEntityLocationFieldForShareFlag('patient', false)
+
+    const sqlCalls = query.mock.calls.map((c) => String(c[0]))
+    expect(sqlCalls.some((s) => /DELETE FROM public\.fields/.test(s))).toBe(
+      false,
+    )
+    const insertFields = query.mock.calls.find((c) =>
+      /INSERT INTO public\.fields/.test(String(c[0])),
+    )
+    expect(insertFields).toBeTruthy()
+    expect(insertFields?.[1]).toEqual(
+      expect.arrayContaining(['location_id']),
+    )
   })
 })

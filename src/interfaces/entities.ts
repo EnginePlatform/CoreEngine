@@ -78,7 +78,7 @@ export interface CollectionDefinition {
     accountability?: string | null
     /** Platform / internal object — hidden from pickers; Object Manager can opt in. */
     internal?: boolean
-    /** Rows are visible in every location (no Location isolation). */
+    /** Rows visible in every location (ACL off; Location field kept for origin). */
     share_across_locations?: boolean
     /** SUPABASE | PLATFORM | HASURA | DIRECTUS. */
     backend_target?: string | null
@@ -345,32 +345,62 @@ export interface ListViewDetailPanel {
 /** Rows fed into a list DocEngine report. */
 export type ListViewActionRecordScope = 'filtered' | 'visible'
 
-export type ListViewActionBehavior = 'openDocument' | 'bulkUpdate'
+export type ListViewActionBehavior = 'openDocument' | 'bulkUpdate' | 'flow'
+
+/** How list bulk update computes the patch value. */
+export type ListViewBulkUpdateValueMode = 'formula' | 'constant'
 
 /**
  * Prompt + formula bulk patch for rows in the current list collection
- * (same tokens as record-action bulk update: `{{source}}`, `{{prompt}}`).
+ * (same tokens as record-action bulk update: `{{source}}`, `{{prompt}}`),
+ * or a fixed constant (e.g. M2O UUID from a lookup picker).
  */
 export interface ListViewBulkUpdateSettings {
   /** Writable field on list rows to patch (admin-selected). */
   targetField: string
-  /** Dotted path on each row for the source number (e.g. item.base_price). */
+  /**
+   * `formula` (default): prompt + arithmetic from `sourcePath`.
+   * `constant`: set every row to `constantValue` (no prompt).
+   */
+  valueMode?: ListViewBulkUpdateValueMode
+  /**
+   * Fixed value when {@link valueMode} is `constant` (UUID, string, or `$NULL`).
+   */
+  constantValue?: string
+  /** Dotted path on each row for the source number (e.g. item.base_price). Required for formula mode. */
   sourcePath: string
   /**
    * Arithmetic expression using `{{source}}` and `{{prompt}}`.
    * Example: `{{source}} * (1 - {{prompt}} / 100)`
    */
   formula?: string
-  /** Label for the numeric prompt dialog. */
+  /** Label for the numeric prompt dialog (formula mode). */
   promptLabel?: string
   confirmBeforeRun?: boolean
   successMessage?: string
 }
 
 /**
+ * External Flow toolbar button for list / related tables
+ * (same trigger keys as record-page Actions).
+ */
+export interface ListViewFlowSettings {
+  /** Flow trigger key or `/flows/trigger/{key}` path. */
+  webhook: string
+  method: 'POST'
+  confirmBeforeRun?: boolean
+  successMessage?: string
+  /** Re-fetch the list after a successful run. Default true. */
+  refreshListAfterRun?: boolean
+  /** Include full row objects in the payload (in addition to recordIds). */
+  includeRecords?: boolean
+}
+
+/**
  * Toolbar action on object / related list tables.
  * - openDocument: DocEngine list report from `{ records: [...] }`
  * - bulkUpdate: prompt + formula patch on filtered / visible rows
+ * - flow: External Flow with collection + recordIds (+ optional records)
  */
 export interface ListViewAction {
   id: string
@@ -381,8 +411,15 @@ export interface ListViewAction {
     viewMode?: 'html' | 'pdf'
     /** List reports default to skip fill (direct preview). */
     skipInteractiveFill?: boolean
+    /**
+     * When set, keep only the first scoped row per distinct field value
+     * (e.g. `specimen` on work_order_item) before opening the list document.
+     * Rows with empty values are dropped.
+     */
+    uniqueByField?: string | null
   }
   bulkUpdate?: ListViewBulkUpdateSettings
+  flow?: ListViewFlowSettings
   /** Which rows are included. Default: filtered. */
   recordScope?: ListViewActionRecordScope
 }

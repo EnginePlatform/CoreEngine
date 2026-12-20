@@ -63,7 +63,7 @@ const form = reactive({
   rowLevelReadAlsoIfSameTeam: false,
   /** Maps to backend_config.rowLevelFilterByUserRegion. */
   rowLevelFilterByUserRegion: false,
-  /** Maps to backend_config.shareAcrossLocations — omit system region_id. */
+  /** Maps to backend_config.shareAcrossLocations — skip location ACL; keep Location. */
   shareAcrossLocations: false,
   /** Read-only status; edit under EngineConsole → Archive admin. */
   archiveEnabled: false,
@@ -196,18 +196,18 @@ function shareAcrossLocationsConfirmMessage(enabling: boolean): string {
     return sensitive
       ? t(
           'setup.entityParameters.shareAcrossLocationsEnableSensitiveConfirm',
-          'Removes Location isolation for {object}. All sites will see the same rows. Avoid on Patient/Appointment unless intentional.',
+          'Turns off Location visibility ACL for {object}. All sites will see the same rows (Location field is kept for origin). Avoid on Patient/Appointment unless intentional.',
           { object: api || 'this object' },
         )
       : t(
           'setup.entityParameters.shareAcrossLocationsEnableConfirm',
-          'Removes Location isolation for {object}. Existing rows become visible in every site.',
+          'Turns off Location visibility ACL for {object}. Rows stay stamped with Location but become visible in every site.',
           { object: api || 'this object' },
         )
   }
   return t(
     'setup.entityParameters.shareAcrossLocationsDisableConfirm',
-    'Restores the Location field. Rows with no Location are stamped to Default.',
+    'Restores Location visibility ACL. Rows with no Location are stamped to Default.',
   )
 }
 

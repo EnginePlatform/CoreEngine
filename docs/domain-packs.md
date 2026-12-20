@@ -44,7 +44,7 @@ Status legend: **Shipped** = pack folder + provision allow-list today. **Example
 | :--- | :--- | :--- | :--- | :--- |
 | **Sales & B2B commerce** | **Shipped** (`sales` + `pricing` + `documents`) | Accounts, Contacts, Opportunities, Line Items; *Sales Rep, Sales Manager, Pricing Manager* | Onboarding / delivery boards via platform Projects | Hierarchical catalogs, campaign promo pricing, Quote / list PDFs |
 | **Clinics & appointments** | **Shipped starter** (`clinic`) | Patients, Practitioners, Visits, Appointments; *Clinician, Reception* | Appointment calendars; reminder Connection → n8n | Extend with Pricing pack + Document Templates for reports / consents |
-| **Labs, spas & multi-resource care** | Example / roadmap | Patients/clients, practitioners, rooms, lab tests & results | Multi-resource booking (staff + room); multi-visit care plans | Service/panel price lists, package credits, consent & lab report PDFs |
+| **Labs, spas & multi-resource care** | Example / roadmap ([live lab overview](./clinical-laboratory-domain.md)) | Patients/clients, practitioners, rooms, lab tests & results | Multi-resource booking (staff + room); multi-visit care plans | Service/panel price lists, package credits, consent & lab report PDFs |
 | **Real estate agencies** | Example / roadmap | Properties, listings, buyers/tenants, landlords, viewings | Agent viewing calendars, inspection schedules, closing checklists | Commission / fee tiers, promo listing packages, Offer & Lease PDFs |
 | **Insurance & advisory** | Example / roadmap | Policyholders, policies, claims, underwriters, agents (PII field sensitivity) | Adjuster appointment slots; claim investigation projects | Tiered coverage/premium tables, Policy Schedules & Settlement PDFs |
 
@@ -83,12 +83,12 @@ Do **not** hand-write vertical `CREATE TABLE` into kernel migrations. Keep indus
 
 ### `backendConfig.shareAcrossLocations`
 
-Packs and environment snapshots may set `backendConfig.shareAcrossLocations: true` to omit system `location_id` (catalog-style objects visible in every site). Document catalogs (`profile`, `doc_*`) stay locationless via the documents pack / hardcoded list — prefer that path over ad-hoc share flags. `profile` is a normal (non-internal) object; `doc_*` remain internal.
+Packs and environment snapshots may set `backendConfig.shareAcrossLocations: true` to skip location visibility ACL while keeping system `location_id` for stamp/display (catalog-style objects visible in every site). Document catalogs (`profile`, `doc_*`) stay locationless via the documents pack / hardcoded list — prefer that path for true locationless catalogs. `profile` is a normal (non-internal) object; `doc_*` remain internal.
 
 For one release after the Location↔Region swap, the BFF still **reads** legacy `backendConfig.shareAcrossRegions` (and snake_case variants) when `shareAcrossLocations` is absent.
 
-- **Enable** removes Location isolation for that object (config-audited in Setup; pack apply goes through the same `updateEntityMeta` sync).
-- **Disable** restores the Location field and **backfills NULL `location_id` → Default** so scoped users do not lose rows created while shared.
+- **Enable** skips location visibility ACL while keeping `location_id` (config-audited in Setup; pack apply goes through the same `updateEntityMeta` sync).
+- **Disable** restores location ACL and **backfills NULL `location_id` → Default** so scoped users do not lose rows created while shared.
 - Do **not** enable on Patient / Appointment (or similar PII / booking) data unless cross-site visibility is intentional. Setup prompts before flipping the toggle.
 
 Custom Vue blocks for a vertical UI: [`custom-blocks.md`](./custom-blocks.md) (`registerCustomBlock`) — packs still choose *where* those blocks appear in layouts.

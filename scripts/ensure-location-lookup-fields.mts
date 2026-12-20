@@ -1,6 +1,7 @@
 /**
  * Ensure system Location lookup (location_id → location) on every full-profile
- * object that is not shared across locations. Idempotent.
+ * object (including Share between locations On). Idempotent; preserves Share.
+ * Document catalogs (profile, doc_*) stay locationless.
  *
  * Usage (repo root):
  *   npm run registry:ensure-location-lookup-fields
@@ -14,11 +15,6 @@ console.log(
   `Location lookup ensured on ${result.ensured.length} object(s)` +
     (result.ensured.length ? `: ${result.ensured.join(', ')}` : ''),
 )
-if (result.shareCleared.length) {
-  console.log(
-    `Cleared Share between locations on ${result.shareCleared.length} object(s): ${result.shareCleared.join(', ')}`,
-  )
-}
 if (result.skipped.length) {
   console.log(
     `Skipped ${result.skipped.length} always-shared catalog object(s): ${result.skipped.join(', ')}`,

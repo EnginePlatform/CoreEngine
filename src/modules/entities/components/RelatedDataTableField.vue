@@ -42,7 +42,15 @@ import {
   resolveRelatedRowLimit,
 } from '../services/tableSettings'
 import DocListReportDialog from '@/modules/documents/components/DocListReportDialog.vue'
+import ActionNumberPromptDialog from '@/core/ui-kit/ActionNumberPromptDialog.vue'
 import { DOC_LIST_REPORT_MAX_RECORDS } from '@/modules/documents/services/docPopulation'
+import { uniqueListDocumentRecordIds } from '../services/listDocumentUniqueBy'
+import { triggerListFlowAction } from '../services/listFlowAction'
+import { applyBulkUpdateFilteredAction } from '../services/bulkUpdateFilteredAction'
+import {
+  externalFlowFallbackMessage,
+  presentExternalFlowResponse,
+} from '../services/presentExternalFlowResponse'
 import { useToast } from 'openvue/usetoast'
 import { useConfirm } from 'openvue/useconfirm'
 import {
@@ -90,9 +98,9 @@ const collectionIcon = ref<string | null>(null)
 const relatedCollectionLabel = ref('')
 const headerLabel = computed(
   () =>
-    relatedCollectionLabel.value ||
     translatedLabel.value ||
-    props.field.label,
+    props.field.label ||
+    relatedCollectionLabel.value,
 )
 const isPrimeCollectionIcon = computed(() => {
   const icon = collectionIcon.value?.trim() ?? ''
@@ -112,11 +120,39 @@ const listReportTemplateId = ref('')
 const listReportRecordIds = ref<string[]>([])
 const listReportViewMode = ref<'html' | 'pdf'>('pdf')
 const listReportViewLabel = ref<string | null>(null)
+const listFlowRunning = ref(false)
+const listBulkRunning = ref(false)
+const listBulkPromptVisible = ref(false)
+const listBulkPromptLabel = ref('')
+const listBulkPromptHeader = ref('')
+const pendingListBulkAction = ref<ListViewAction | null>(null)
+
+function isListBulkActionReady(action: ListViewAction): boolean {
+  const target = action.bulkUpdate?.targetField?.trim()
+  if (!target) return false
+  if (action.bulkUpdate?.valueMode === 'constant') {
+    return Boolean(action.bulkUpdate?.constantValue?.trim())
+  }
+  return Boolean(action.bulkUpdate?.sourcePath?.trim())
+}
+
 const listToolbarActions = computed(
   () =>
-    props.field.dataTable?.actions?.filter((action) => action.document?.templateId) ??
-    [],
+    props.field.dataTable?.actions?.filter((action) => {
+      if (action.behavior === 'flow') {
+        return Boolean(action.flow?.webhook?.trim())
+      }
+      if (action.behavior === 'bulkUpdate') {
+        return isListBulkActionReady(action)
+      }
+      return Boolean(action.document?.templateId)
+    }) ?? [],
 )
+
+function listActionIcon(action: ListViewAction): string {
+  if (action.behavior === 'bulkUpdate') return 'pi pi-pencil'
+  return action.behavior === 'flow' ? 'pi pi-bolt' : 'pi pi-file'
+}
 const { t } = useTranslation()
 const toast = useToast()
 const confirm = useConfirm()
@@ -575,6 +611,245 @@ async function resolveListActionRecordIds(action: ListViewAction): Promise<strin
     .map(String)
 }
 
+function runListToolbarAction(action: ListViewAction): void {
+  if (action.behavior === 'flow') {
+    openListFlowAction(action)
+    return
+  }
+  if (action.behavior === 'bulkUpdate') {
+    openListBulkUpdatePrompt(action)
+    return
+  }
+  void runListDocumentAction(action)
+}
+
+function openListBulkUpdatePrompt(action: ListViewAction): void {
+  if (listBulkRunning.value || !props.field.relatedCollection) return
+
+  if (action.bulkUpdate?.valueMode === 'constant') {
+    if (action.bulkUpdate?.confirmBeforeRun === false) {
+      void runListBulkUpdateConfirmed(action, 0)
+      return
+    }
+    confirm.require({
+      message: t('recordDetails.confirmActionMessage', 'Run "{label}"?', {
+        label: action.label,
+      }),
+      header: t('recordDetails.confirmActionHeader', 'Confirm Action'),
+      rejectProps: {
+        label: t('common.cancel', 'Cancel'),
+        severity: 'secondary',
+        text: true,
+      },
+      acceptProps: {
+        label: t('recordDetails.runAction', 'Run'),
+      },
+      accept: () => {
+        void runListBulkUpdateConfirmed(action, 0)
+      },
+    })
+    return
+  }
+
+  pendingListBulkAction.value = action
+  listBulkPromptHeader.value = action.label
+  listBulkPromptLabel.value =
+    action.bulkUpdate?.promptLabel?.trim()
+    || t('recordDetails.actionPromptMultiplier', 'Multiplier')
+  listBulkPromptVisible.value = true
+}
+
+function onListBulkPromptConfirm(multiplier: number): void {
+  const action = pendingListBulkAction.value
+  pendingListBulkAction.value = null
+  if (!action) return
+
+  if (action.bulkUpdate?.confirmBeforeRun === false) {
+    void runListBulkUpdateConfirmed(action, multiplier)
+    return
+  }
+
+  setTimeout(() => {
+    confirm.require({
+      message: t('recordDetails.confirmActionMessage', 'Run "{label}"?', {
+        label: action.label,
+      }),
+      header: t('recordDetails.confirmActionHeader', 'Confirm Action'),
+      rejectProps: {
+        label: t('common.cancel', 'Cancel'),
+        severity: 'secondary',
+        text: true,
+      },
+      acceptProps: {
+        label: t('recordDetails.runAction', 'Run'),
+      },
+      accept: () => {
+        void runListBulkUpdateConfirmed(action, multiplier)
+      },
+    })
+  }, 0)
+}
+
+async function runListBulkUpdateConfirmed(
+  action: ListViewAction,
+  multiplier: number,
+): Promise<void> {
+  const collection = props.field.relatedCollection
+  if (!collection || listBulkRunning.value) return
+  listBulkRunning.value = true
+  try {
+    const recordIds = await resolveListActionRecordIds(action)
+    if (recordIds.length === 0) {
+      toast.add({
+        severity: 'warn',
+        summary: t('common.warning', 'Warning'),
+        detail: t(
+          'tableSettings.listBulkNoRecords',
+          'No records match the current filter.',
+        ),
+        life: 4000,
+      })
+      return
+    }
+
+    const result = await applyBulkUpdateFilteredAction(
+      action,
+      collection,
+      multiplier,
+      { recordIds, filter: null },
+    )
+    const successMessage =
+      action.bulkUpdate?.successMessage?.trim()
+      || t(
+        'recordDetails.bulkUpdateRelatedCompletedCount',
+        'Updated {updated} record(s); skipped {skipped}.',
+        { updated: result.updatedCount, skipped: result.skippedCount },
+      )
+    toast.add({
+      severity: 'success',
+      summary: t('common.success', 'Success'),
+      detail: successMessage,
+      life: 4000,
+    })
+    refreshRuntime()
+    emit('related-changed')
+  } catch (err) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error', 'Error'),
+      detail:
+        err instanceof Error
+          ? err.message
+          : t('recordDetails.actionFailed', 'Action failed.'),
+      life: 6000,
+    })
+  } finally {
+    listBulkRunning.value = false
+  }
+}
+
+function openListFlowAction(action: ListViewAction): void {
+  if (listFlowRunning.value || !props.field.relatedCollection) return
+  if (action.flow?.confirmBeforeRun === false) {
+    void runListFlowConfirmed(action)
+    return
+  }
+  confirm.require({
+    message: t('recordDetails.confirmActionMessage', 'Run "{label}"?', {
+      label: action.label,
+    }),
+    header: t('recordDetails.confirmActionHeader', 'Confirm Action'),
+    rejectProps: {
+      label: t('common.cancel', 'Cancel'),
+      severity: 'secondary',
+      text: true,
+    },
+    acceptProps: {
+      label: t('recordDetails.runAction', 'Run'),
+    },
+    accept: () => {
+      void runListFlowConfirmed(action)
+    },
+  })
+}
+
+async function runListFlowConfirmed(action: ListViewAction): Promise<void> {
+  const collection = props.field.relatedCollection
+  if (!collection || listFlowRunning.value) return
+  listFlowRunning.value = true
+  try {
+    const recordIds = await resolveListActionRecordIds(action)
+    if (recordIds.length === 0) {
+      toast.add({
+        severity: 'warn',
+        summary: t('common.warning', 'Warning'),
+        detail: t(
+          'tableSettings.listBulkNoRecords',
+          'No records match the current filter.',
+        ),
+        life: 4000,
+      })
+      return
+    }
+
+    let records: Record<string, unknown>[] | undefined
+    if (action.flow?.includeRecords === true) {
+      if (action.recordScope === 'visible') {
+        const pk = runtime.value?.primaryKey ?? 'id'
+        const idSet = new Set(recordIds)
+        records = (runtime.value?.rows ?? []).filter((row) =>
+          idSet.has(String(row[pk] ?? '')),
+        )
+      } else {
+        const result = await fetchDataTableRuntimeMetadata(
+          collection,
+          props.entity || props.parentName,
+          props.parentId,
+          DOC_LIST_REPORT_MAX_RECORDS,
+          props.field.dataTable ?? null,
+          0,
+          null,
+          props.field.field,
+        )
+        const pk = result.primaryKey ?? 'id'
+        const idSet = new Set(recordIds)
+        records = result.rows.filter((row) => idSet.has(String(row[pk] ?? '')))
+      }
+    }
+
+    const body = await triggerListFlowAction(action, collection, recordIds, {
+      records,
+    })
+    const completed = t('recordDetails.actionCompleted', 'Action completed.')
+    await presentExternalFlowResponse({
+      body,
+      successMessage: externalFlowFallbackMessage(
+        action.flow?.successMessage,
+        completed,
+      ),
+      refreshAfterRun: action.flow?.refreshListAfterRun !== false,
+      refresh: () => {
+        refreshRuntime()
+        emit('related-changed')
+      },
+      toast,
+      t,
+    })
+  } catch (err) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error', 'Error'),
+      detail:
+        err instanceof Error
+          ? err.message
+          : t('recordDetails.actionFailed', 'Action failed.'),
+      life: 6000,
+    })
+  } finally {
+    listFlowRunning.value = false
+  }
+}
+
 async function runListDocumentAction(action: ListViewAction): Promise<void> {
   const document = action.document
   const templateId = document?.templateId?.trim()
@@ -583,7 +858,13 @@ async function runListDocumentAction(action: ListViewAction): Promise<void> {
   listReportLoading.value = true
   try {
     const ids = await resolveListActionRecordIds(action)
-    if (ids.length === 0) {
+    const uniqueIds = await uniqueListDocumentRecordIds(
+      props.field.relatedCollection,
+      ids,
+      document.uniqueByField,
+      { primaryKey: runtime.value?.primaryKey },
+    )
+    if (uniqueIds.length === 0) {
       toast.add({
         severity: 'warn',
         summary: t('common.warning', 'Warning'),
@@ -594,7 +875,7 @@ async function runListDocumentAction(action: ListViewAction): Promise<void> {
     }
 
     listReportTemplateId.value = templateId
-    listReportRecordIds.value = ids
+    listReportRecordIds.value = uniqueIds
     listReportViewMode.value = document.viewMode === 'html' ? 'html' : 'pdf'
     listReportViewLabel.value = action.label
     listReportVisible.value = true
@@ -838,12 +1119,12 @@ async function handleLinkSelected(option: SelectOption | null): Promise<void> {
           v-for="action in listToolbarActions"
           :key="action.id"
           :label="action.label"
-          icon="pi pi-file"
+          :icon="listActionIcon(action)"
           size="small"
           severity="secondary"
           outlined
-          :loading="listReportLoading"
-          @click="runListDocumentAction(action)"
+          :loading="listReportLoading || listFlowRunning || listBulkRunning"
+          @click="runListToolbarAction(action)"
         />
         <Button
           v-if="canBatchInsert"
@@ -987,6 +1268,13 @@ async function handleLinkSelected(option: SelectOption | null): Promise<void> {
       :view-mode="listReportViewMode"
       :parent="parentRecord ?? null"
       :view-label="listReportViewLabel"
+    />
+
+    <ActionNumberPromptDialog
+      v-model:visible="listBulkPromptVisible"
+      :header="listBulkPromptHeader"
+      :label="listBulkPromptLabel"
+      @confirm="onListBulkPromptConfirm"
     />
   </div>
 </template>

@@ -118,6 +118,12 @@ Without that backfill, scoped users would see **no** legacy rows (filter is `reg
 
 **Review the admin grant.** Step 4 is permanent until an operator clears it in Setup → Users. It is intentional for a smooth single-site upgrade, but it is **not** the long-term fail-closed posture (admins are not implicitly all-locations at runtime). After migrate, review which admins should keep **Access all locations** and turn it off for the rest if you want them scoped to a home location only.
 
+**Share between locations keeps `location_id`:** newer BFF builds skip location ACL when Share is On but keep the Location field for stamp/display. If an older DB retired `location_id` while Share was On, restore fields without clearing Share:
+
+```bash
+npm run registry:ensure-location-lookup-fields
+```
+
 **Upsert / import vs unique indexes:** REST `?upsert=true&by=<uniqueField>` and CSV import match existing rows with a region-scoped list query (`findMany` / bridge read), **not** SQL `ON CONFLICT` against `uq_*` column lists. No conflict-target rewrite is required when indexes lead with `region_id`; lookups already inherit the caller’s region filter. DB uniqueness is per-region (`region_id` + fields, `NULLS NOT DISTINCT`).
 
 **After migrate (ops):**

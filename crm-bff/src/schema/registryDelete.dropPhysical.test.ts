@@ -73,7 +73,11 @@ vi.mock('./ddlSync.js', () => ({
 }))
 vi.mock('./uniqueGroups.js', () => ({
   applyUniqueIndexActions: vi.fn(),
+  filterUniqueIndexActions: vi.fn((actions: unknown[]) => actions),
   planUniqueIndexActions: vi.fn(async () => []),
+}))
+vi.mock('./layoutFieldScrub.js', () => ({
+  scrubFieldRelationFromLayouts: vi.fn(async () => 0),
 }))
 vi.mock('./crmStorage.js', async () => {
   const actual = await vi.importActual<typeof import('./crmStorage.js')>(

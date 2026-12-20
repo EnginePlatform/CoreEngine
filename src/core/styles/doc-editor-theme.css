@@ -294,14 +294,50 @@ html.app-dark .doc-editor-host .rich-text-toolbar__hint {
   color: var(--app-text-muted, var(--p-text-muted-color)) !important;
 }
 
-.doc-editor-host .schema-form__row input,
+/* Text fields only — checkbox toggles use bridge.css switch chrome. */
+.doc-editor-host .schema-form__row input:not([type='checkbox']):not([type='color']),
 .doc-editor-host .schema-form__row select,
 .doc-editor-host .schema-form__row textarea,
-.doc-editor-host .properties-panel__margin-cell input,
-.doc-editor-host .display-style-form input,
+.doc-editor-host .properties-panel__margin-cell input:not([type='checkbox']):not([type='color']),
+.doc-editor-host .display-style-form input:not([type='checkbox']):not([type='color']),
 .doc-editor-host .display-style-form select {
   background: var(--app-canvas, var(--p-content-background)) !important;
   border-color: var(--app-border, var(--p-content-border-color)) !important;
+  color: var(--app-text, var(--p-text-color)) !important;
+}
+
+/*
+ * Properties Setup panel: DocEngine checkbox→switch. Do not inherit the canvas
+ * background override above (white track + white knob = invisible off state).
+ */
+.doc-editor-host .properties-panel .schema-form__row--checkbox input[type='checkbox'],
+.doc-editor-host .schema-form__row--checkbox input[type='checkbox'] {
+  background: var(--p-surface-400, #94a3b8) !important;
+  border: none !important;
+  color: transparent !important;
+}
+
+.doc-editor-host .properties-panel .schema-form__row--checkbox input[type='checkbox']:hover,
+.doc-editor-host .schema-form__row--checkbox input[type='checkbox']:hover {
+  background: var(--p-surface-500, #64748b) !important;
+}
+
+.doc-editor-host .properties-panel .schema-form__row--checkbox input[type='checkbox']:checked,
+.doc-editor-host .schema-form__row--checkbox input[type='checkbox']:checked {
+  background: var(--p-primary-color, #22c55e) !important;
+}
+
+.doc-editor-host .properties-panel .schema-form__row--checkbox input[type='checkbox']:checked:hover,
+.doc-editor-host .schema-form__row--checkbox input[type='checkbox']:checked:hover {
+  background: var(--p-primary-hover-color, var(--p-primary-color, #16a34a)) !important;
+}
+
+.doc-editor-host .properties-panel .schema-form__row--checkbox input[type='checkbox']::before,
+.doc-editor-host .schema-form__row--checkbox input[type='checkbox']::before {
+  background: #fff !important;
+}
+
+.doc-editor-host .properties-panel .schema-form__row--checkbox span {
   color: var(--app-text, var(--p-text-color)) !important;
 }
 

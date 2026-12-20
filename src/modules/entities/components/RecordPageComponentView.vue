@@ -225,13 +225,36 @@ const pathField = computed(() =>
     : null,
 )
 
-const pathTerminalField = computed(() =>
-  props.component.type === 'path'
-    && typeof props.component.terminalField === 'string'
-    && props.component.terminalField.trim()
-    ? props.component.terminalField.trim()
-    : null,
+/** Legacy separate outcome picklist (when different from the Path field). */
+const pathLegacyTerminalField = computed(() => {
+  if (props.component.type !== 'path') return null
+  const terminal =
+    typeof props.component.terminalField === 'string'
+      ? props.component.terminalField.trim()
+      : ''
+  const open =
+    typeof props.component.field === 'string' ? props.component.field.trim() : ''
+  if (!terminal || !open || terminal === open) return null
+  return terminal
+})
+
+const pathTerminalValues = computed(() =>
+  props.component.type === 'path' && Array.isArray(props.component.terminalValues)
+    ? props.component.terminalValues
+        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+        .map((value) => value.trim())
+    : [],
 )
+
+/**
+ * Field written by Select Closed Status.
+ * Same-field mode uses the Path picklist; legacy mode uses a separate outcome field.
+ */
+const pathTerminalField = computed(() => {
+  if (pathLegacyTerminalField.value) return pathLegacyTerminalField.value
+  if (pathTerminalValues.value.length > 0) return pathField.value
+  return null
+})
 
 const pathSuccessTerminalValues = computed(() =>
   props.component.type === 'path' && Array.isArray(props.component.successTerminalValues)
@@ -246,7 +269,7 @@ const pathModelValue = computed(() => {
 })
 
 const pathTerminalValue = computed(() => {
-  const field = pathTerminalField.value
+  const field = pathLegacyTerminalField.value
   if (!field) return undefined
   return props.modelValue[field]
 })
@@ -303,17 +326,28 @@ async function loadPathSteps(): Promise<void> {
   pathLoading.value = true
   pathError.value = null
   try {
-    const openSteps = await loadPathFieldSteps(field)
-    pathSteps.value = openSteps
+    const allSteps = await loadPathFieldSteps(field)
+    const legacyTerminal = pathLegacyTerminalField.value
+    const sameFieldTerminals = new Set(
+      pathTerminalValues.value.map((value) => String(value)),
+    )
 
-    const terminalField = pathTerminalField.value
-    if (terminalField) {
-      pathTerminalSteps.value = await loadPathFieldSteps(terminalField)
+    if (legacyTerminal) {
+      pathSteps.value = allSteps
+      pathTerminalSteps.value = await loadPathFieldSteps(legacyTerminal)
+    } else if (sameFieldTerminals.size > 0) {
+      pathTerminalSteps.value = allSteps.filter((step) =>
+        sameFieldTerminals.has(String(step.value)),
+      )
+      pathSteps.value = allSteps.filter(
+        (step) => !sameFieldTerminals.has(String(step.value)),
+      )
     } else {
+      pathSteps.value = allSteps
       pathTerminalSteps.value = []
     }
 
-    if (openSteps.length === 0) {
+    if (allSteps.length === 0) {
       pathError.value = t(
         'recordPage.path.noChoices',
         'No picklist choices configured for this field.',
@@ -351,6 +385,7 @@ watch(
       props.component.type,
       props.component.field,
       props.component.terminalField,
+      props.component.terminalValues,
       props.collection,
     ] as const,
   () => {

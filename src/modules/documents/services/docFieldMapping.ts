@@ -1496,6 +1496,13 @@ function rewriteListPayloadSourcePath(value: string): string {
   return formatSuffix ? `${rewrittenBare}${formatSuffix}` : rewrittenBare
 }
 
+/**
+ * Mapping result metadata keys whose string values are not payload paths.
+ * Bare identifiers like `kind: "field"` match `isAbsolutePayloadPath` and would
+ * otherwise become `records.field`, breaking list report mappingSpecFromStored.
+ */
+const LIST_REWRITE_NON_PATH_KEYS = new Set(['kind'])
+
 function rewriteMappingPathValue(value: unknown): unknown {
   if (typeof value === 'string') {
     return rewriteListPayloadSourcePath(value)
@@ -1506,6 +1513,10 @@ function rewriteMappingPathValue(value: unknown): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}
     for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      if (LIST_REWRITE_NON_PATH_KEYS.has(key)) {
+        out[key] = nested
+        continue
+      }
       out[key] = rewriteMappingPathValue(nested)
     }
     return out

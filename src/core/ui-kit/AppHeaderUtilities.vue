@@ -40,6 +40,7 @@ import AppearanceMenu from './AppearanceMenu.vue'
 import CrmRegistryIcon from './CrmRegistryIcon.vue'
 import FavoriteLabelDialog from './FavoriteLabelDialog.vue'
 import RolePreviewSelector from './RolePreviewSelector.vue'
+import ProfilePreviewSelector from './ProfilePreviewSelector.vue'
 import LocationContextSelector from './LocationContextSelector.vue'
 import type { NavLink } from '@/interfaces'
 
@@ -61,6 +62,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   'preview-active': [active: boolean]
   'preview-label': [label: string]
+  'profile-preview-active': [active: boolean]
+  'profile-preview-label': [label: string]
   'toggle-nav': []
 }>()
 
@@ -572,6 +575,10 @@ defineExpose({ reload })
           <RolePreviewSelector
             @preview-active="emit('preview-active', $event)"
             @preview-label="emit('preview-label', $event)"
+          />
+          <ProfilePreviewSelector
+            @preview-active="emit('profile-preview-active', $event)"
+            @preview-label="emit('profile-preview-label', $event)"
           />
           <LocationContextSelector @location-changed="handleLocationChanged" />
           <div class="app-top-bar__user-row">

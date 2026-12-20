@@ -34,15 +34,18 @@ import { bumpCacheEpoch, readCacheEpoch } from './cacheEpoch.js'
  * (`rowLevelReadAlsoIfSameTeam`). Union peers in that resolver only —
  * do not add a second filter path in facades.
  *
- * Location (system `location_id` when present) is enforced in the same helpers
- * ({@link applyOwnerFilterIfNeeded}, {@link assertOwnerAccessIfNeeded},
- * {@link relatedOwnerFilterIfNeeded}, {@link relatedOwnerSqlIfNeeded}).
+ * Location (system `location_id` when the object is location-scoped) is
+ * enforced in the same helpers ({@link applyOwnerFilterIfNeeded},
+ * {@link assertOwnerAccessIfNeeded}, {@link relatedOwnerFilterIfNeeded},
+ * {@link relatedOwnerSqlIfNeeded}). Objects with Share between locations keep
+ * `location_id` for stamp/display but skip visibility ACL
+ * ({@link entityIsLocationScoped}).
  * Scope comes from verified identity only (`resolveLocationScope`).
  * Admins are **not** an implicit all-locations bypass — only
- * `access_all_locations`, SYSTEM, or role **View all locations** (read-only,
- * per object) skips location filter/assert on reads.
- * Null/empty `location_id` means shared with every location (visible to
- * scoped callers as well as all-locations).
+ * `access_all_locations`, SYSTEM, Share across locations, or role
+ * **View all locations** (read-only, per object) skips location filter/assert
+ * on reads. Null/empty `location_id` means shared with every location (visible
+ * to scoped callers as well as all-locations).
  *
  * Enforcement surface (keep in sync when adding loaders):
  * - Facade: `findManyRecords` / `findOneRecord` / update / delete / `aggregateRecords`
@@ -81,11 +84,16 @@ export type EntityOwnerSecurityConfig = {
   readAlsoIfSameTeam: boolean
   /**
    * Legacy pack/config flag (`rowLevelFilterByUserRegion`). **Ignored at
-   * runtime** — region stamp/filter runs whenever the entity has the system
-   * `region_id` field (see {@link entityHasLocationField} / resolveLocationScope).
+   * runtime** — region stamp/filter runs whenever the entity is
+   * location-scoped (see {@link entityIsLocationScoped} / resolveLocationScope).
    * Kept so exported packs and Setup still round-trip the key.
    */
   filterByUserRegion: boolean
+  /**
+   * Share between locations: keep `location_id` for stamp/display but skip
+   * location visibility ACL.
+   */
+  shareAcrossLocations: boolean
 }
 
 /** Partition field for region criteria (matches `app_users.location_id`). */
@@ -229,6 +237,16 @@ export function readFilterByUserRegion(config: Record<string, unknown>): boolean
   )
 }
 
+/** Share flag from backend_config (local to avoid entityMeta import cycle). */
+function readShareAcrossLocationsFlag(config: Record<string, unknown>): boolean {
+  const raw =
+    config.shareAcrossLocations ??
+    config.shareAcrossRegions ??
+    config.share_across_regions ??
+    config.sharedAcrossRegions
+  return raw === true || raw === 'true' || raw === 1 || raw === '1'
+}
+
 function entityKey(entity: string): string {
   return String(entity || '')
     .trim()
@@ -270,6 +288,7 @@ async function loadOwnerConfigs(): Promise<Map<string, EntityOwnerSecurityConfig
           readAlsoIfSameRole: readReadAlsoIfSameRole(config),
           readAlsoIfSameTeam: readReadAlsoIfSameTeam(config),
           filterByUserRegion: readFilterByUserRegion(config),
+          shareAcrossLocations: readShareAcrossLocationsFlag(config),
         })
       }
       modeCache = {
@@ -310,6 +329,7 @@ export async function resolveEntityOwnerSecurity(
       readAlsoIfSameRole: false,
       readAlsoIfSameTeam: false,
       filterByUserRegion: false,
+      shareAcrossLocations: false,
     }
   )
 }
@@ -591,6 +611,25 @@ export async function entityHasLocationField(
   return promoted.some((field) => field.apiName === ROW_LOCATION_FIELD)
 }
 
+/** True when Share between locations is on for this object. */
+export async function entitySharesAcrossLocations(
+  entityApiName: string,
+): Promise<boolean> {
+  return (await resolveEntityOwnerSecurity(entityApiName)).shareAcrossLocations
+}
+
+/**
+ * Location visibility ACL applies only when `location_id` exists and Share
+ * between locations is off.
+ */
+export async function entityIsLocationScoped(
+  entityApiName: string,
+): Promise<boolean> {
+  if (!(await entityHasLocationField(entityApiName))) return false
+  if (await entitySharesAcrossLocations(entityApiName)) return false
+  return true
+}
+
 async function roleBypassesLocationForRead(
   me: MeUser | null | undefined,
   entityApiName: string,
@@ -603,6 +642,7 @@ async function roleBypassesLocationForRead(
  * Location filter from verified identity. Fail closed when deny.
  * Admin is not an implicit all-locations bypass. Role View all locations
  * skips the filter for list/get/aggregate (read) when the user is scoped.
+ * Share between locations skips the filter entirely (field may still exist).
  */
 export async function applyLocationFilterIfNeeded(
   entityApiName: string,
@@ -610,7 +650,7 @@ export async function applyLocationFilterIfNeeded(
   filter: Record<string, unknown> | null | undefined,
 ): Promise<Record<string, unknown> | null | undefined> {
   if (isSystemRecordAccess(access)) return filter
-  if (!(await entityHasLocationField(entityApiName))) return filter
+  if (!(await entityIsLocationScoped(entityApiName))) return filter
   const me = access.me
   const scope = await resolveLocationScope(me)
   if (scope.mode === 'all') return filter
@@ -628,8 +668,8 @@ export async function applyLocationFilterIfNeeded(
 
 /**
  * After loading a row by id: enforce location scope for non-system callers.
- * No-op when entity has no location_id, caller has access_all_locations, or
- * (read only) role View all locations.
+ * No-op when entity is not location-scoped (no field or Share on), caller has
+ * access_all_locations, or (read only) role View all locations.
  */
 export async function assertLocationAccessIfNeeded(
   entityApiName: string,
@@ -638,7 +678,7 @@ export async function assertLocationAccessIfNeeded(
   action: 'read' | 'update' | 'delete' = 'read',
 ): Promise<void> {
   if (isSystemRecordAccess(access)) return
-  if (!(await entityHasLocationField(entityApiName))) return
+  if (!(await entityIsLocationScoped(entityApiName))) return
   const me = access.me
   if (!me) {
     throw new Error(`Permission denied: ${action} on ${entityApiName}`)
@@ -662,14 +702,14 @@ export async function assertLocationAccessIfNeeded(
  * Related-row location predicate (Directus/Hasura filter shape).
  * null = no location restriction; deny filter when scope is closed.
  * Scoped callers also see rows with null `location_id` (shared globally).
- * Role View all locations skips the related location predicate.
+ * Role View all locations / Share between locations skips the predicate.
  */
 export async function relatedLocationFilterIfNeeded(
   entityApiName: string,
   me: MeUser | null | undefined,
 ): Promise<Record<string, unknown> | null> {
   if (!me) return null
-  if (!(await entityHasLocationField(entityApiName))) return null
+  if (!(await entityIsLocationScoped(entityApiName))) return null
   const scope = await resolveLocationScope(me)
   if (scope.mode === 'all') return null
   if (
@@ -1079,7 +1119,7 @@ export async function relatedOwnerSqlIfNeeded(
     }
   }
 
-  if (await entityHasLocationField(entityApiName)) {
+  if (await entityIsLocationScoped(entityApiName)) {
     const scope = await resolveLocationScope(me)
     const skipLocation =
       scope.mode === 'all' ||

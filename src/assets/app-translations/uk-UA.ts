@@ -67,6 +67,11 @@ const messages = {
     locationContextAll: 'Усі локації',
     locationContextPlaceholder: 'Оберіть локацію',
     locationContextSaveError: 'Не вдалося оновити локацію.',
+    profilePreview: 'Перегляд профілю',
+    profilePreviewActual: 'Мій профіль',
+    profilePreviewPlaceholder: 'Оберіть профіль',
+    profilePreviewBanner:
+      'Перевизначення профілю: фільтри "$CURRENT_USER.profile" (наприклад, Equipment set) використовують "{profile}". Це не імітує вхід користувача.',
     sandboxBanner: 'Пісочниця. Зміни тут не потрапляють у production.',
     rolePreviewBanner:
       'Режим перегляду: макети, подання, доступ до обʼєктів, захист полів, Owner row security і Created By відповідають ролі "{role}" (як зразок користувача цієї ролі). Дії адміністратора в Setup лишаються від вашого облікового запису.',
@@ -1039,11 +1044,11 @@ const messages = {
       shareAcrossLocations: 'Спільний між локаціями',
       shareAcrossLocationsConfirmHeader: 'Спільний між локаціями',
       shareAcrossLocationsEnableConfirm:
-        'Прибирає ізоляцію за локацією для {object}. Існуючі рядки стануть видимі в усіх сайтах.',
+        'Вимикає ACL видимості за локацією для {object}. Поле Location залишається (походження), але рядки видимі в усіх сайтах.',
       shareAcrossLocationsEnableSensitiveConfirm:
-        'Прибирає ізоляцію за локацією для {object}. Усі сайти бачитимуть ті самі рядки. Не вмикайте для Patient/Appointment без потреби.',
+        'Вимикає ACL видимості за локацією для {object}. Усі сайти бачитимуть ті самі рядки (поле Location зберігається). Не вмикайте для Patient/Appointment без потреби.',
       shareAcrossLocationsDisableConfirm:
-        'Повертає поле Location. Рядки без локації отримають Default.',
+        'Повертає ACL видимості за локацією. Рядки без локації отримають Default.',
       internalHint:
         'Внутрішні об’єкти приховані в списках вибору колекцій і в Object Manager, доки не увімкнено «Показувати внутрішні».',
       singleton: 'Одинарний об’єкт',
@@ -1352,7 +1357,7 @@ const messages = {
       setValuePlaceholder:
         'Значення, $NOW / $NULL або {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsHint:
-        'Для Lookup і picklist з’являється вибір значення. Також можна $NOW / $NULL, {{ шаблони }}, пов’язані шляхи (item.options), FIND / FIND_BETWEEN та JSON_GET. Приклад: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
+        'Для Lookup і picklist з’являється вибір значення. Формули на кшталт {{worklist_item.worklist_id}}, $NOW / $NULL, пов’язані шляхи (item.options), FIND / FIND_BETWEEN та JSON_GET показуються як текст. Приклад: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsRequired: 'Кожне правило має мати хоча б одне поле для встановлення.',
       effectRequired:
         'Кожне правило має мати хоча б одне поле для встановлення або дію notify / викликати зовнішній потік / break.',
@@ -1577,6 +1582,7 @@ const messages = {
     addFieldsEmpty: 'Додайте поля, щоб показати колонки таблиці.',
     allFieldsSelected: 'Усі доступні поля вибрано.',
     availableFields: 'Доступні поля',
+    showSystemFields: 'Показати системні поля',
     ascending: 'За зростанням',
     dateFormatExample: 'yy-mm-dd HH:mm',
     defaultSort: 'Сортування за замовчуванням',
@@ -1642,7 +1648,8 @@ const messages = {
     displayTemplateExample: '{{name}}',
     listActions: 'Дії списку',
     listActionsHint:
-      'Кнопки панелі цього списку: звіти документів (records) або масове оновлення за формулою для відфільтрованих / видимих рядків. Після збереження звіта з шаблоном натисніть «Шаблон» на дії, щоб відкрити дизайнер — meta.filter береться з Filter цього list layout.',
+      'Кнопки панелі цього списку: зовнішній потік, звіти документів або масове оновлення для відфільтрованих / видимих рядків. Після збереження звіта з шаблоном натисніть «Шаблон» на дії, щоб відкрити дизайнер — meta.filter береться з Filter цього list layout.',
+    addListFlowAction: '+ Дія',
     addListAction: '+ Звіт документа',
     addListBulkAction: '+ Масове оновлення',
     addListActionTitle: 'Додати дію списку',
@@ -1650,19 +1657,43 @@ const messages = {
     listActionLabel: 'Підпис кнопки',
     listActionDefaultLabel: 'Звіт документа',
     listActionBulkDefaultLabel: 'Масове оновлення',
+    listActionFlowDefaultLabel: 'Нова дія',
     listActionBulkSummary: 'Оновити {field}',
+    listActionBehaviorFlow: 'Зовнішній потік',
     listActionBehaviorDocument: 'Звіт документа',
     listActionBehaviorBulkUpdate: 'Масове оновлення',
+    listActionFlowHint:
+      'Запускає зовнішній потік з collection та recordIds за обраним охопленням записів. Налаштуйте потоки в Setup → External Flows.',
+    listActionRefreshAfterRun: 'Оновити список після виконання',
+    listActionIncludeRecords: 'Включити повні записи в payload',
+    listActionIncludeRecordsHint:
+      'Якщо вимкнено, payload містить лише collection і recordIds. Якщо увімкнено — також об’єкти знайдених рядків.',
     listActionNoTemplate: 'Без шаблону',
     listActionDocumentTemplatePlaceholder: 'Оберіть шаблон',
     listActionDocumentTemplateHint:
       'Оберіть наявний шаблон (за потреби створіть у «Шаблони документів»). Після Apply натисніть «Шаблон» на дії — Field Mapping meta.filter використовує Filter цього list layout.',
+    listActionUniqueByField: 'Унікальність за полем',
+    listActionUniqueByFieldHint:
+      'Залишити лише перший рядок для кожного унікального значення перед формуванням документа (напр. specimen у позиціях наряду, щоб уникнути дублікатів етикеток). Рядки з порожнім значенням виключаються.',
+    listActionUniqueByNone: 'Немає (один рядок на запис)',
     listActionRecordScope: 'Які записи включати',
     listActionScopeFiltered: 'Результати поточного фільтра',
     listActionScopeVisible: 'Лише видимі рядки',
     listActionScopeFilteredShort: 'Результати фільтра',
     listActionScopeVisibleShort: 'Видимі рядки',
     listBulkUpdateCompleted: 'Записи оновлено.',
+    listBulkValueMode: 'Режим значення',
+    listBulkValueModeHint:
+      'Формула оновлює числове поле з Source path + запит. Константа встановлює однакове значення для всіх відповідних рядків (для M2O — пошук).',
+    listBulkValueModeFormula: 'Формула (числове)',
+    listBulkValueModeConstant: 'Постійне значення',
+    listBulkConstantTargetHint:
+      'Поле для встановлення на кожному відповідному рядку (підтримуються M2O пошуки).',
+    listBulkConstantValue: 'Постійне значення',
+    listBulkConstantValueHint:
+      'Для M2O-полів знайдіть і виберіть пов’язаний запис. $NULL — очистити.',
+    listBulkConstantLookupPlaceholder: 'Пошук пов’язаного запису',
+    listBulkConstantValuePlaceholder: 'Значення або $NULL',
     listBulkNoRecords: 'Немає записів за поточним фільтром.',
     listBulkSelectTreeGroup: 'Оберіть групу дерева, щоб оновити вкладений список.',
     listBulkSourceHint:
@@ -2143,6 +2174,7 @@ const messages = {
     anyCondition: 'Будь-яка умова (OR)',
     chooseSavedFilter: 'Виберіть збережений фільтр',
     clear: 'Очистити',
+    conditionLabel: 'Мітка',
     contains: 'Містить',
     deleteConfirm: 'Видалити фільтр "{name}"?',
     deleteError: 'Не вдалося видалити фільтр списку.',

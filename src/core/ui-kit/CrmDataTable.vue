@@ -1305,20 +1305,31 @@ async function commitInlineEdit(serialized: unknown): Promise<void> {
   inlineSaving.value = true
   const run = (async () => {
     try {
-      await bridgeUpdateItem(collection, editing.rowKey, {
+      // Mutation response already includes sync setFields automations — use it as
+      // source of truth so a follow-up list GET cannot show pre-automation values.
+      const saved = await bridgeUpdateItem(collection, editing.rowKey, {
         [editing.field]: serialized,
       })
 
       const refreshMode = props.inlineEditRefresh ?? 'off'
       if (refreshMode === 'row' || refreshMode === 'fields') {
-        const refreshed = await refreshInlineEditedRow(
+        const fetched = await fetchInlineEditedRowSnapshot(
           editing.rowKey,
           refreshMode,
           props.inlineEditRefreshFields ?? [],
           editing.field,
         )
+        const withServer = overlayInlineRowFromServerRecord(
+          fetched
+            ? { ...(findInlineRow(editing.rowKey) ?? {}), ...fetched }
+            : findInlineRow(editing.rowKey),
+          saved,
+        )
+        const patched = withServer
+          ? replaceInlineRow(editing.rowKey, withServer)
+          : null
         cancelInlineEdit()
-        if (refreshed) emit('record-updated', refreshed)
+        if (patched) emit('record-updated', patched)
         return
       }
 
@@ -1414,7 +1425,60 @@ function replaceInlineRow(
   return patchedRow
 }
 
-async function refreshInlineEditedRow(
+/**
+ * Merge the updateRecord payload (incl. automation setFields) onto a list row.
+ * M2O columns become `{ id, label }` cells so display picks up the new FK even
+ * when a concurrent list refetch still had the previous related id.
+ */
+function overlayInlineRowFromServerRecord(
+  row: Record<string, unknown> | null | undefined,
+  saved: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (!saved || typeof saved !== 'object') return row ?? null
+  const next: Record<string, unknown> = { ...(row ?? {}) }
+
+  for (const column of localColumns.value) {
+    if (!column.field || column.autoRecordId) continue
+    if (!Object.prototype.hasOwnProperty.call(saved, column.field)) continue
+    const serverValue = saved[column.field]
+    const relatedCollection = column.relatedCollection?.trim() || ''
+    if (relatedCollection) {
+      const serverId = m2oId(serverValue)
+      if (serverId === null) {
+        next[column.field] = null
+        continue
+      }
+      const currentId = m2oId(next[column.field])
+      if (currentId != null && String(currentId) === String(serverId)) {
+        continue
+      }
+      next[column.field] = {
+        __crmValueType: 'm2o',
+        id: serverId,
+        label: String(serverId),
+        relatedCollection,
+      } satisfies M2OCellValue
+      continue
+    }
+    next[column.field] = serverValue
+  }
+
+  // Scalars present on the mutation but not as visible columns (e.g. is_active
+  // when hidden) still matter for subsequent edits / filters.
+  for (const [key, value] of Object.entries(saved)) {
+    if (!key || key.startsWith('__')) continue
+    if (Object.prototype.hasOwnProperty.call(next, key)) continue
+    next[key] = value
+  }
+
+  return next
+}
+
+/**
+ * Re-read the edited row for list display (M2O labels, formulas). Does not
+ * mutate props.rows — caller merges with the updateRecord payload first.
+ */
+async function fetchInlineEditedRowSnapshot(
   rowKey: string,
   mode: 'row' | 'fields',
   refreshFields: string[],
@@ -1449,16 +1513,12 @@ async function refreshInlineEditedRow(
     const fetched = runtime.rows[0]
     if (!fetched) return null
 
-    if (mode === 'row') {
-      return replaceInlineRow(rowKey, fetched)
-    }
+    if (mode === 'row') return fetched
 
     const fields = refreshFields
       .map((field) => field.trim())
       .filter(Boolean)
-    if (fields.length === 0) {
-      return replaceInlineRow(rowKey, fetched)
-    }
+    if (fields.length === 0) return fetched
 
     const patch: Record<string, unknown> = {}
     for (const field of fields) {
@@ -1470,7 +1530,7 @@ async function refreshInlineEditedRow(
     if (Object.prototype.hasOwnProperty.call(fetched, editedField)) {
       patch[editedField] = fetched[editedField]
     }
-    return replaceInlineRow(rowKey, patch)
+    return patch
   } catch {
     return null
   }

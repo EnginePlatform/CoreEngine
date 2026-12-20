@@ -113,13 +113,16 @@ export function isRegionlessFullProfileEntity(apiName: string): boolean {
   )
 }
 
-/** True when system `region_id` must not be seeded for this object. */
+/**
+ * True when system `location_id` must not be seeded for this object.
+ * Only hardcoded document catalogs omit the field — Share between locations
+ * keeps `location_id` for stamp/display while skipping visibility ACL.
+ */
 export function shouldOmitLocationSystemField(
   apiName: string,
-  backendConfig?: Record<string, unknown> | null,
+  _backendConfig?: Record<string, unknown> | null,
 ): boolean {
-  if (isRegionlessFullProfileEntity(apiName)) return true
-  return readShareAcrossLocations(backendConfig ?? {})
+  return isRegionlessFullProfileEntity(apiName)
 }
 
 const SYSTEM_FIELDS: SystemFieldSeed[] = [
@@ -705,12 +708,13 @@ export async function backfillNullLocationIdsForEntity(
  * Ensure system Location lookup (`location_id` → `location`) exists on every
  * full-profile object.
  * Idempotent: skips always-shared catalogs (`profile`, `doc_*`) and junctions
- * (no `user_created`). Objects that had Share between locations on get the
- * flag cleared so the Location field can be restored.
+ * (no `user_created`). Preserves Share between locations; Share On still keeps
+ * the Location field (ACL off, stamp/display on).
  */
 export async function ensureLocationLookupFieldsForAllEntities(): Promise<{
   ensured: string[]
   skipped: string[]
+  /** @deprecated Always empty — Share no longer cleared to restore Location. */
   shareCleared: string[]
 }> {
   const rows = await query<{
@@ -745,25 +749,8 @@ export async function ensureLocationLookupFieldsForAllEntities(): Promise<{
     }
 
     const backendConfig = asObject(row.backend_config)
-    if (readShareAcrossLocations(backendConfig)) {
-      await query(
-        `UPDATE public.entities
-         SET backend_config = (
-               COALESCE(backend_config, '{}'::jsonb)
-               - 'shareAcrossLocations'
-               - 'shareAcrossRegions'
-               - 'share_across_regions'
-               - 'sharedAcrossRegions'
-             ) || '{"shareAcrossLocations": false}'::jsonb,
-             sync_version = sync_version + 1,
-             updated_at = now()
-         WHERE id = $1::uuid`,
-        [row.id],
-      )
-      shareCleared.push(apiName)
-    }
-
-    await syncEntityLocationFieldForShareFlag(apiName, false)
+    const shareAcrossLocations = readShareAcrossLocations(backendConfig)
+    await syncEntityLocationFieldForShareFlag(apiName, shareAcrossLocations)
     ensured.push(apiName)
   }
 
@@ -771,9 +758,10 @@ export async function ensureLocationLookupFieldsForAllEntities(): Promise<{
 }
 
 /**
- * Align system `region_id` with Setup → Share between regions.
+ * Align system `location_id` with Setup → Share between locations.
  * Does not DROP the physical column (data safety); unique indexes are rebuilt.
- * Turning share off re-seeds the field and backfills NULL region_id → Default.
+ * Share On/Off both ensure the Location field exists. Turning Share Off
+ * backfills NULL location_id → Default so scoped users keep visibility.
  */
 export async function syncEntityLocationFieldForShareFlag(
   entityApiName: string,
@@ -786,7 +774,7 @@ export async function syncEntityLocationFieldForShareFlag(
 
   if (isRegionlessFullProfileEntity(apiName) && !shareAcrossLocations) {
     throw new Error(
-      `Object "${apiName}" is always shared across regions (no region_id)`,
+      `Object "${apiName}" is always shared across locations (no location_id)`,
     )
   }
 
@@ -800,10 +788,7 @@ export async function syncEntityLocationFieldForShareFlag(
   const entity = rows[0]
   if (!entity) throw new Error(`Entity not found: ${apiName}`)
 
-  const omitRegion =
-    shareAcrossLocations || isRegionlessFullProfileEntity(apiName)
-
-  if (omitRegion) {
+  if (isRegionlessFullProfileEntity(apiName)) {
     await query(
       `DELETE FROM public.fields
        WHERE entity_id = $1::uuid AND api_name = 'location_id'`,
@@ -842,9 +827,11 @@ export async function syncEntityLocationFieldForShareFlag(
       includeBackfill: false,
     })
     if (ddl.length) await applyDdlActions(ddl)
-    // Rows created while shared have NULL region_id — stamp Default so scoped
-    // users can see them again (mirrors upgrade migrate 202611300006).
-    await backfillNullLocationIdsForEntity(apiName, entity.backend_config)
+    // When turning Share Off, rows with NULL location_id would vanish for
+    // scoped users — stamp Default (mirrors upgrade migrate 202611300006).
+    if (!shareAcrossLocations) {
+      await backfillNullLocationIdsForEntity(apiName, entity.backend_config)
+    }
   }
 
   const unique = await planUniqueIndexActions(apiName)

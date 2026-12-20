@@ -1,5 +1,6 @@
 import type { FieldDefinition } from '@/interfaces'
 import type { TreeNode } from 'openvue/treenode'
+import { isRequestOnlySystemFieldName } from '@/core/layoutFieldRules'
 import { humanizeFieldName } from '@/modules/entities/utils/recordDisplay'
 
 export interface FieldOption {
@@ -216,6 +217,55 @@ export function filterFieldTreeNodes(
     }
 
     return []
+  })
+}
+
+function treeNodeLeafFieldName(node: FieldTreeNode): string {
+  const path = String(node.data?.value ?? node.key ?? '')
+  const parts = path.split('.').filter(Boolean)
+  return parts[parts.length - 1] ?? path
+}
+
+/**
+ * Hide platform system fields (except Name) unless `showSystemFields` is on.
+ * Matching Quick Find still surfaces a hidden system field (same as Setup Fields).
+ */
+export function filterRequestOnlySystemFieldTreeNodes(
+  nodes: FieldTreeNode[],
+  options: { showSystemFields: boolean; searchQuery?: string },
+): FieldTreeNode[] {
+  if (options.showSystemFields) return nodes
+
+  const query = String(options.searchQuery ?? '').trim().toLowerCase()
+
+  return nodes.flatMap((node): FieldTreeNode[] => {
+    const label = String(node.label ?? '').toLowerCase()
+    const key = String(node.key ?? '').toLowerCase()
+    const matchesSearch =
+      Boolean(query) && (label.includes(query) || key.includes(query))
+    const isRequestOnly = isRequestOnlySystemFieldName(treeNodeLeafFieldName(node))
+
+    // Hide the whole system-field branch unless toggled on or Quick Find matches.
+    if (isRequestOnly && !matchesSearch) {
+      return []
+    }
+
+    const filteredChildren = node.children
+      ? filterRequestOnlySystemFieldTreeNodes(node.children, options)
+      : []
+
+    if (filteredChildren.length > 0) {
+      return [{ ...node, children: filteredChildren, leaf: false }]
+    }
+
+    return [
+      {
+        key: node.key,
+        label: node.label,
+        data: node.data,
+        leaf: true,
+      },
+    ]
   })
 }
 

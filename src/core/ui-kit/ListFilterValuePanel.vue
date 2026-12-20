@@ -8,7 +8,11 @@ export default {
 import { computed, reactive, ref, watch } from 'vue'
 import {
   listFilterableFields,
+  listRelatedListFilterableFields,
+  resolveListFilterConditionLabel,
+  type FilterableField,
   type ListFilterCondition,
+  type ListFilterRelatedListRef,
 } from '@/modules/config/services/listFilterSettings'
 import {
   fetchFieldRuntimeMetadata,
@@ -20,10 +24,15 @@ import {
   filterOperatorLabel,
   filterConditionComponentProps,
   isAutoCompleteFilterComponent,
+  isEmptyFilterValue,
   isSelectFilterComponent,
   resolveFilterConditionValue,
   resolveFilterValueComponent,
 } from '@/core/listFilterUtils'
+import {
+  resolveRelatedListCascadeAllowedIds,
+  sameRelatedListScope,
+} from '@/core/relatedListCascade'
 import { resolvePrimeVueComponent } from '@/core/primevue'
 import { useTranslation } from '@/core/translation'
 import type { PrimeVueComponentType } from '@/interfaces'
@@ -38,6 +47,8 @@ interface ValueConditionDraft extends ListFilterCondition {
   type: string
   component: PrimeVueComponentType
   relatedCollection?: string
+  relatedList?: ListFilterRelatedListRef
+  schemaCollection?: string
 }
 
 const props = defineProps<{
@@ -60,15 +71,31 @@ const autoCompleteSelections = reactive<Record<string, SelectOption | null>>({})
 const autoCompleteTemplates = reactive<Record<string, string | undefined>>({})
 const fieldMetaByName = ref<Map<string, ValueConditionDraft>>(new Map())
 
+function conditionMetaKey(condition: {
+  id?: string
+  field: string
+  relatedList?: ListFilterRelatedListRef
+}): string {
+  if (condition.relatedList?.collection) {
+    return `${condition.relatedList.collection}:${condition.relatedList.parentField}:${condition.field}`
+  }
+  return condition.field
+}
+
 const displayConditions = computed<ValueConditionDraft[]>(() =>
   props.conditions.map((condition) => {
-    const meta = fieldMetaByName.value.get(condition.field)
+    const meta = fieldMetaByName.value.get(conditionMetaKey(condition))
+    const label = resolveListFilterConditionLabel(
+      condition,
+      meta?.label ?? condition.field,
+    )
     return {
       ...condition,
-      label: meta?.label ?? condition.field,
-      type: meta?.type ?? 'string',
+      label,
+      type: meta?.type ?? condition.type ?? 'string',
       component: meta?.component ?? 'InputText',
       relatedCollection: meta?.relatedCollection,
+      schemaCollection: meta?.schemaCollection,
       value: resolveFilterConditionValue(
         modelValue.value,
         condition.id,
@@ -104,13 +131,45 @@ async function loadFieldMetadata(
 ): Promise<void> {
   loading.value = true
   try {
-    const fields = await listFilterableFields(collection)
-    const needed = new Set(conditions.map((condition) => condition.field))
+    const parentFields = await listFilterableFields(collection)
     const nextMeta = new Map<string, ValueConditionDraft>()
 
-    for (const field of fields) {
-      if (!needed.has(field.field)) continue
-      nextMeta.set(field.field, {
+    const relatedRefs = new Map<string, ListFilterRelatedListRef>()
+    for (const condition of conditions) {
+      const related = condition.relatedList
+      if (!related?.collection || !related.parentField) continue
+      const key = `${related.collection}|${related.parentField}`
+      if (!relatedRefs.has(key)) relatedRefs.set(key, related)
+    }
+
+    const relatedFieldsByKey = new Map<string, FilterableField[]>()
+    await Promise.all(
+      [...relatedRefs.entries()].map(async ([key, related]) => {
+        try {
+          relatedFieldsByKey.set(
+            key,
+            await listRelatedListFilterableFields(related.collection, related),
+          )
+        } catch {
+          relatedFieldsByKey.set(key, [])
+        }
+      }),
+    )
+
+    for (const condition of conditions) {
+      const metaKey = conditionMetaKey(condition)
+      let field: FilterableField | undefined
+      if (condition.relatedList?.collection) {
+        const relatedKey = `${condition.relatedList.collection}|${condition.relatedList.parentField}`
+        field = relatedFieldsByKey
+          .get(relatedKey)
+          ?.find((item) => item.field === condition.field)
+      } else {
+        field = parentFields.find((item) => item.field === condition.field)
+      }
+      if (!field) continue
+
+      nextMeta.set(metaKey, {
         id: '',
         field: field.field,
         operator: '_eq',
@@ -119,17 +178,28 @@ async function loadFieldMetadata(
         type: field.type,
         component: field.component,
         relatedCollection: field.relatedCollection,
+        schemaCollection: field.schemaCollection,
+        relatedList: condition.relatedList,
       })
+
+      const owningCollection =
+        field.schemaCollection?.trim()
+        || condition.relatedList?.collection?.trim()
+        || collection
+      let metadataField = field.field
+      if (field.field.includes('.') && field.schemaCollection) {
+        metadataField = field.field.slice(field.field.indexOf('.') + 1)
+      }
       try {
         const metadata = await fetchFieldRuntimeMetadata(
-          collection,
-          field.field,
+          owningCollection,
+          metadataField,
           field.component,
         )
-        runtimeFieldProps[field.field] = metadata.props
-        autoCompleteTemplates[field.field] = metadata.template
+        runtimeFieldProps[metaKey] = metadata.props
+        autoCompleteTemplates[metaKey] = metadata.template
       } catch {
-        runtimeFieldProps[field.field] = {}
+        runtimeFieldProps[metaKey] = {}
       }
     }
 
@@ -149,7 +219,7 @@ function coerceEmptySelectValues(): void {
   const next = { ...modelValue.value }
 
   for (const condition of props.conditions) {
-    const meta = fieldMetaByName.value.get(condition.field)
+    const meta = fieldMetaByName.value.get(conditionMetaKey(condition))
     if (!meta) continue
     if (
       !isSelectFilterComponent(meta.component) &&
@@ -183,6 +253,7 @@ function updateConditionValue(conditionId: string, value: unknown): void {
     [conditionId]: nextValue,
   }
   emit('values-change')
+  void clearInvalidCascadedValues(conditionId)
 }
 
 function isTextFilterComponent(condition: ValueConditionDraft): boolean {
@@ -199,10 +270,11 @@ function onNativeInput(conditionId: string, event: Event): void {
 }
 
 function conditionComponent(condition: ValueConditionDraft) {
+  const key = conditionMetaKey(condition)
   return resolvePrimeVueComponent(
     resolveFilterValueComponent(
       condition.component,
-      runtimeFieldProps[condition.field],
+      runtimeFieldProps[key],
     ),
   )
 }
@@ -210,8 +282,12 @@ function conditionComponent(condition: ValueConditionDraft) {
 function conditionComponentProps(
   condition: ValueConditionDraft,
 ): Record<string, unknown> {
+  const key = conditionMetaKey(condition)
   return {
-    ...filterConditionComponentProps(condition, runtimeFieldProps),
+    ...filterConditionComponentProps(
+      { field: key, component: condition.component },
+      runtimeFieldProps,
+    ),
     size: 'small',
     class: 'w-full min-w-0',
   }
@@ -254,6 +330,45 @@ function operatorKey(operator: string): string {
   return map[operator] ?? operator
 }
 
+function siblingCascadeConditions(
+  condition: ValueConditionDraft,
+): ListFilterCondition[] {
+  if (!condition.relatedList?.collection) return []
+  return displayConditions.value.filter(
+    (item) =>
+      item.id !== condition.id
+      && sameRelatedListScope(item.relatedList, condition.relatedList)
+      && item.field !== condition.field,
+  )
+}
+
+async function cascadeAllowedIdsFor(
+  condition: ValueConditionDraft,
+): Promise<Array<string | number> | null> {
+  const siblingCollection = condition.relatedList?.collection?.trim()
+  const targetField = condition.field?.trim().split('.')[0] ?? ''
+  if (!siblingCollection || !targetField || !condition.relatedCollection) {
+    return null
+  }
+
+  const siblings = siblingCascadeConditions(condition).map((item) => ({
+    field: item.field,
+    operator: item.operator,
+    type: item.type,
+    value: resolveFilterConditionValue(
+      modelValue.value,
+      item.id,
+      item.value,
+    ),
+  }))
+
+  return resolveRelatedListCascadeAllowedIds({
+    siblingCollection,
+    targetField,
+    siblingConditions: siblings,
+  })
+}
+
 async function searchAutoCompleteOptions(
   condition: ValueConditionDraft,
   event: { query?: string },
@@ -263,11 +378,25 @@ async function searchAutoCompleteOptions(
     return
   }
 
-  autoCompleteSuggestions[condition.id] = await searchRelatedCollectionOptions(
-    condition.relatedCollection,
-    event.query ?? '',
-    autoCompleteTemplates[condition.field],
-  )
+  try {
+    const allowedIds = await cascadeAllowedIdsFor(condition)
+    if (allowedIds && allowedIds.length === 0) {
+      autoCompleteSuggestions[condition.id] = []
+      return
+    }
+
+    autoCompleteSuggestions[condition.id] = await searchRelatedCollectionOptions(
+      condition.relatedCollection,
+      event.query ?? '',
+      autoCompleteTemplates[conditionMetaKey(condition)],
+      null,
+      allowedIds
+        ? { filter: { id: { _in: allowedIds } } }
+        : undefined,
+    )
+  } catch {
+    autoCompleteSuggestions[condition.id] = []
+  }
 }
 
 function updateAutoCompleteValue(
@@ -276,6 +405,47 @@ function updateAutoCompleteValue(
 ): void {
   autoCompleteSelections[condition.id] = value
   updateConditionValue(condition.id, value?.value ?? null)
+}
+
+/**
+ * When Equipment Set (or another sibling filter) changes, clear dependent
+ * AutoComplete values that are no longer in the allowed id set.
+ */
+async function clearInvalidCascadedValues(
+  changedConditionId?: string,
+): Promise<void> {
+  const targets = displayConditions.value.filter(
+    (condition) =>
+      isAutoCompleteCondition(condition)
+      && condition.relatedList?.collection
+      && condition.relatedCollection
+      && condition.id !== changedConditionId,
+  )
+
+  let changed = false
+  const next = { ...modelValue.value }
+
+  for (const condition of targets) {
+    const current = resolveFilterConditionValue(
+      next,
+      condition.id,
+      condition.value,
+    )
+    if (isEmptyFilterValue(current)) continue
+
+    const allowedIds = await cascadeAllowedIdsFor(condition)
+    if (allowedIds === null) continue
+    const allowed = new Set(allowedIds.map((id) => String(id)))
+    if (allowed.has(String(current))) continue
+
+    next[condition.id] = null
+    autoCompleteSelections[condition.id] = null
+    changed = true
+  }
+
+  if (!changed) return
+  modelValue.value = next
+  emit('values-change')
 }
 
 async function syncAutoCompleteSelections(
@@ -298,7 +468,7 @@ async function syncAutoCompleteSelections(
     const option = await fetchRelatedCollectionOptionById(
       condition.relatedCollection,
       value,
-      autoCompleteTemplates[condition.field],
+      autoCompleteTemplates[conditionMetaKey(condition)],
     )
     autoCompleteSelections[condition.id] = option
   }

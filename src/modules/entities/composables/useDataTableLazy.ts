@@ -226,6 +226,9 @@ export function useDataTableLazy(options: UseDataTableLazyOptions) {
 
   function updateRows(rows: Record<string, unknown>[]): void {
     if (!runtime.value) return
+    // Invalidate in-flight reload/loadMore so a stale list snapshot cannot
+    // overwrite an inline-edit / automation patch that just landed.
+    loadToken += 1
     const prevLen = runtime.value.rows.length
     const delta = rows.length - prevLen
     runtime.value = {
@@ -238,6 +241,7 @@ export function useDataTableLazy(options: UseDataTableLazyOptions) {
           ? runtime.value.totalCount
           : Math.max(0, runtime.value.totalCount + delta),
     }
+    clearLoadFlags()
   }
 
   function isStaleToken(token: number): boolean {

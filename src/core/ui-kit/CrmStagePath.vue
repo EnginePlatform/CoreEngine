@@ -24,9 +24,14 @@ const props = withDefaults(
     field: string
     steps: CrmStagePathStep[]
     modelValue?: unknown
-    /** Optional terminal/outcome picklist api name. */
+    /**
+     * Picklist that receives closed outcomes.
+     * Same as {@link field} for same-picklist terminal values;
+     * a different field for legacy two-picklist layouts.
+     */
     terminalField?: string | null
     terminalSteps?: CrmStagePathStep[]
+    /** Current value of {@link terminalField} (two-field mode only). */
     terminalValue?: unknown
     /** Terminal values styled as success; others are failure. */
     successTerminalValues?: string[]
@@ -53,32 +58,53 @@ const hasTerminalField = computed(
   () => Boolean(props.terminalField && props.terminalSteps.length > 0),
 )
 
+/** Closed outcomes write to the same picklist as open stages. */
+const sameFieldTerminal = computed(
+  () =>
+    Boolean(
+      props.terminalField
+      && props.field
+      && props.terminalField === props.field,
+    ),
+)
+
 const currentIndex = computed(() => {
   const value = props.modelValue
   if (value === undefined || value === null || value === '') return -1
   return props.steps.findIndex((step) => String(step.value) === String(value))
 })
 
-const isClosed = computed(() => {
-  if (!hasTerminalField.value) return false
-  return props.terminalValue !== undefined
-    && props.terminalValue !== null
-    && props.terminalValue !== ''
+const activeClosedValue = computed(() => {
+  if (!hasTerminalField.value) return null
+  if (sameFieldTerminal.value) {
+    const value = props.modelValue
+    if (value === undefined || value === null || value === '') return null
+    const match = props.terminalSteps.some(
+      (step) => String(step.value) === String(value),
+    )
+    return match ? value : null
+  }
+  const value = props.terminalValue
+  if (value === undefined || value === null || value === '') return null
+  return value
 })
 
+const isClosed = computed(() => activeClosedValue.value !== null)
+
 const closedTerminalStep = computed((): CrmStagePathStep | null => {
-  if (!isClosed.value) return null
+  const value = activeClosedValue.value
+  if (value === null) return null
   return (
-    props.terminalSteps.find((step) => String(step.value) === String(props.terminalValue))
+    props.terminalSteps.find((step) => String(step.value) === String(value))
     ?? {
-      label: String(props.terminalValue),
-      value: props.terminalValue as string | number | boolean,
+      label: String(value),
+      value: value as string | number | boolean,
     }
   )
 })
 
 const closedTerminalKind = computed((): 'success' | 'failure' => {
-  const value = String(props.terminalValue ?? '')
+  const value = String(activeClosedValue.value ?? '')
   return props.successTerminalValues.some((item) => String(item) === value)
     ? 'success'
     : 'failure'
@@ -93,7 +119,7 @@ const canMarkCompleteAdvance = computed(() => {
   return idx < props.steps.length - 1
 })
 
-/** Closed Status is available from any open stage when a terminal field is configured. */
+/** Closed Status is available from any open stage when terminal steps are configured. */
 const canOpenTerminalMenu = computed(() => {
   if (props.disabled || props.saving || !hasTerminalField.value) return false
   return true
@@ -120,6 +146,8 @@ const terminalMenuItems = computed((): MenuItem[] =>
 
 function stepState(index: number): 'completed' | 'current' | 'upcoming' {
   if (isClosed.value) {
+    // Same-field close replaces the stage value, so treat the whole open path as done.
+    if (sameFieldTerminal.value) return 'completed'
     return index <= Math.max(currentIndex.value, 0) ? 'completed' : 'upcoming'
   }
   const current = currentIndex.value
@@ -140,7 +168,13 @@ function selectStep(step: CrmStagePathStep): void {
   if (String(props.modelValue) !== String(step.value)) {
     updates[props.field] = step.value
   }
-  if (hasTerminalField.value && props.terminalField && isClosed.value) {
+  // Two-field mode: reopening a stage clears the separate outcome.
+  if (
+    hasTerminalField.value
+    && props.terminalField
+    && !sameFieldTerminal.value
+    && isClosed.value
+  ) {
     updates[props.terminalField] = null
   }
   if (Object.keys(updates).length === 0) return
@@ -149,6 +183,11 @@ function selectStep(step: CrmStagePathStep): void {
 
 function selectTerminal(step: CrmStagePathStep): void {
   if (props.disabled || props.saving || !props.terminalField) return
+  if (sameFieldTerminal.value) {
+    if (String(props.modelValue) === String(step.value)) return
+    emitUpdates({ [props.field]: step.value })
+    return
+  }
   if (String(props.terminalValue) === String(step.value)) return
   emitUpdates({ [props.terminalField]: step.value })
 }

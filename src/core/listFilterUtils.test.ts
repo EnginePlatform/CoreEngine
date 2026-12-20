@@ -5,8 +5,14 @@ import {
   filterConditionComponentProps,
   isApplicableFilterCondition,
   isEmptyFilterValue,
+  nestRelationFilter,
   normalizeConditionValue,
 } from '@/core/listFilterUtils'
+import {
+  RELATED_LIST_FILTER_KEY,
+  normalizeListFilterCondition,
+  resolveListFilterConditionLabel,
+} from '@/modules/config/services/listFilterSettings'
 
 describe('boolean list filters', () => {
   it('treats false as a real filter value', () => {
@@ -73,5 +79,160 @@ describe('boolean list filters', () => {
     )
     expect(props.binary).toBe(true)
     expect(props.fluid).toBeUndefined()
+  })
+})
+
+describe('related-list list filters', () => {
+  it('nests dotted field paths for related-list child filters', () => {
+    expect(nestRelationFilter('equipment_test.name', { _eq: 'X' })).toEqual({
+      equipment_test: { name: { _eq: 'X' } },
+    })
+  })
+
+  it('emits _related_list EXISTS wrapper for reverse child conditions', () => {
+    expect(
+      buildListFilter(
+        [
+          {
+            field: 'status',
+            operator: '_eq',
+            value: 'open',
+            type: 'string',
+            relatedList: {
+              collection: 'delivery_item',
+              parentField: 'item',
+              bindingKey: 'delivery_item',
+              label: 'Delivery Item',
+              linkKind: 'reverse',
+            },
+          },
+        ],
+        'and',
+      ),
+    ).toEqual({
+      [RELATED_LIST_FILTER_KEY]: {
+        collection: 'delivery_item',
+        parentField: 'item',
+        linkKind: 'reverse',
+        bindingKey: 'delivery_item',
+        filter: { status: { _eq: 'open' } },
+      },
+    })
+  })
+
+  it('emits shared-hub _related_list for sibling via Test', () => {
+    expect(
+      buildListFilter(
+        [
+          {
+            field: 'equipment_set',
+            operator: '_eq',
+            value: 'set-1',
+            type: 'uuid',
+            relatedList: {
+              collection: 'equipment_test',
+              parentField: 'test_id',
+              relatedField: 'test',
+              linkKind: 'shared',
+              hubCollection: 'test',
+              label: 'Equipment Test (via Test)',
+            },
+          },
+        ],
+        'and',
+      ),
+    ).toEqual({
+      [RELATED_LIST_FILTER_KEY]: {
+        collection: 'equipment_test',
+        parentField: 'test_id',
+        linkKind: 'shared',
+        relatedField: 'test',
+        hubCollection: 'test',
+        filter: { equipment_set: { _eq: 'set-1' } },
+      },
+    })
+  })
+
+  it('nests M2O attributes under shared related-list filter', () => {
+    expect(
+      buildListFilter(
+        [
+          {
+            field: 'equipment_set.name',
+            operator: '_contains',
+            value: 'ECG',
+            type: 'string',
+            relatedList: {
+              collection: 'equipment_test',
+              parentField: 'test_id',
+              relatedField: 'test',
+              linkKind: 'shared',
+            },
+          },
+        ],
+        'and',
+      ),
+    ).toEqual({
+      [RELATED_LIST_FILTER_KEY]: {
+        collection: 'equipment_test',
+        parentField: 'test_id',
+        linkKind: 'shared',
+        relatedField: 'test',
+        filter: { equipment_set: { name: { _contains: 'ECG' } } },
+      },
+    })
+  })
+})
+
+describe('list filter condition labels', () => {
+  it('uses a custom label when set', () => {
+    expect(
+      resolveListFilterConditionLabel(
+        {
+          field: 'equipment_set',
+          label: '  First test  ',
+          relatedList: {
+            collection: 'equipment_test',
+            parentField: 'test_id',
+            label: 'Equipment Test (via Test)',
+          },
+        },
+        'Equipment Set',
+      ),
+    ).toBe('First test')
+  })
+
+  it('falls back to the related-list field name', () => {
+    expect(
+      resolveListFilterConditionLabel(
+        {
+          field: 'equipment_set',
+          relatedList: {
+            collection: 'equipment_test',
+            parentField: 'test_id',
+            label: 'Equipment Test (via Test)',
+          },
+        },
+        'Equipment Set',
+      ),
+    ).toBe('Equipment Test (via Test) / Equipment Set')
+  })
+
+  it('persists a trimmed custom label on the saved condition', () => {
+    expect(
+      normalizeListFilterCondition({
+        id: 'flt_1',
+        field: 'equipment_set',
+        operator: '_eq',
+        value: null,
+        label: '  Analyzer  ',
+      }),
+    ).toEqual({
+      id: 'flt_1',
+      field: 'equipment_set',
+      operator: '_eq',
+      value: null,
+      label: 'Analyzer',
+    })
   })
 })

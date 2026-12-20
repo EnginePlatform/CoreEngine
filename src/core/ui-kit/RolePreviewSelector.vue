@@ -9,6 +9,7 @@ import { computed, onMounted, ref } from 'vue'
 import { currentUser } from '@/core/currentUser'
 import { clearEntityPermissionsCache } from '@/core/entityPermissions'
 import { clearLayoutSettingsGraphQlCache } from '@/core/graphql/layoutSettingsApi'
+import { clearMetadataCache } from '@/modules/entities/services/collectionSchema'
 import {
   ACTUAL_ROLE_SELECT_VALUE,
   clearRolePreviewOverride,
@@ -117,13 +118,18 @@ function handleRolePreviewChange(value: string): void {
     clearRolePreviewOverride()
   } else if (value === DEFAULT_ROLE_SELECT_VALUE) {
     setRolePreviewOverride(null)
+    // Popover unmounts this selector on reload until opened — persist label now.
+    setRolePreviewDisplayLabel(defaultRoleLabel.value)
   } else {
     setRolePreviewOverride(value)
+    const matched = roleOptions.value.find((option) => option.value === value)
+    setRolePreviewDisplayLabel(matched?.label ?? value)
   }
 
-  // Drop any in-memory admin-full matrix / layout snapshot before reload.
+  // Drop any in-memory admin-full matrix / layout / registry snapshot before reload.
   clearEntityPermissionsCache()
   clearLayoutSettingsGraphQlCache()
+  clearMetadataCache()
   window.location.reload()
 }
 </script>

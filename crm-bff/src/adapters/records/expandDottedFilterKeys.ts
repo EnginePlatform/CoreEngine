@@ -8,7 +8,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-const LOGICAL_OPS = new Set(['_and', '_or', '_not', '_some', '_none'])
+const LOGICAL_OPS = new Set([
+  '_and',
+  '_or',
+  '_not',
+  '_some',
+  '_none',
+  '_related_list',
+])
 
 /** Comparison ops only (`_eq`, `_gt`, …) — not logical wrappers that nest filters. */
 function isComparisonObject(value: unknown): boolean {
@@ -42,8 +49,21 @@ export function expandDottedFilterKeys(filter: unknown): unknown {
         : value
       continue
     }
-    if (key === '_not' || key === '_some' || key === '_none') {
-      out[key] = expandDottedFilterKeys(value)
+    if (
+      key === '_not' ||
+      key === '_some' ||
+      key === '_none' ||
+      key === '_related_list'
+    ) {
+      if (key === '_related_list' && isPlainObject(value)) {
+        const related = { ...value }
+        if ('filter' in related) {
+          related.filter = expandDottedFilterKeys(related.filter)
+        }
+        out[key] = related
+      } else {
+        out[key] = expandDottedFilterKeys(value)
+      }
       continue
     }
     if (key.includes('.')) {

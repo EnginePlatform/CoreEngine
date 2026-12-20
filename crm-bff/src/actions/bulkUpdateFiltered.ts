@@ -6,6 +6,8 @@ import {
   evaluateBulkUpdateFormula,
 } from './bulkUpdateRelated.js'
 
+export type BulkUpdateFilteredValueMode = 'formula' | 'constant'
+
 export interface BulkUpdateFilteredInput {
   collection: string
   /** GraphQL-style filter; used when recordIds is empty. */
@@ -13,9 +15,15 @@ export interface BulkUpdateFilteredInput {
   /** Explicit ids (visible scope); takes precedence over filter when non-empty. */
   recordIds?: string[] | null
   targetField: string
-  sourcePath: string
+  /** Required for formula mode; ignored for constant. */
+  sourcePath?: string | null
   formula?: string | null
-  multiplier: number
+  /** Required for formula mode; ignored for constant. */
+  multiplier?: number | null
+  /** `formula` (default) or `constant`. */
+  valueMode?: BulkUpdateFilteredValueMode | string | null
+  /** Fixed patch value when valueMode is constant (`$NULL` clears). */
+  constantValue?: string | null
   actorUserId?: string | null
   /** Verified caller — field security on list + writes. */
   access: RecordAccess
@@ -58,17 +66,37 @@ function asFiniteNumber(value: unknown): number | null {
   return null
 }
 
+export function normalizeBulkUpdateValueMode(
+  raw: unknown,
+): BulkUpdateFilteredValueMode {
+  return String(raw ?? '').trim().toLowerCase() === 'constant'
+    ? 'constant'
+    : 'formula'
+}
+
+/**
+ * Resolve a constant bulk-update value. `$NULL` / `{{$NULL}}` → null.
+ */
+export function resolveBulkConstantValue(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    throw new BulkUpdateRelatedError(400, 'constantValue is required')
+  }
+  if (trimmed === '$NULL' || trimmed === '{{$NULL}}') return null
+  return trimmed
+}
+
 /**
  * Patch rows in `collection` matching filter or explicit ids:
- * targetField = evaluate(formula, sourcePath, prompt).
+ * - formula: targetField = evaluate(formula, sourcePath, prompt)
+ * - constant: targetField = constantValue (or null for $NULL)
  */
 export async function bulkUpdateFilteredFromAction(
   input: BulkUpdateFilteredInput,
 ): Promise<BulkUpdateFilteredResult> {
   const collection = input.collection.trim()
   const targetField = input.targetField.trim()
-  const sourcePath = input.sourcePath.trim()
-  const multiplier = input.multiplier
+  const valueMode = normalizeBulkUpdateValueMode(input.valueMode)
   const maxRecords =
     typeof input.maxRecords === 'number' && input.maxRecords > 0
       ? Math.min(Math.floor(input.maxRecords), 10_000)
@@ -77,23 +105,80 @@ export async function bulkUpdateFilteredFromAction(
   if (!collection) {
     throw new BulkUpdateRelatedError(400, 'collection is required')
   }
-  if (!targetField || !sourcePath) {
-    throw new BulkUpdateRelatedError(400, 'targetField and sourcePath are required')
-  }
-  if (!Number.isFinite(multiplier)) {
-    throw new BulkUpdateRelatedError(400, 'multiplier must be a finite number')
+  if (!targetField) {
+    throw new BulkUpdateRelatedError(400, 'targetField is required')
   }
   if (!input.access) {
     throw new BulkUpdateRelatedError(400, 'access is required')
   }
   const access = input.access
 
-  const formula = input.formula?.trim() || '{{source}} * {{prompt}}'
-  evaluateBulkUpdateFormula(formula, 1, 1)
-
   const recordIds = (input.recordIds ?? [])
     .map((id) => String(id ?? '').trim())
     .filter(Boolean)
+
+  if (valueMode === 'constant') {
+    const nextValue = resolveBulkConstantValue(String(input.constantValue ?? ''))
+    const fields = Array.from(new Set(['id', targetField].filter(Boolean)))
+
+    let nodes: Record<string, unknown>[] = []
+    if (recordIds.length > 0) {
+      const limited = recordIds.slice(0, maxRecords)
+      const result = await findManyRecords(collection, {
+        filter: { id: { _in: limited } },
+        fields,
+        limit: -1,
+        access,
+      })
+      nodes = result.nodes
+    } else {
+      const filter =
+        input.filter && typeof input.filter === 'object' && !Array.isArray(input.filter)
+          ? input.filter
+          : undefined
+      const result = await findManyRecords(collection, {
+        filter,
+        fields,
+        limit: maxRecords,
+        access,
+      })
+      nodes = result.nodes
+    }
+
+    let updatedCount = 0
+    let skippedCount = 0
+
+    for (const row of nodes) {
+      const id = row.id == null ? '' : String(row.id)
+      if (!id) {
+        skippedCount += 1
+        continue
+      }
+
+      await updateRecord(
+        collection,
+        id,
+        { [targetField]: nextValue },
+        ['id', targetField],
+        { actorUserId: input.actorUserId ?? null, access },
+      )
+      updatedCount += 1
+    }
+
+    return { createdCount: 0, updatedCount, skippedCount }
+  }
+
+  const sourcePath = String(input.sourcePath ?? '').trim()
+  const multiplier = input.multiplier
+  if (!sourcePath) {
+    throw new BulkUpdateRelatedError(400, 'targetField and sourcePath are required')
+  }
+  if (typeof multiplier !== 'number' || !Number.isFinite(multiplier)) {
+    throw new BulkUpdateRelatedError(400, 'multiplier must be a finite number')
+  }
+
+  const formula = input.formula?.trim() || '{{source}} * {{prompt}}'
+  evaluateBulkUpdateFormula(formula, 1, 1)
 
   const sourceRoot = sourcePath.split('.')[0]?.trim() || sourcePath
   const fields = Array.from(

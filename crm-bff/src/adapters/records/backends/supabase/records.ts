@@ -12,7 +12,10 @@ import {
 import { formatAppointmentTimeOrderError } from '../../../../computed/assertAppointmentTimeOrder.js'
 import { formatUniqueViolationError } from '../../../../schema/uniqueGroups.js'
 import { filterM2OSearchLabelFields } from '../../m2oSearchAccess.js'
-import { loadM2ORelations } from '../../relations.js'
+import { loadM2ORelations, loadReverseM2OChildren } from '../../relations.js'
+
+/** Reserved filter key: parent rows with matching related-list (child) EXISTS. */
+const RELATED_LIST_FILTER_KEY = '_related_list'
 import type { MeUser } from '../../../usersAdapter.js'
 import type { RecordsListParams, RecordsListResult } from '../../types.js'
 import {
@@ -268,6 +271,24 @@ async function compileFilter(
       continue
     }
 
+    if (
+      key === RELATED_LIST_FILTER_KEY &&
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      consume(
+        await compileRelatedListFilter(
+          collection,
+          relation,
+          value as Record<string, unknown>,
+          index,
+          me,
+        ),
+      )
+      continue
+    }
+
     if (key.includes('.')) {
       const [root, ...rest] = key.split('.').map((part) => part.trim()).filter(Boolean)
       if (root && rest.length) {
@@ -334,6 +355,110 @@ async function compileFilter(
 
   if (!parts.length) return null
   return { sql: parts.join(' AND '), params }
+}
+
+/**
+ * Compile `{ _related_list: { collection, parentField, filter, … } }` as EXISTS.
+ * - reverse: child FK = parent record_id
+ * - shared: sibling hub FK = parent hub FK (e.g. both point at Test)
+ */
+async function compileRelatedListFilter(
+  parentCollection: string,
+  parentRelation: CrmRecordRelation,
+  spec: Record<string, unknown>,
+  startIndex: number,
+  me?: MeUser | null,
+): Promise<SqlFragment | null> {
+  const childApi = typeof spec.collection === 'string' ? spec.collection.trim() : ''
+  const parentField =
+    typeof spec.parentField === 'string' ? spec.parentField.trim() : ''
+  const relatedField =
+    typeof spec.relatedField === 'string' ? spec.relatedField.trim() : ''
+  const linkKind =
+    spec.linkKind === 'shared' || relatedField ? 'shared' : 'reverse'
+  const nestedFilter = spec.filter
+  if (
+    !childApi ||
+    !parentField ||
+    !nestedFilter ||
+    typeof nestedFilter !== 'object' ||
+    Array.isArray(nestedFilter)
+  ) {
+    return null
+  }
+  if (linkKind === 'shared' && !relatedField) return null
+
+  if (linkKind === 'reverse') {
+    const reverseChildren = await loadReverseM2OChildren(parentCollection)
+    const matched = reverseChildren.find(
+      (child) =>
+        child.childEntityApiName === childApi &&
+        child.fkFieldApiName === parentField,
+    )
+    if (!matched) return null
+  } else {
+    // Shared hub: parent M2O field and sibling M2O field must exist.
+    const [parentM2O, siblingM2O] = await Promise.all([
+      loadM2ORelations(parentCollection),
+      loadM2ORelations(childApi),
+    ])
+    const parentLink = parentM2O.find(
+      (rel) => normalizeFieldKey(rel.fieldApiName) === normalizeFieldKey(parentField),
+    )
+    const siblingLink = siblingM2O.find(
+      (rel) => normalizeFieldKey(rel.fieldApiName) === normalizeFieldKey(relatedField),
+    )
+    if (!parentLink || !siblingLink) return null
+    if (
+      parentLink.relatedEntityApiName &&
+      siblingLink.relatedEntityApiName &&
+      parentLink.relatedEntityApiName !== siblingLink.relatedEntityApiName
+    ) {
+      return null
+    }
+  }
+
+  const childRelation = await resolveRecordRelation(childApi)
+  const alias = 'rl0'
+  const joinExpr =
+    linkKind === 'shared'
+      ? `(${aliasedParentFkExpr(childRelation, alias, relatedField)})::text = (${parentFkExpr(parentRelation, parentField)})::text`
+      : `(${aliasedParentFkExpr(childRelation, alias, parentField)})::text = record_id::text`
+  const entityFilter = childRelation.needsEntityFilter
+    ? ` AND ${alias}.entity_api_name = ${quoteLiteral(childApi)}`
+    : ''
+
+  const inner = await compileAliasedFilter(
+    childApi,
+    childRelation,
+    nestedFilter,
+    startIndex,
+    alias,
+    0,
+    me,
+  )
+  if (!inner) return null
+
+  const ownerPromoted = findPromotedField(childRelation, ROW_OWNER_FIELD)
+  const ownerColumnExpr = ownerPromoted
+    ? `${alias}.${quoteIdent(ownerPromoted.apiName)}`
+    : `${alias}.data->>${quoteLiteral(ROW_OWNER_FIELD)}`
+  const rlsFrag = await relatedOwnerSqlIfNeeded(
+    childApi,
+    me,
+    ownerColumnExpr,
+    startIndex + inner.params.length,
+    alias,
+  )
+  const rlsAnd = rlsFrag ? ` AND ${rlsFrag.sql}` : ''
+
+  return {
+    sql:
+      `EXISTS (SELECT 1 FROM ${childRelation.relationSql} ${alias} ` +
+      `WHERE ${joinExpr}${entityFilter} ` +
+      `AND (${inner.sql})${rlsAnd})`,
+    params: [...inner.params, ...(rlsFrag?.params ?? [])],
+  }
 }
 
 async function compileM2ORelationFilter(
@@ -1205,10 +1330,9 @@ export async function postgresFindMany(
     next,
   )
   const orderSql = order.sql
-  if (order.params.length) {
-    sqlParams.push(...order.params)
-    next += order.params.length
-  }
+  // Sort params belong only in the SELECT…ORDER BY query (M2O sort subqueries
+  // / related RLS). Do not append them before COUNT — WHERE has no $n for them.
+  const listParamIndex = next + order.params.length
 
   const countRows = await query<{ count: string }>(
     `SELECT count(*)::text AS count
@@ -1222,8 +1346,8 @@ export async function postgresFindMany(
      FROM ${relation.relationSql}
      WHERE ${whereSql}
      ORDER BY ${orderSql}
-     LIMIT $${next} OFFSET $${next + 1}`,
-    [...sqlParams, limit, offset],
+     LIMIT $${listParamIndex} OFFSET $${listParamIndex + 1}`,
+    [...sqlParams, ...order.params, limit, offset],
   )
 
   return {

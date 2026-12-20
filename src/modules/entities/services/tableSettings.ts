@@ -249,6 +249,8 @@ export function normalizeListViewActions(
 
       if (action.behavior === 'bulkUpdate') {
         const bulk = action.bulkUpdate
+        const valueMode =
+          bulk?.valueMode === 'constant' ? 'constant' : 'formula'
         return {
           id,
           label,
@@ -256,6 +258,11 @@ export function normalizeListViewActions(
           bulkUpdate: {
             targetField:
               typeof bulk?.targetField === 'string' ? bulk.targetField.trim() : '',
+            valueMode,
+            constantValue:
+              typeof bulk?.constantValue === 'string'
+                ? bulk.constantValue.trim()
+                : '',
             sourcePath:
               typeof bulk?.sourcePath === 'string' ? bulk.sourcePath.trim() : '',
             formula: normalizeListBulkFormula(bulk?.formula),
@@ -271,8 +278,35 @@ export function normalizeListViewActions(
         }
       }
 
+      if (action.behavior === 'flow') {
+        const flow = action.flow
+        const webhook =
+          typeof flow?.webhook === 'string' ? flow.webhook.trim() : ''
+        return {
+          id,
+          label,
+          behavior: 'flow',
+          flow: {
+            webhook,
+            method: 'POST',
+            confirmBeforeRun: flow?.confirmBeforeRun !== false,
+            successMessage:
+              typeof flow?.successMessage === 'string' && flow.successMessage.trim()
+                ? flow.successMessage.trim()
+                : 'Action completed.',
+            refreshListAfterRun: flow?.refreshListAfterRun !== false,
+            includeRecords: flow?.includeRecords === true,
+          },
+          recordScope,
+        }
+      }
+
       const templateId = action.document?.templateId?.trim() || null
       const viewMode = action.document?.viewMode === 'html' ? 'html' : 'pdf'
+      const uniqueByField =
+        typeof action.document?.uniqueByField === 'string'
+          ? action.document.uniqueByField.trim() || null
+          : null
       return {
         id,
         label,
@@ -281,6 +315,7 @@ export function normalizeListViewActions(
           templateId,
           viewMode,
           skipInteractiveFill: action.document?.skipInteractiveFill !== false,
+          ...(uniqueByField ? { uniqueByField } : {}),
         },
         recordScope,
       }

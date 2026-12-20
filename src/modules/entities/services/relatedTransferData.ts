@@ -5,6 +5,10 @@ import {
 } from '@/core/childLookupOptions'
 import { nestedDisplayFallbackRequestFields } from '@/core/dataTableFieldPath'
 import {
+  applyProfilePreviewToUserRecord,
+  getProfilePreviewOverride,
+} from '@/core/profilePreview'
+import {
   resolveRelatedTransferFilter,
   resolveRelatedTransferValue,
   SOURCE_NESTED_VALUES_KEY,
@@ -96,6 +100,36 @@ import {
   scalarId,
   shouldUseTemplateForRelatedLabel,
 } from '@/modules/entities/utils/recordDisplay'
+
+/**
+ * Admin Profile override is applied before enrich, but loading the users row
+ * via mergeParentRecord would restore the session user's real profile FK.
+ * Re-stamp the override so $parent.profile.* / M2M flatten use the chosen Profile.
+ */
+function reapplyUsersProfilePreview(
+  parentCollection: string,
+  parentRecord: Record<string, unknown>,
+): void {
+  const overrideId = getProfilePreviewOverride()
+  if (!overrideId) return
+  if (
+    !keysEqual(parentCollection, 'users') &&
+    !keysEqual(parentCollection, 'app_users')
+  ) {
+    return
+  }
+  // Already the override (scalar or hydrated related row) — keep nested M2M.
+  if (scalarId(parentRecord.profile) === overrideId) return
+  if (
+    parentRecord.profile &&
+    typeof parentRecord.profile === 'object' &&
+    scalarId((parentRecord.profile as Record<string, unknown>).id) === overrideId
+  ) {
+    return
+  }
+  const next = applyProfilePreviewToUserRecord(parentRecord)
+  parentRecord.profile = next.profile
+}
 
 /** Stashed on source rows before M2O display flattening erases nested group paths. */
 export const SOURCE_ITEM_GROUP_ID_KEY = '__crmSourceGroupId'
@@ -435,6 +469,7 @@ async function enrichParentRecordFromWildcard(
   if (!row) return
 
   mergeParentRecord(parentRecord, row)
+  reapplyUsersProfilePreview(parentCollection, parentRecord)
 }
 
 async function enrichParentRecordFromDirectFields(
@@ -475,6 +510,8 @@ async function enrichParentRecordFromDirectFields(
 
   mergeParentRecord(parentRecord, row)
   normalizeParentTokenPathsFromDirectRow(parentRecord, row, parentFields, nestedParentPaths)
+  // After normalize: stamp override so nested paths stay missing and reload from the chosen Profile.
+  reapplyUsersProfilePreview(parentCollection, parentRecord)
 }
 
 export async function enrichedParentRecordForLookup(
@@ -605,6 +642,9 @@ export async function enrichedParentRecordForLookup(
       }
     }
   }
+
+  // Ensure Profile override survives any users-row merge above before M2M flatten.
+  reapplyUsersProfilePreview(parentCollection, parentRecord)
 
   await flattenParentM2MTokensForFilter(
     parentRecord,
@@ -813,6 +853,29 @@ async function flattenParentM2MTokensForFilter(
           loose?.related_collection ??
           loose?.meta?.one_collection ??
           ''
+      }
+      if (!related) {
+        // FK table from field schema (when registry relation is missing).
+        const fields = await fieldsFor(collection)
+        const fieldDef = fields.find(
+          (field) =>
+            keysEqual(field.field, fieldName) ||
+            fieldKeysMatchLoose(field.field, fieldName),
+        )
+        const fkTable = fieldDef?.schema?.foreign_key_table
+        if (typeof fkTable === 'string' && fkTable.trim()) {
+          related = fkTable.trim()
+        }
+      }
+      if (!related) {
+        // Platform `users.profile` is a column without a registry M2O row.
+        // When the parent already holds a scalar FK, treat the field as the related collection.
+        const hopId =
+          scalarId(parentRecord[fieldName]) ??
+          scalarId(readPath(parentRecord, fieldName))
+        if (hopId !== null) {
+          related = fieldName
+        }
       }
       if (!related) break
       collection = await resolveCollectionKey(related)

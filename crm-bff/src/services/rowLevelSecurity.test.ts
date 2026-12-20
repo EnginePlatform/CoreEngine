@@ -63,6 +63,10 @@ import {
   ROW_LOCATION_FIELD,
   mergeLocationFilter,
   assertRecordLocation,
+  assertLocationAccessIfNeeded,
+  applyLocationFilterIfNeeded,
+  entityIsLocationScoped,
+  entitySharesAcrossLocations,
 } from './rowLevelSecurity.js'
 import { query } from '../db/pool.js'
 
@@ -85,6 +89,10 @@ vi.mock('../db/pool.js', () => ({
             rowLevelReadAlsoIf: ['to_user'],
             rowLevelReadAlsoIfSameRole: true,
           },
+        },
+        {
+          api_name: 'order',
+          backend_config: { shareAcrossLocations: true },
         },
       ]
     }
@@ -402,6 +410,50 @@ describe('region criteria', () => {
         'read',
       ),
     ).resolves.toBeUndefined()
+  })
+
+  it('Share On keeps location_id but skips visibility ACL for other-site rows', async () => {
+    clearRowLevelSecurityCache()
+    loadPromotedFields.mockResolvedValue([{ apiName: ROW_LOCATION_FIELD }])
+    resolveLocationScope.mockResolvedValue({
+      mode: 'scoped',
+      locationId: 'loc-como',
+    })
+    await expect(entitySharesAcrossLocations('order')).resolves.toBe(true)
+    await expect(entityIsLocationScoped('order')).resolves.toBe(false)
+    await expect(
+      assertLocationAccessIfNeeded(
+        'order',
+        { me: me({ id: 'u1', locationId: 'loc-como', adminAccess: true }) },
+        { location_id: 'loc-milan' },
+        'read',
+      ),
+    ).resolves.toBeUndefined()
+    await expect(
+      applyLocationFilterIfNeeded(
+        'order',
+        { me: me({ id: 'u1', locationId: 'loc-como' }) },
+        { name: { _eq: 'O-1' } },
+      ),
+    ).resolves.toEqual({ name: { _eq: 'O-1' } })
+  })
+
+  it('Share Off still denies other-site rows when location_id exists', async () => {
+    clearRowLevelSecurityCache()
+    loadPromotedFields.mockResolvedValue([{ apiName: ROW_LOCATION_FIELD }])
+    resolveLocationScope.mockResolvedValue({
+      mode: 'scoped',
+      locationId: 'loc-como',
+    })
+    await expect(entityIsLocationScoped('opportunity')).resolves.toBe(true)
+    await expect(
+      assertLocationAccessIfNeeded(
+        'opportunity',
+        { me: me({ id: 'u1', locationId: 'loc-como', adminAccess: true }) },
+        { owner_id: 'u1', location_id: 'loc-milan' },
+        'read',
+      ),
+    ).rejects.toThrow('Permission denied: read on opportunity')
   })
 })
 

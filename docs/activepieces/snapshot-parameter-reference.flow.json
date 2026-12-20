@@ -1,0 +1,305 @@
+{
+  "name": "CoreEngine — snapshot parameter reference",
+  "description": "On Test parameter reference create/update: publish an immutable test_parameter_reference_version row when clinical fields change. Writes go only through the BFF.",
+  "flows": [
+    {
+      "displayName": "CoreEngine — snapshot parameter reference",
+      "schemaVersion": null,
+      "notes": [],
+      "trigger": {
+        "name": "trigger",
+        "type": "PIECE_TRIGGER",
+        "valid": true,
+        "displayName": "Catch Webhook",
+        "settings": {
+          "pieceName": "@activepieces/piece-webhook",
+          "pieceVersion": "~0.1.43",
+          "pieceType": "OFFICIAL",
+          "packageType": "REGISTRY",
+          "triggerName": "catch_webhook",
+          "input": {
+            "authType": "header",
+            "authFields": {
+              "headerName": "X-CRM-Flow-Secret",
+              "headerValue": "{{variables['ACTIVEPIECES_WEBHOOK_SECRET']}}"
+            }
+          },
+          "propertySettings": {},
+          "sampleData": {}
+        },
+        "nextAction": {
+          "name": "prepare_context",
+          "type": "CODE",
+          "valid": true,
+          "displayName": "Prepare context",
+          "skip": false,
+          "settings": {
+            "input": {
+              "payload": "{{ trigger }}"
+            },
+            "sourceCode": {
+              "code": "export const code = async (inputs) => {\n  const root = inputs.payload || {}\n  const body = root.body && typeof root.body === 'object' ? root.body : root\n  const record = body.record && typeof body.record === 'object' ? body.record : {}\n  const recordId = String(body.recordId || record.id || '').trim()\n  const collection = String(body.collection || '').trim()\n  return {\n    recordId,\n    collection,\n    shouldRun: Boolean(recordId) && (!collection || collection === 'test_parameter_reference'),\n    versionFilter: encodeURIComponent(JSON.stringify({ source_reference: { _eq: recordId } })),\n  }\n}\n",
+              "packageJson": "{}"
+            },
+            "errorHandlingOptions": {
+              "continueOnFailure": {
+                "value": false
+              },
+              "retryOnFailure": {
+                "value": false
+              }
+            }
+          },
+          "nextAction": {
+            "name": "bff_login",
+            "type": "PIECE",
+            "valid": true,
+            "displayName": "BFF Login",
+            "skip": false,
+            "settings": {
+              "pieceName": "@activepieces/piece-http",
+              "pieceVersion": "~0.13.3",
+              "pieceType": "OFFICIAL",
+              "packageType": "REGISTRY",
+              "actionName": "send_request",
+              "input": {
+                "url": "{{variables['BFF_URL']}}/auth/login",
+                "method": "POST",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "queryParams": {},
+                "authType": "NONE",
+                "body_type": "json",
+                "body": {
+                  "data": {
+                    "email": "{{variables['CRM_N8N_EMAIL']}}",
+                    "password": "{{variables['CRM_N8N_PASSWORD']}}"
+                  }
+                },
+                "failsafe": false,
+                "timeout": 30
+              },
+              "propertySettings": {},
+              "sampleData": {},
+              "errorHandlingOptions": {
+                "continueOnFailure": {
+                  "value": false
+                },
+                "retryOnFailure": {
+                  "value": false
+                }
+              }
+            },
+            "nextAction": {
+              "name": "get_reference",
+              "type": "PIECE",
+              "valid": true,
+              "displayName": "Get parameter reference",
+              "skip": false,
+              "settings": {
+                "pieceName": "@activepieces/piece-http",
+                "pieceVersion": "~0.13.3",
+                "pieceType": "OFFICIAL",
+                "packageType": "REGISTRY",
+                "actionName": "send_request",
+                "input": {
+                  "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference/{{ prepare_context.recordId }}?fields=id%2Cparameter%2Cequipment_set%2Coption%2Cref_low%2Cref_high%2Creferences%2Cis_active",
+                  "method": "GET",
+                  "headers": {
+                    "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                    "X-CRM-Automation": "activepieces",
+                    "Accept": "application/json"
+                  },
+                  "queryParams": {},
+                  "authType": "NONE",
+                  "body_type": "none",
+                  "failsafe": false,
+                  "timeout": 60
+                },
+                "propertySettings": {},
+                "sampleData": {},
+                "errorHandlingOptions": {
+                  "continueOnFailure": {
+                    "value": false
+                  },
+                  "retryOnFailure": {
+                    "value": false
+                  }
+                }
+              },
+              "nextAction": {
+                "name": "list_versions",
+                "type": "PIECE",
+                "valid": true,
+                "displayName": "List reference versions",
+                "skip": false,
+                "settings": {
+                  "pieceName": "@activepieces/piece-http",
+                  "pieceVersion": "~0.13.3",
+                  "pieceType": "OFFICIAL",
+                  "packageType": "REGISTRY",
+                  "actionName": "send_request",
+                  "input": {
+                    "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference_version?limit=500&fields=id%2Cversion%2Csource_reference%2Cparameter%2Cequipment_set%2Coption%2Cref_low%2Cref_high%2Creferences%2Cis_active&filter={{ prepare_context.versionFilter }}",
+                    "method": "GET",
+                    "headers": {
+                      "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                      "X-CRM-Automation": "activepieces",
+                      "Accept": "application/json"
+                    },
+                    "queryParams": {},
+                    "authType": "NONE",
+                    "body_type": "none",
+                    "failsafe": false,
+                    "timeout": 60
+                  },
+                  "propertySettings": {},
+                  "sampleData": {},
+                  "errorHandlingOptions": {
+                    "continueOnFailure": {
+                      "value": false
+                    },
+                    "retryOnFailure": {
+                      "value": false
+                    }
+                  }
+                },
+                "nextAction": {
+                  "name": "plan_snapshot",
+                  "type": "CODE",
+                  "valid": true,
+                  "displayName": "Plan version create",
+                  "skip": false,
+                  "settings": {
+                    "input": {
+                      "context": "{{ prepare_context }}",
+                      "reference": "{{ get_reference }}",
+                      "versions": "{{ list_versions }}"
+                    },
+                    "sourceCode": {
+                      "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const num = (value) => {\n    if (value == null || value === '') return null\n    const n = Number(value)\n    return Number.isFinite(n) ? n : null\n  }\n  const text = (value) => {\n    if (value == null) return ''\n    return String(value).trim()\n  }\n  const bool = (value) => value === true || value === 'true' || value === 1 || value === '1'\n  const sameClinical = (left, right) =>\n    fkId(left.parameter) === fkId(right.parameter) &&\n    fkId(left.equipment_set) === fkId(right.equipment_set) &&\n    fkId(left.option) === fkId(right.option) &&\n    num(left.ref_low) === num(right.ref_low) &&\n    num(left.ref_high) === num(right.ref_high) &&\n    text(left.references) === text(right.references) &&\n    bool(left.is_active) === bool(right.is_active)\n\n  const ctx = inputs.context || {}\n  if (!ctx.shouldRun) return { versionCreates: [], recordId: ctx.recordId || null, skipped: true }\n\n  const referenceWrap = inputs.reference && typeof inputs.reference === 'object'\n    ? (inputs.reference.body && typeof inputs.reference.body === 'object' ? inputs.reference.body : inputs.reference)\n    : {}\n  const referenceId = fkId(referenceWrap.id) || String(ctx.recordId || '').trim()\n  if (!referenceId) return { versionCreates: [], recordId: null, skipped: true }\n\n  const versions = asArray(inputs.versions)\n    .filter((row) => fkId(row.source_reference) === referenceId)\n    .sort((a, b) => Number(b.version || 0) - Number(a.version || 0))\n  const latest = versions[0] || null\n  if (latest && sameClinical(latest, referenceWrap)) {\n    return { versionCreates: [], recordId: referenceId, skipped: true, latestVersionId: fkId(latest.id) }\n  }\n  const nextVersion = latest ? Number(latest.version || 0) + 1 : 1\n  return {\n    recordId: referenceId,\n    skipped: false,\n    versionCreates: [{\n      source_reference: referenceId,\n      version: nextVersion,\n      parameter: fkId(referenceWrap.parameter),\n      equipment_set: fkId(referenceWrap.equipment_set),\n      option: fkId(referenceWrap.option),\n      ref_low: referenceWrap.ref_low ?? null,\n      ref_high: referenceWrap.ref_high ?? null,\n      references: referenceWrap.references ?? null,\n      is_active: referenceWrap.is_active !== false,\n      captured_at: new Date().toISOString(),\n    }],\n  }\n}\n",
+                      "packageJson": "{}"
+                    },
+                    "errorHandlingOptions": {
+                      "continueOnFailure": {
+                        "value": false
+                      },
+                      "retryOnFailure": {
+                        "value": false
+                      }
+                    }
+                  },
+                  "nextAction": {
+                    "name": "create_versions",
+                    "type": "LOOP_ON_ITEMS",
+                    "valid": true,
+                    "displayName": "Create reference versions",
+                    "skip": false,
+                    "settings": {
+                      "items": "{{ plan_snapshot.versionCreates }}",
+                      "inputUiInfo": {}
+                    },
+                    "firstLoopAction": {
+                      "name": "post_version",
+                      "type": "PIECE",
+                      "valid": true,
+                      "displayName": "POST reference version",
+                      "skip": false,
+                      "settings": {
+                        "pieceName": "@activepieces/piece-http",
+                        "pieceVersion": "~0.13.3",
+                        "pieceType": "OFFICIAL",
+                        "packageType": "REGISTRY",
+                        "actionName": "send_request",
+                        "input": {
+                          "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference_version",
+                          "method": "POST",
+                          "headers": {
+                            "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                            "X-CRM-Automation": "activepieces",
+                            "Accept": "application/json",
+                            "Content-Type": "application/json"
+                          },
+                          "queryParams": {},
+                          "authType": "NONE",
+                          "body_type": "json",
+                          "body": {
+                            "data": {
+                              "source_reference": "{{ create_versions.item.source_reference }}",
+                              "version": "{{ create_versions.item.version }}",
+                              "parameter": "{{ create_versions.item.parameter }}",
+                              "equipment_set": "{{ create_versions.item.equipment_set }}",
+                              "option": "{{ create_versions.item.option }}",
+                              "ref_low": "{{ create_versions.item.ref_low }}",
+                              "ref_high": "{{ create_versions.item.ref_high }}",
+                              "references": "{{ create_versions.item.references }}",
+                              "is_active": "{{ create_versions.item.is_active }}",
+                              "captured_at": "{{ create_versions.item.captured_at }}"
+                            }
+                          },
+                          "failsafe": false,
+                          "timeout": 30
+                        },
+                        "propertySettings": {},
+                        "sampleData": {},
+                        "errorHandlingOptions": {
+                          "continueOnFailure": {
+                            "value": false
+                          },
+                          "retryOnFailure": {
+                            "value": false
+                          }
+                        }
+                      },
+                      "nextAction": null
+                    },
+                    "nextAction": {
+                      "name": "respond_ok",
+                      "type": "PIECE",
+                      "valid": true,
+                      "displayName": "Return summary",
+                      "skip": false,
+                      "settings": {
+                        "pieceName": "@activepieces/piece-webhook",
+                        "pieceVersion": "~0.1.43",
+                        "pieceType": "OFFICIAL",
+                        "packageType": "REGISTRY",
+                        "actionName": "return_response",
+                        "input": {
+                          "fields": {
+                            "status": 200,
+                            "headers": {},
+                            "body": {
+                              "ok": true,
+                              "recordId": "{{ plan_snapshot.recordId }}",
+                              "skipped": "{{ plan_snapshot.skipped }}",
+                              "versionCreates": "{{ plan_snapshot.versionCreates }}"
+                            }
+                          },
+                          "respond": "stop",
+                          "responseType": "json"
+                        },
+                        "propertySettings": {},
+                        "sampleData": {},
+                        "errorHandlingOptions": {
+                          "continueOnFailure": {
+                            "value": false
+                          },
+                          "retryOnFailure": {
+                            "value": false
+                          }
+                        }
+                      },
+                      "nextAction": null
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

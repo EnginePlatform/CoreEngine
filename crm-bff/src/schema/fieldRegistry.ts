@@ -16,12 +16,14 @@ import { clampSensitivity, clearFieldSecurityCache } from '../services/fieldSecu
 import { syncAutoNumberCounterFromOptions } from '../computed/applyAutoNumber.js'
 import {
   clearCrmStorageCache,
+  ENVELOPE_DDL_FIELD_NAMES,
   normalizeFloatFieldOptions,
   normalizeOnDelete,
   normalizeStringFieldOptions,
   resolveCrmStorageConfig,
   shouldPromoteField,
 } from './crmStorage.js'
+import { scrubFieldRelationFromLayouts } from './layoutFieldScrub.js'
 import {
   applyDdlActions,
   planDropColumn,
@@ -809,12 +811,27 @@ export async function createRegistryField(
     options?.applyDdl !== false &&
     shouldApplyTypedDdl(entity.backend_target, entity.backend_config, entityApiName)
 
-  if (canDdl && shouldPromoteField(apiName, fieldType)) {
+  // Envelope names (status, is_deleted, …) are not "promoted" but still need
+  // planEntityDdlSync so delete+recreate re-adds the physical column.
+  const needsEnvelopeDdl = ENVELOPE_DDL_FIELD_NAMES.has(apiName)
+
+  if (canDdl && (shouldPromoteField(apiName, fieldType) || needsEnvelopeDdl)) {
     await applyDdlAndUniques(entityApiName, { uniqueScopeFields: [apiName] })
   } else if (canDdl && input.isUnique) {
     let unique = await planUniqueIndexActions(entityApiName)
     unique = filterUniqueIndexActions(unique, [apiName])
     if (unique.length) await applyUniqueIndexActions(unique)
+  }
+
+  // Same api_name recreate (M2O → picklist/scalar): drop stale layout M2O meta.
+  if (!relationKind) {
+    try {
+      await scrubFieldRelationFromLayouts(entityApiName, apiName, {
+        resetM2oComponent: true,
+      })
+    } catch {
+      // Layout scrub is best-effort; registry + DDL already succeeded.
+    }
   }
 
   const row = await loadFieldById(fieldId)
@@ -1037,9 +1054,11 @@ export async function updateRegistryField(
     ],
   )
 
+  let clearedRelation = false
   if (input.relationKind !== undefined) {
     if (!input.relationKind) {
       await query(`DELETE FROM public.relations WHERE field_id = $1::uuid`, [fieldId])
+      clearedRelation = true
     } else {
       const nextKind = String(input.relationKind).toUpperCase()
       // Keep existing M2M / O2M / M2A topology. Setup does not send junction
@@ -1111,6 +1130,16 @@ export async function updateRegistryField(
         ),
       )
       await applyDdlAndUniques(entityApiName, { uniqueScopeFields })
+    }
+  }
+
+  if (clearedRelation) {
+    try {
+      await scrubFieldRelationFromLayouts(entityApiName, nextApiName, {
+        resetM2oComponent: true,
+      })
+    } catch {
+      // Best-effort; field update already committed.
     }
   }
 
@@ -1195,22 +1224,39 @@ export async function deleteRegistryField(
 
   if (!field) return false
 
+  await query(`DELETE FROM public.relations WHERE field_id = $1::uuid`, [field.id])
   await query(`DELETE FROM public.fields WHERE id = $1::uuid`, [field.id])
   await bumpEntitySyncVersion(entityId)
   clearCrmStorageCache()
   clearComputedFieldMetaCache()
   clearFieldSecurityCache()
+  clearRecordRelationsCache()
   if (isUsersAssetCollection(entityApiName)) {
     clearUsersProfileColumnCache()
   }
 
+  try {
+    await scrubFieldRelationFromLayouts(entityApiName, fieldApiName, {
+      resetM2oComponent: true,
+    })
+  } catch {
+    // Best-effort; registry delete already succeeded.
+  }
+
   // applyDdl refreshes indexes after registry delete (and after optional DROP).
-  if (options?.applyDdl) {
+  // Default true so Setup delete+recreate does not leave stale unique indexes.
+  if (options?.applyDdl !== false) {
     if (isUsersAssetCollection(entityApiName)) {
       await applyDdlAndUniques(entityApiName, {
         uniqueScopeFields: [fieldApiName],
       })
-    } else {
+    } else if (
+      shouldApplyTypedDdl(
+        entity.backend_target,
+        entity.backend_config,
+        entityApiName,
+      )
+    ) {
       let unique = await planUniqueIndexActions(entityApiName)
       unique = filterUniqueIndexActions(unique, [fieldApiName])
       await applyUniqueIndexActions(unique)

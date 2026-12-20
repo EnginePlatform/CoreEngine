@@ -1098,7 +1098,10 @@ defineExpose({ validateRequired })
                   :parent-id="parentId"
                   :parent-name="parentName"
                   :parent-record="parentRecord"
-                  :prefer-picklist="field.component === 'ChildLookup'"
+                  :prefer-picklist="
+                    field.component === 'ChildLookup' ||
+                    Boolean(childLookupFor(field))
+                  "
                   :value-input="field.component === 'InputNumber' ? 'number' : 'text'"
                   :preserve-draft-on-hydrate="recordId != null && recordId !== ''"
                   :disabled="Boolean(fieldComponentProps(field).disabled)"

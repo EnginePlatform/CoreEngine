@@ -1,6 +1,7 @@
 import { query } from '../db/pool.js'
 import {
   entityHasLocationField,
+  entityIsLocationScoped,
 } from '../services/rowLevelSecurity.js'
 import {
   formatAutoNumber,
@@ -148,7 +149,8 @@ export async function stripAutoNumberWrites(
  * `doc_template:name` keep a non-empty client value.
  *
  * When the entity is location-scoped (Share between locations Off), the
- * sequence is per `locationId` and `{LOC}` resolves from that location's code.
+ * sequence is per `locationId`. With Share On the sequence is global; `{LOC}`
+ * still resolves from the stamped location when present.
  */
 export async function applyAutoNumbersOnCreate(
   entityApiName: string,
@@ -165,11 +167,12 @@ export async function applyAutoNumbersOnCreate(
   const fields = await loadAutoNumberFields(entityApiName)
   if (!fields.length) return { ...patch }
 
-  const locationScoped = await entityHasLocationField(entityApiName)
-  const counterLocationId = locationScoped
-    ? normalizeCounterLocationId(options.locationId)
-    : null
-  const locationCode = await loadLocationCode(counterLocationId)
+  const locationScoped = await entityIsLocationScoped(entityApiName)
+  const stampedLocationId = normalizeCounterLocationId(options.locationId)
+  const counterLocationId = locationScoped ? stampedLocationId : null
+  const locationCode = await loadLocationCode(
+    (await entityHasLocationField(entityApiName)) ? stampedLocationId : null,
+  )
 
   const next = { ...patch }
   for (const field of fields) {

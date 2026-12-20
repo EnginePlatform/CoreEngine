@@ -24,6 +24,7 @@ import {
 } from '@/modules/entities/utils/recordDisplay'
 import { normalizeFilterFieldKeys } from '@/modules/entities/utils/relatedTransferFilters'
 import { keysEqual } from '@/core/relationHelpers'
+import { getProfilePreviewOverride } from '@/core/profilePreview'
 
 export interface ChildLookupFetchContext {
   entityCollection?: string
@@ -165,6 +166,8 @@ function picklistCacheKey(
     context.entityCollection ?? '',
     context.parentId ?? '',
     context.parentCollection ?? '',
+    // Admin Profile override changes $CURRENT_USER.profile.* resolution.
+    getProfilePreviewOverride() ?? '',
   ])
 }
 
@@ -193,6 +196,15 @@ export async function fetchChildLookupPicklistOptions(
     sourcePrimaryKey: lookup.sourceField,
   })
   if (childLookupFilterTokensUnresolved(lookup.filter, filterContext)) {
+    if (import.meta.env.DEV) {
+      console.warn('[childLookup] unresolved filter tokens', {
+        collection: lookup.collection,
+        filter: lookup.filter,
+        parentField: lookup.parentField,
+        parentRecord: filterContext.parentRecord,
+        profilePreview: getProfilePreviewOverride(),
+      })
+    }
     return []
   }
   const extraFilter = resolveChildLookupExtraFilter(lookup.filter, filterContext)
@@ -202,6 +214,14 @@ export async function fetchChildLookupPicklistOptions(
 
   const valueField = resolveFieldPath(fields, lookup.valueField)
   if (filterHasEmptyInList(extraFilter)) {
+    if (import.meta.env.DEV) {
+      console.warn('[childLookup] empty _in filter (Profile equipment?)', {
+        collection: lookup.collection,
+        extraFilter,
+        parentRecord: filterContext.parentRecord,
+        profilePreview: getProfilePreviewOverride(),
+      })
+    }
     return []
   }
   const sourceFilter = childSourceEqualityFilter(lookup, source, fields)
@@ -212,6 +232,11 @@ export async function fetchChildLookupPicklistOptions(
   )
   if (!filter) return []
 
+  // Catalog picks driven by $CURRENT_USER / Profile override must not disappear
+  // under View-as-role Owner/location ACL on the child collection.
+  const sessionCatalogPick =
+    lookup.parentField?.trim() === '$CURRENT_USER' ||
+    Boolean(getProfilePreviewOverride())
   let rows: Record<string, unknown>[] = []
   try {
     rows = await readRelatedTransferItems(
@@ -224,8 +249,16 @@ export async function fetchChildLookupPicklistOptions(
         ].filter(Boolean))) as never,
         filter,
       },
+      sessionCatalogPick ? { skipRolePreview: true } : undefined,
     )
-  } catch {
+  } catch (error) {
+    if (import.meta.env.DEV) {
+      console.warn('[childLookup] picklist query failed', {
+        collection: lookup.collection,
+        filter,
+        error,
+      })
+    }
     return []
   }
 

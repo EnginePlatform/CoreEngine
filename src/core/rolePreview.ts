@@ -1,4 +1,4 @@
-import { DEFAULT_ROLE_SELECT_VALUE } from '@/core/settingRoleUtils'
+import { DEFAULT_ROLE_SELECT_VALUE, loadAppRoles } from '@/core/settingRoleUtils'
 
 export const ROLE_PREVIEW_STORAGE_KEY = 'crm_role_preview'
 export const ROLE_PREVIEW_LABEL_STORAGE_KEY = 'crm_role_preview_label'
@@ -63,4 +63,33 @@ export function setRolePreviewDisplayLabel(label: string): void {
 export function getRolePreviewDisplayLabel(): string {
   if (typeof sessionStorage === 'undefined') return ''
   return sessionStorage.getItem(ROLE_PREVIEW_LABEL_STORAGE_KEY) ?? ''
+}
+
+/**
+ * Resolve the banner label from the stored role id.
+ * Needed because RolePreviewSelector lives inside a Popover (`v-if="visible"`)
+ * and only mounts when the user menu is open — so it cannot refresh the banner
+ * on initial page load after a role switch.
+ */
+export async function resolveRolePreviewDisplayLabel(
+  defaultRoleLabel: string,
+): Promise<string> {
+  if (!isRolePreviewActive()) return ''
+
+  const override = getRolePreviewOverride()
+  if (override === null) {
+    setRolePreviewDisplayLabel(defaultRoleLabel)
+    return defaultRoleLabel
+  }
+  if (!override) return getRolePreviewDisplayLabel()
+
+  try {
+    const roles = await loadAppRoles()
+    const matched = roles.find((role) => role.id === override)
+    const label = matched?.name ?? override
+    setRolePreviewDisplayLabel(label)
+    return label
+  } catch {
+    return getRolePreviewDisplayLabel() || override
+  }
 }

@@ -356,6 +356,16 @@ export function splitRelationFields(
   if (!fields?.length) return { direct, relations }
 
   for (const field of fields) {
+    // Directus-style deep star: expand every known relation one level (`profile.*`).
+    // A literal base of `*` is not a relation field — without this, `*.*` never expands.
+    if (field === '*.*') {
+      for (const relationField of relationFields) {
+        const list = relations.get(relationField) ?? []
+        if (!list.includes('*')) list.push('*')
+        relations.set(relationField, list)
+      }
+      continue
+    }
     const dot = field.indexOf('.')
     if (dot === -1) {
       const relationField = canonicalRelationField(field, relationFields)
