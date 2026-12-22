@@ -15,6 +15,10 @@ import '@docengine/editor/themes/bridge.css'
 import '@docengine/editor/themes/prime.css'
 import '@/core/styles/doc-editor-theme.css'
 import type { ImageValue } from '@/core/fileImageValue'
+import {
+  signDocumentAssetUrls,
+  stripDocumentAssetTickets,
+} from '@/core/graphql/filesProxy'
 import type { FieldMappingSpec } from '@/modules/documents/services/docFieldMapping'
 import {
   loadRemoteListCollectionCatalog,
@@ -97,6 +101,15 @@ async function mountEditor(): Promise<void> {
   await nextTick()
   if (generation !== mountGeneration || !mountEl.value) return
 
+  const initialData = props.initialData
+    ? await signDocumentAssetUrls(props.initialData)
+    : {
+        time: Date.now(),
+        fieldSchemas: {},
+        blocks: [],
+      }
+  if (generation !== mountGeneration || !mountEl.value) return
+
   // Imperative holder so Vue never reconciles nodes that createEditor relocates.
   const holder = document.createElement('div')
   holder.className =
@@ -125,13 +138,7 @@ async function mountEditor(): Promise<void> {
         designLayout: 'panels',
         documentActions: props.showDocumentActions,
       },
-      data: props.initialData
-        ? (props.initialData as never)
-        : {
-            time: Date.now(),
-            fieldSchemas: {},
-            blocks: [],
-          },
+      data: initialData as never,
     }),
   )
 
@@ -190,14 +197,16 @@ async function whenReady(): Promise<void> {
 
 async function load(data: Record<string, unknown>): Promise<void> {
   await whenReady()
-  await editorInstance.value!.load(data as never)
+  await editorInstance.value!.load((await signDocumentAssetUrls(data)) as never)
 }
 
 async function exportTemplate(): Promise<Record<string, unknown>> {
   if (!editorInstance.value) {
     throw new Error('Editor is not ready.')
   }
-  return (await editorInstance.value.exportTemplate()) as unknown as Record<string, unknown>
+  return stripDocumentAssetTickets(
+    (await editorInstance.value.exportTemplate()) as unknown as Record<string, unknown>,
+  )
 }
 
 async function exportFields(options?: {
@@ -207,14 +216,18 @@ async function exportFields(options?: {
   if (!editorInstance.value) {
     throw new Error('Editor is not ready.')
   }
-  return (await editorInstance.value.exportFields(options ?? {})) as unknown as Record<string, unknown>
+  return stripDocumentAssetTickets(
+    (await editorInstance.value.exportFields(options ?? {})) as unknown as Record<string, unknown>,
+  )
 }
 
 async function exportDoc(): Promise<Record<string, unknown>> {
   if (!editorInstance.value) {
     throw new Error('Editor is not ready.')
   }
-  return (await editorInstance.value.exportDoc()) as unknown as Record<string, unknown>
+  return stripDocumentAssetTickets(
+    (await editorInstance.value.exportDoc()) as unknown as Record<string, unknown>,
+  )
 }
 
 async function validate(): Promise<{ valid: boolean; missing: Array<{ fieldId: string; label: string }> }> {

@@ -100,7 +100,7 @@ Enable `OIDC_*` in repo-root `.env` and restart the BFF. Full env, linking, JIT,
 | `N8N_BASE_URL` / `N8N_WEBHOOK_SECRET` / `N8N_ENCRYPTION_KEY` | Your n8n instance for Setup → External Flows |
 | `ACTIVEPIECES_BASE_URL` / `ACTIVEPIECES_WEBHOOK_SECRET` | Optional MIT Activepieces (`target=activepieces` + flow id) |
 | `AP_EMAIL` / `AP_PASSWORD` | Activepieces admin for `registry:seed-activepieces-flows` (CE JWT; not Platform API keys) |
-| `ACTIVEPIECES_SEED_URL` / `AP_FRONTEND_URL` | Host URL the seed script reaches (default `http://127.0.0.1:8081`) |
+| `ACTIVEPIECES_SEED_URL` / `AP_FRONTEND_URL` | Host URL the seed script reaches (default `http://127.0.0.1:8082`) |
 | `AP_ENCRYPTION_KEY` / `AP_JWT_SECRET` / `AP_POSTGRES_PASSWORD` | Required to start Activepieces with the minimal Compose stack |
 | `FLOWS_HTTP_ALLOWED_HOSTS` | Hosts allowed for private/Docker HTTP External Flow targets |
 | `FLOWS_SECRET_ENCRYPTION_KEY` | Optional 32-byte key (or passphrase) for sealing custom-URL flow auth at rest; otherwise derived from `AUTH_JWT_SECRET`. Prefer a dedicated key in production; rotation: see [`security.md`](./security.md#external-flows-secret-key-rotation) |

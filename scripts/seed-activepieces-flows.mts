@@ -14,10 +14,10 @@
  *
  * Env:
  *   AP_EMAIL / AP_PASSWORD (or ACTIVEPIECES_EMAIL / ACTIVEPIECES_PASSWORD)
- *   ACTIVEPIECES_SEED_URL or AP_FRONTEND_URL (host reachability; default 127.0.0.1:8081)
+ *   ACTIVEPIECES_SEED_URL or AP_FRONTEND_URL (host reachability; default 127.0.0.1:8082)
  *   ACTIVEPIECES_WEBHOOK_SECRET (or N8N_WEBHOOK_SECRET) → project var ACTIVEPIECES_WEBHOOK_SECRET
  *   CRM_N8N_EMAIL / CRM_N8N_PASSWORD → project vars (BFF login; not inlined in flows)
- *   BFF_URL → project var BFF_URL (default http://host.docker.internal:4000)
+ *   BFF_URL → project var BFF_URL (default http://bff:4000)
  */
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -121,7 +121,7 @@ function seedBaseUrl(): string {
   // Docker DNS from host is useless for this script.
   if (base && !/\/\/activepieces(?::\d+)?(\/|$)/i.test(base)) return base
 
-  const port = (process.env.ACTIVEPIECES_PUBLISH_PORT || '8081').trim()
+  const port = (process.env.ACTIVEPIECES_PUBLISH_PORT || '8082').trim()
   return `http://127.0.0.1:${port}`
 }
 
@@ -163,7 +163,7 @@ function substitutePlaceholders(raw: string): string {
 function bffUrlForVariable(): string {
   return (
     (process.env.BFF_URL || '').trim().replace(/\/+$/, '') ||
-    'http://host.docker.internal:4000'
+    'http://bff:4000'
   )
 }
 

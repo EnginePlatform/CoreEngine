@@ -154,3 +154,16 @@ export async function fetchMe(options?: {
   }
   return emptyMe()
 }
+
+/** Load an active app user by backend id (asset tickets, no session JWT). */
+export async function fetchMeByUserId(userId: string): Promise<MeUser> {
+  const id = String(userId || '').trim()
+  if (!id) return emptyMe()
+  try {
+    if (!(await hasAppUsers())) return emptyMe()
+    return (await postgresFetchMe(id)) ?? emptyMe()
+  } catch (error) {
+    console.warn('[me] app_users lookup failed', error)
+  }
+  return emptyMe()
+}

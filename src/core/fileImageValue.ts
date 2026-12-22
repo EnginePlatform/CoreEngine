@@ -1,4 +1,4 @@
-import { fileAssetUrl } from '@/core/graphql/filesProxy'
+import { fileAssetUrl, unsignedFileAssetUrl } from '@/core/graphql/filesProxy'
 
 export interface ImageValue {
   url: string
@@ -26,7 +26,7 @@ export function imageValueFromFile(
   if (mime && !mime.startsWith('image/')) return null
 
   return {
-    url: buildFileAssetUrl(file.id, { width: 1200 }),
+    url: unsignedFileAssetUrl(file.id, { width: 1200 }),
     caption:
       caption?.trim()
       || file.title?.trim()

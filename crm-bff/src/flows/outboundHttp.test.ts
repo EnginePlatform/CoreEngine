@@ -21,6 +21,10 @@ describe('address classification', () => {
     'fd00:ec2::254',
     '::ffff:127.0.0.1',
     '::ffff:169.254.169.254',
+    '::127.0.0.1',
+    '::ffff:7f00:1',
+    '2002:7f00:1::',
+    '2002:a9fe:a9fe::1',
   ])('hard-blocks %s even when private is allowed', (address) => {
     expect(isHardBlockedAddress(address)).toBe(true)
     expect(isBlockedAddress(address, true)).toBe(true)
@@ -28,7 +32,10 @@ describe('address classification', () => {
 
   it('can waive loopback when allowLoopback is set', () => {
     expect(isLoopbackAddress('127.0.0.1')).toBe(true)
+    expect(isLoopbackAddress('::127.0.0.1')).toBe(true)
+    expect(isLoopbackAddress('2002:7f00:1::')).toBe(true)
     expect(isBlockedAddress('127.0.0.1', true, true)).toBe(false)
+    expect(isBlockedAddress('::127.0.0.1', true, true)).toBe(false)
     expect(isBlockedAddress('169.254.169.254', true, true)).toBe(true)
   })
 

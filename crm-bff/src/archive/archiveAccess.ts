@@ -5,6 +5,7 @@
 import { findOneRecord } from '../adapters/recordsAdapter.js'
 import type { MeUser } from '../adapters/usersAdapter.js'
 import { query } from '../db/pool.js'
+import { assertFileReadable } from '../files/fileAccess.js'
 import {
   readArchiveConfig,
   type EntityArchiveConfig,
@@ -148,6 +149,97 @@ function includeEntity(
     .toLowerCase()
 }
 
+const LIST_ITEM_KEYS = [
+  'entity',
+  'recordId',
+  'locationId',
+  'clientId',
+  'orderDate',
+  'ownerId',
+  'version',
+  'archivedAt',
+] as const
+
+const DETAIL_ROOT_KEYS = ['entity', 'recordId', 'locationId', 'version'] as const
+
+const FILE_META_KEYS = [
+  'id',
+  'file_id',
+  'filename',
+  'filename_download',
+  'title',
+  'type',
+  'filesize',
+  'parent_collection',
+  'parent_record_id',
+  'uploaded_by',
+] as const
+
+function pickKnownKeys(
+  source: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of keys) {
+    if (key in source) out[key] = source[key]
+  }
+  return out
+}
+
+function frozenFileId(row: Record<string, unknown>): string {
+  const raw = row.id ?? row.file_id ?? row.fileId
+  return raw == null ? '' : String(raw).trim()
+}
+
+function frozenFileParent(
+  row: Record<string, unknown>,
+): { collection: string; recordId: string } {
+  return {
+    collection: String(row.parent_collection ?? row.parentCollection ?? '')
+      .trim()
+      .toLowerCase(),
+    recordId: String(row.parent_record_id ?? row.parentRecordId ?? '').trim(),
+  }
+}
+
+function pickFileMeta(row: Record<string, unknown>): Record<string, unknown> {
+  return pickKnownKeys(row, FILE_META_KEYS)
+}
+
+async function sanitizeArchiveFiles(
+  me: MeUser,
+  parentEntity: string,
+  parentId: string,
+  files: unknown,
+): Promise<Record<string, unknown>[]> {
+  const kept: Record<string, unknown>[] = []
+  for (const row of asRecordList(files)) {
+    const fileId = frozenFileId(row)
+    if (fileId) {
+      try {
+        await assertFileReadable(me, fileId)
+        kept.push(pickFileMeta(row))
+        continue
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        // Live file still present but unreadable — drop it.
+        if (!/not found/i.test(message)) continue
+      }
+    }
+    // After hot purge the live file row is gone. Keep the frozen copy only
+    // when it belonged to the archive parent that already passed owner RLS.
+    const parent = frozenFileParent(row)
+    if (
+      parent.collection === parentEntity &&
+      parent.recordId &&
+      parent.recordId === parentId
+    ) {
+      kept.push(pickFileMeta(row))
+    }
+  }
+  return kept
+}
+
 export async function filterArchiveListBody(
   me: MeUser,
   entityApiName: string,
@@ -156,7 +248,11 @@ export async function filterArchiveListBody(
   const root = asRecord(body)
   if (!root) return body
   const records = Array.isArray(root.records) ? root.records : null
-  if (!records) return body
+  if (!records) {
+    const nextRoot: Record<string, unknown> = { records: [] }
+    if ('limit' in root) nextRoot.limit = root.limit
+    return nextRoot
+  }
 
   const kept: Record<string, unknown>[] = []
   for (const raw of records) {
@@ -169,13 +265,15 @@ export async function filterArchiveListBody(
       continue
     }
     const redacted = await redactEntityRecord(me, entityApiName, parent)
-    kept.push({
-      ...item,
-      ownerId: redacted.owner_id ?? item.ownerId ?? null,
-      record: redacted,
-    })
+    const next = pickKnownKeys(item, LIST_ITEM_KEYS)
+    next.ownerId = redacted.owner_id ?? item.ownerId ?? null
+    next.record = redacted
+    if (next.recordId == null && parent.id != null) next.recordId = parent.id
+    kept.push(next)
   }
-  return { ...root, records: kept }
+  const nextRoot: Record<string, unknown> = { records: kept }
+  if ('limit' in root) nextRoot.limit = root.limit
+  return nextRoot
 }
 
 export async function sanitizeArchiveDetailBody(
@@ -211,7 +309,7 @@ export async function sanitizeArchiveDetailBody(
   }
 
   const archive = await loadEntityArchiveConfig(entityApiName)
-  const nextPayload: Record<string, unknown> = { ...payload }
+  const nextPayload: Record<string, unknown> = {}
   nextPayload.record = await redactEntityRecord(
     me,
     entityApiName,
@@ -275,5 +373,20 @@ export async function sanitizeArchiveDetailBody(
     nextPayload.documents = docs
   }
 
-  return { ok: true, body: { ...root, payload: nextPayload } }
+  if (Array.isArray(payload.files)) {
+    const parentId = String(root.recordId ?? parent.id ?? '').trim()
+    nextPayload.files = await sanitizeArchiveFiles(
+      me,
+      entityApiName,
+      parentId,
+      payload.files,
+    )
+  }
+
+  const nextRoot = pickKnownKeys(root, DETAIL_ROOT_KEYS)
+  if (nextRoot.recordId == null && parent.id != null) {
+    nextRoot.recordId = parent.id
+  }
+  nextRoot.payload = nextPayload
+  return { ok: true, body: nextRoot }
 }

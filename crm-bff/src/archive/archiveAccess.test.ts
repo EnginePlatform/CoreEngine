@@ -22,7 +22,12 @@ vi.mock('../services/rowLevelSecurity.js', () => ({
   assertOwnerAccessIfNeeded: vi.fn(async () => undefined),
 }))
 
+vi.mock('../files/fileAccess.js', () => ({
+  assertFileReadable: vi.fn(async () => ({ id: 'file-1' })),
+}))
+
 import { redactRecord, resolveFieldAccess } from '../services/fieldSecurity.js'
+import { assertFileReadable } from '../files/fileAccess.js'
 import { assertOwnerAccessIfNeeded } from '../services/rowLevelSecurity.js'
 import {
   clampArchiveLimit,
@@ -53,6 +58,8 @@ describe('archiveAccess', () => {
     vi.mocked(resolveFieldAccess).mockResolvedValue(null)
     vi.mocked(redactRecord).mockReset()
     vi.mocked(redactRecord).mockImplementation((record) => record)
+    vi.mocked(assertFileReadable).mockReset()
+    vi.mocked(assertFileReadable).mockResolvedValue({ id: 'file-1' })
   })
 
   it('clamps archive list limit', () => {
@@ -100,6 +107,30 @@ describe('archiveAccess', () => {
     expect(body.records[0]?.record.name).toBe('Mine')
   })
 
+  it('drops unknown list item and envelope keys', async () => {
+    const body = await filterArchiveListBody(me, 'opportunity', {
+      records: [
+        {
+          recordId: 'a',
+          ownerId: 'u1',
+          record: { name: 'Mine' },
+          files: [{ id: 'secret-file' }],
+          extra: 'leak',
+        },
+      ],
+      internalCursor: 'nope',
+    })
+    expect(body).toEqual({
+      records: [
+        {
+          recordId: 'a',
+          ownerId: 'u1',
+          record: { name: 'Mine', id: 'a', owner_id: 'u1', location_id: null },
+        },
+      ],
+    })
+  })
+
   it('refuses detail when owner RLS fails', async () => {
     vi.mocked(assertOwnerAccessIfNeeded).mockRejectedValue(
       new Error('Permission denied: read on opportunity'),
@@ -114,5 +145,99 @@ describe('archiveAccess', () => {
       status: 403,
       error: 'Permission denied: read on opportunity',
     })
+  })
+
+  it('rebuilds detail from sanitized keys and drops the rest', async () => {
+    const result = await sanitizeArchiveDetailBody(me, 'opportunity', {
+      entity: 'opportunity',
+      recordId: 'a',
+      locationId: 'loc-1',
+      version: 2,
+      payload: {
+        record: { id: 'a', owner_id: 'u1', name: 'Mine' },
+        files: [{ id: 'file-1', filename: 'quote.pdf', secretBlob: 'nope' }],
+        extra: { salary: 1 },
+      },
+      debugSql: 'select 1',
+    })
+    expect(result).toEqual({
+      ok: true,
+      body: {
+        entity: 'opportunity',
+        recordId: 'a',
+        locationId: 'loc-1',
+        version: 2,
+        payload: {
+          record: { id: 'a', owner_id: 'u1', name: 'Mine' },
+          files: [{ id: 'file-1', filename: 'quote.pdf' }],
+        },
+      },
+    })
+  })
+
+  it('drops archive files the caller cannot read', async () => {
+    vi.mocked(assertFileReadable).mockRejectedValue(
+      new Error('Permission denied: read on files'),
+    )
+    const result = await sanitizeArchiveDetailBody(me, 'opportunity', {
+      recordId: 'a',
+      payload: {
+        record: { id: 'a', owner_id: 'u1' },
+        files: [
+          {
+            id: 'file-secret',
+            filename: 'secret.pdf',
+            parent_collection: 'opportunity',
+            parent_record_id: 'a',
+          },
+        ],
+      },
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(
+        (result.body as { payload: { files: unknown[] } }).payload.files,
+      ).toEqual([])
+    }
+  })
+
+  it('keeps purged parent files after the live file row is gone', async () => {
+    vi.mocked(assertFileReadable).mockRejectedValue(
+      new Error('File not found: file-old'),
+    )
+    const result = await sanitizeArchiveDetailBody(me, 'opportunity', {
+      recordId: 'a',
+      payload: {
+        record: { id: 'a', owner_id: 'u1' },
+        files: [
+          {
+            id: 'file-old',
+            filename: 'old.pdf',
+            parent_collection: 'opportunity',
+            parent_record_id: 'a',
+          },
+          {
+            id: 'file-other',
+            filename: 'other.pdf',
+            parent_collection: 'account',
+            parent_record_id: 'acc-9',
+          },
+        ],
+      },
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(
+        (result.body as { payload: { files: Array<{ id: string }> } }).payload
+          .files,
+      ).toEqual([
+        {
+          id: 'file-old',
+          filename: 'old.pdf',
+          parent_collection: 'opportunity',
+          parent_record_id: 'a',
+        },
+      ])
+    }
   })
 })

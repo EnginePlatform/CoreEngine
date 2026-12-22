@@ -60,9 +60,34 @@ for (const [network, prefix] of [
 // AWS IMDS IPv6 (link-local unique-local metadata endpoint).
 hardBlocked.addAddress('fd00:ec2::254', 'ipv6')
 
+function ipv4FromHextets(hi: number, lo: number): string {
+  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`
+}
+
+/** Pull an embedded IPv4 out of deprecated / transition IPv6 forms. */
+export function embeddedIpv4Address(address: string): string | null {
+  const value = address.trim().toLowerCase()
+  const dottedMapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(value)
+  if (dottedMapped) return dottedMapped[1]!
+  const dottedCompat = /^::(\d+\.\d+\.\d+\.\d+)$/.exec(value)
+  if (dottedCompat) return dottedCompat[1]!
+
+  const hexMapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(value)
+  if (hexMapped) {
+    return ipv4FromHextets(parseInt(hexMapped[1]!, 16), parseInt(hexMapped[2]!, 16))
+  }
+
+  // 6to4: 2002:AABB:CCDD::/48 embeds IPv4 AA.BB.CC.DD
+  const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/i.exec(value)
+  if (sixToFour) {
+    return ipv4FromHextets(parseInt(sixToFour[1]!, 16), parseInt(sixToFour[2]!, 16))
+  }
+  return null
+}
+
 function normalizeIp(address: string): { address: string; family: 4 | 6 } | null {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)
-  if (mapped) return { address: mapped[1]!, family: 4 }
+  const embedded = embeddedIpv4Address(address)
+  if (embedded) return { address: embedded, family: 4 }
   const family = isIP(address)
   if (family === 4 || family === 6) return { address, family }
   return null

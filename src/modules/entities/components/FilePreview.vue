@@ -7,7 +7,7 @@ export default {
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { getAccessToken } from '@/core/auth/session'
-import { updateFileMetadata } from '@/core/graphql/filesProxy'
+import { bffBaseUrl, resolveFileAssetUrl, updateFileMetadata } from '@/core/graphql/filesProxy'
 import { buildFileAssetUrl } from '@/core/fileImageValue'
 import { formatLocalizedDateTime } from '@/core/dateFormatting'
 import { useTranslation } from '@/core/translation'
@@ -188,6 +188,17 @@ function isText(): boolean {
   return type.startsWith('text/') || filename.endsWith('.txt')
 }
 
+async function downloadFile(): Promise<void> {
+  const id = props.file?.id
+  if (!id) return
+  try {
+    const url = await resolveFileAssetUrl(id, { download: '1' })
+    if (url) window.open(url, '_blank')
+  } catch {
+    // Sign failure leaves the preview open; the user can retry.
+  }
+}
+
 function assetUrl(params = ''): string {
   if (!props.file?.id) return ''
   const search = params.startsWith('?') ? params.slice(1) : params
@@ -210,10 +221,13 @@ async function loadTextPreview(): Promise<void> {
 
   try {
     const token = await getAccessToken()
-    const response = await fetch(assetUrl(), {
-      credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    })
+    const response = await fetch(
+      `${bffBaseUrl()}/assets/${encodeURIComponent(props.file.id)}`,
+      {
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      },
+    )
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`)
     }
@@ -471,14 +485,11 @@ function numberPreviewValue(field: string): number | null {
 
       <div class="flex items-center justify-between mb-1">
         <Button
-          :href="assetUrl('download')"
           icon="pi pi-download"
           :label="t('common.download', 'Download')"
           severity="secondary"
           size="small"
-          as="a"
-          target="_blank"
-          :download="file?.filename_download"
+          @click="downloadFile"
         />
         <div class="flex gap-2">
           <template v-if="editing">

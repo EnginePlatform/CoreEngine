@@ -1,5 +1,8 @@
 import { appendFileRequestFields } from '@/core/filesField'
-import { buildFileAssetUrl } from '@/core/fileImageValue'
+import {
+  resolveFileAssetUrl,
+  unsignedFileAssetUrl,
+} from '@/core/graphql/filesProxy'
 import { isFilesField } from '@/core/fieldHelpers'
 import { bridgeReadItem } from '@/core/graphql/itemsBridge'
 import {
@@ -47,38 +50,47 @@ function buildRecordFileRequestFields(fileFields: LayoutFieldMetadata[]): string
   return [...requestFields]
 }
 
-function pushImageAttachment(
+async function pushImageAttachment(
   field: LayoutFieldMetadata,
   item: FileItem,
   target: RecordImageAttachment[],
-): void {
+): Promise<void> {
   if (!fileIsImage(item)) return
 
   const meta = resolvedFileObj(item)
   const fileId = fileItemId(item)
   if (!fileId) return
 
+  const [thumbnailUrl, assetUrl] = await Promise.all([
+    resolveFileAssetUrl(fileId, { width: 120, height: 120, fit: 'cover' }).catch(
+      () => unsignedFileAssetUrl(fileId, { width: 120, height: 120, fit: 'cover' }),
+    ),
+    resolveFileAssetUrl(fileId, { width: 1200 }).catch(() =>
+      unsignedFileAssetUrl(fileId, { width: 1200 }),
+    ),
+  ])
+
   target.push({
     fileId,
     title: meta.title?.trim() || meta.filename_download?.trim() || fileId,
     fieldKey: field.field,
     fieldLabel: field.label,
-    thumbnailUrl: buildFileAssetUrl(fileId, { width: 120, height: 120, fit: 'cover' }),
-    assetUrl: buildFileAssetUrl(fileId, { width: 1200 }),
+    thumbnailUrl,
+    assetUrl,
   })
 }
 
-function collectImagesFromFieldValue(
+async function collectImagesFromFieldValue(
   field: LayoutFieldMetadata,
   raw: unknown,
   target: RecordImageAttachment[],
-): void {
+): Promise<void> {
   if (raw == null) return
 
   const items = Array.isArray(raw) ? raw : [raw]
   for (const item of items) {
     if (!item || typeof item !== 'object') continue
-    pushImageAttachment(field, item as FileItem, target)
+    await pushImageAttachment(field, item as FileItem, target)
   }
 }
 
@@ -100,7 +112,7 @@ export async function loadRecordImageAttachments(
   const attachments: RecordImageAttachment[] = []
 
   for (const field of fileFields) {
-    collectImagesFromFieldValue(field, record[field.field], attachments)
+    await collectImagesFromFieldValue(field, record[field.field], attachments)
   }
 
   return attachments

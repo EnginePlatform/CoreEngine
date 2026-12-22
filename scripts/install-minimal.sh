@@ -163,7 +163,7 @@ if [[ "$WITH_UI" -eq 1 ]]; then
 fi
 echo "  n8n:        not started. Pull upstream yourself if you want it (see THIRD_PARTY.md):"
 echo "              docker compose -f docker-compose.minimal.yml --profile automation up -d n8n"
-echo "  Activepieces: http://127.0.0.1:8081 (restarts with Docker)"
+echo "  Activepieces: http://127.0.0.1:8082 (restarts with Docker)"
 echo "  Login:      admin@example.com (password from provision output above)"
 echo "  Upgrade:    see docs/upgrading.md"
 echo "  Backup:     see docs/backup-restore.md"

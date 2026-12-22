@@ -1,6 +1,6 @@
 import { buildStandaloneDocumentHtml } from './docHtmlPreview'
 import { generateDocumentPdfBlob } from '@docengine/editor'
-import { uploadFile } from '@/core/graphql/filesProxy'
+import { signDocumentAssetUrls, uploadFile } from '@/core/graphql/filesProxy'
 import type { DocEngineExportMode } from '@/interfaces/documents'
 
 function safeFilenameBase(title: string): string {
@@ -17,8 +17,9 @@ export async function buildDocumentExportFile(
   },
 ): Promise<File> {
   const base = safeFilenameBase(options.title)
+  const signedDoc = await signDocumentAssetUrls(doc)
   if (options.mode === 'html') {
-    const html = buildStandaloneDocumentHtml(doc, {
+    const html = buildStandaloneDocumentHtml(signedDoc, {
       title: options.title || 'document',
     })
     return new File([html], `${base}.html`, { type: 'text/html;charset=utf-8' })
@@ -26,7 +27,7 @@ export async function buildDocumentExportFile(
 
   // Filename uses `title`; do not pass it to generateDocumentPdfBlob — that sets
   // pageSetup.title and prints the report name as a body heading in the PDF.
-  const blob = await generateDocumentPdfBlob(doc as never, {
+  const blob = await generateDocumentPdfBlob(signedDoc as never, {
     download: false,
   })
   return new File([blob], `${base}.pdf`, { type: blob.type || 'application/pdf' })

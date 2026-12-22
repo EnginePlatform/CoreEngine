@@ -28,6 +28,7 @@ import { loadDocTemplateById } from '@/modules/documents/services/docTemplateSer
 import { canAccessDocTemplate } from '@/modules/documents/services/docTemplateRole'
 import { resolveSnapshotIdForPin } from '@/modules/documents/services/docTemplateSnapshotService'
 import { loadDocValueById, saveDocValue } from '@/modules/documents/services/docValueService'
+import { signDocumentAssetUrls } from '@/core/graphql/filesProxy'
 
 const props = withDefaults(
   defineProps<{
@@ -114,10 +115,11 @@ async function renderPdfPreview(doc: Record<string, unknown>): Promise<void> {
 async function paintPreview(): Promise<void> {
   const doc = populatedDoc.value
   if (!doc || !props.visible) return
+  const signed = await signDocumentAssetUrls(doc)
   if (displayMode.value === 'pdf') {
-    await renderPdfPreview(doc)
+    await renderPdfPreview(signed)
   } else {
-    await renderHtmlPreview(doc)
+    await renderHtmlPreview(signed)
   }
 }
 
@@ -176,7 +178,7 @@ async function loadDocumentView(): Promise<void> {
         ? { repeatableSectionInstances: populated.repeatableSectionInstances }
         : {}),
     }
-    populatedDoc.value = doc
+    populatedDoc.value = await signDocumentAssetUrls(doc)
 
     if (
       props.autoSave &&
@@ -202,7 +204,7 @@ async function loadDocumentView(): Promise<void> {
     if (props.attachFile && !props.docValueId) {
       try {
         const fileId = await uploadDocumentExportArtifact({
-          doc,
+          doc: populatedDoc.value ?? doc,
           mode: displayMode.value,
           title: documentName.value || t('documents.viewDocument', 'View document'),
           parentCollection: props.collection,
@@ -376,7 +378,9 @@ watch(
 
 watch(hideEmptyValues, () => {
   if (!props.visible || !populatedDoc.value || displayMode.value !== 'html') return
-  void renderHtmlPreview(populatedDoc.value)
+  void signDocumentAssetUrls(populatedDoc.value).then((signed) => {
+    void renderHtmlPreview(signed)
+  })
 })
 
 onBeforeUnmount(() => {

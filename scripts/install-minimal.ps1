@@ -142,7 +142,7 @@ Write-Host '  BFF health: http://localhost:4000/health'
 if ($WithUi) { Write-Host '  UI:         http://localhost:8080' }
 Write-Host '  n8n:        not started. Pull upstream yourself if you want it (see THIRD_PARTY.md):'
 Write-Host '              docker compose -f docker-compose.minimal.yml --profile automation up -d n8n'
-Write-Host '  Activepieces: http://127.0.0.1:8081 (restarts with Docker)'
+Write-Host '  Activepieces: http://127.0.0.1:8082 (restarts with Docker)'
 Write-Host '  Login:      admin@example.com (password from provision output above)'
 Write-Host '  Upgrade:    see docs/upgrading.md'
 Write-Host '  Backup:     see docs/backup-restore.md'

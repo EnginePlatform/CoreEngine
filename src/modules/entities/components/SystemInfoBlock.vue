@@ -97,7 +97,7 @@ function toggleCollapsed(): void {
           <div class="flex items-center gap-3 min-w-0">
             <Avatar
               v-if="createdByName"
-              :image="resolveUserAvatarUrl(createdByUser) ?? undefined"
+              :image="resolveUserAvatarUrl(createdByUser) || undefined"
               :label="resolveUserAvatarUrl(createdByUser) ? undefined : userInitials(createdByUser)"
               shape="circle"
               class="shrink-0"
@@ -129,7 +129,7 @@ function toggleCollapsed(): void {
           <div class="flex items-center gap-3 min-w-0">
             <Avatar
               v-if="updatedByName"
-              :image="resolveUserAvatarUrl(updatedByUser) ?? undefined"
+              :image="resolveUserAvatarUrl(updatedByUser) || undefined"
               :label="resolveUserAvatarUrl(updatedByUser) ? undefined : userInitials(updatedByUser)"
               shape="circle"
               class="shrink-0"

@@ -5,6 +5,7 @@ import type {
   DocTemplateSaveInput,
 } from '@/interfaces'
 import { currentUserRole } from '@/core/currentUser'
+import { stripDocumentAssetTickets } from '@/core/graphql/filesProxy'
 import {
   bridgeCreateItem,
   bridgeReadItem,
@@ -206,7 +207,7 @@ export async function saveDocTemplate(
     collection: input.collection,
     role: input.roleId ?? null,
     profile: input.profileId ?? null,
-    [DOC_TEMPLATE_BODY_FIELD]: input.body,
+    [DOC_TEMPLATE_BODY_FIELD]: stripDocumentAssetTickets(input.body),
     field_mapping: input.field_mapping ?? null,
     is_active: input.isActive !== false,
     attach_file: input.attachFile !== false,

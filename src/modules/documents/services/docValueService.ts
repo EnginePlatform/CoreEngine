@@ -13,6 +13,7 @@ import {
   normalizeDocDocumentStatus,
   resolveDocOutputFileId,
 } from '@/interfaces/documents'
+import { stripDocumentAssetTickets } from '@/core/graphql/filesProxy'
 import { andFilters, notArchivedFilter } from './docArchiveFilter'
 import { canAccessDocTemplate } from './docTemplateRole'
 import { resolveDocTemplateSnapshotId } from './docTemplateSnapshotService'
@@ -180,7 +181,7 @@ export async function saveDocValue(
   const payload: Record<string, unknown> = {
     template: input.templateId,
     ...buildDocValueParentPayload(input.parentCollection, input.parentId),
-    values: input.values,
+    values: stripDocumentAssetTickets(input.values),
     document_status: input.documentStatus,
   }
 

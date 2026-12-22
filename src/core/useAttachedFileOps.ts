@@ -16,7 +16,7 @@ import {
   fileItemName,
   fileIsUnavailable,
   resolvedFileObj,
-  safeFileDownloadUrl,
+  resolveSafeFileDownloadUrl,
   useFiles,
 } from '@/core/useFiles'
 import {
@@ -557,7 +557,13 @@ export function useAttachedFileOps(options: UseAttachedFileOpsOptions) {
         label: t('common.download', 'Download'),
         icon: 'pi pi-download',
         disabled: unavailable,
-        command: () => { window.open(safeFileDownloadUrl(item), '_blank') },
+        command: () => {
+          void resolveSafeFileDownloadUrl(item)
+            .then((url) => {
+              if (url && url !== '#') window.open(url, '_blank')
+            })
+            .catch(() => undefined)
+        },
       },
       { separator: true },
       {

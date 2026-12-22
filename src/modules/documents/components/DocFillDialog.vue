@@ -17,6 +17,7 @@ import { useTranslation } from '@/core/translation'
 import type { DocEngineExportMode, DocValueSetListItem } from '@/interfaces/documents'
 import { useDocFillSession } from '../composables/useDocFillSession'
 import { mountDocumentHtmlPreview, printDocumentHtmlPreview } from '../services/docHtmlPreview'
+import { signDocumentAssetUrls } from '@/core/graphql/filesProxy'
 import {
   loadDocValueSetById,
   loadDocValueSetsForTemplate,
@@ -196,18 +197,20 @@ function clearHtmlPreview(): void {
   previewRoot = null
 }
 
-function paintHtmlPreview(): void {
+async function paintHtmlPreview(): Promise<void> {
   clearHtmlPreview()
   const host = previewHost.value
   const doc = previewDocument.value
   if (!props.visible || !readOnly.value || !host || !doc) return
-  previewRoot = mountDocumentHtmlPreview(host, doc as unknown as Record<string, unknown>, {
+  const signed = await signDocumentAssetUrls(doc as unknown as Record<string, unknown>)
+  if (previewHost.value !== host || previewDocument.value !== doc) return
+  previewRoot = mountDocumentHtmlPreview(host, signed, {
     hideEmptyValues: false,
   })
 }
 
 watch([() => props.visible, readOnly, previewDocument, previewHost], () => {
-  paintHtmlPreview()
+  void paintHtmlPreview()
 })
 
 onBeforeUnmount(() => {
@@ -217,10 +220,12 @@ onBeforeUnmount(() => {
 function onPrint(): void {
   const doc = previewDocument.value
   if (!doc) return
-  printDocumentHtmlPreview(
-    doc as unknown as Record<string, unknown>,
-    documentName.value || t('documents.viewDocument', 'View document'),
-  )
+  void signDocumentAssetUrls(doc as unknown as Record<string, unknown>).then((signed) => {
+    printDocumentHtmlPreview(
+      signed,
+      documentName.value || t('documents.viewDocument', 'View document'),
+    )
+  })
 }
 
 const useScenario = ref(false)

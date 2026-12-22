@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import { bridgeReadItems } from '@/core/graphql/itemsBridge'
 import {
   fileAssetUrl as proxyFileAssetUrl,
+  resolveFileAssetUrl,
   readFilesByIds,
   readRecordFiles,
 } from '@/core/graphql/filesProxy'
@@ -122,6 +123,12 @@ export function fileDownloadUrl(id: string): string {
   return proxyFileAssetUrl(id, { download: '1' })
 }
 
+export async function resolveFileDownloadUrl(id: string): Promise<string> {
+  if (!id) return '#'
+  const url = await resolveFileAssetUrl(id, { download: '1' })
+  return url || '#'
+}
+
 export function fileSizeLabel(bytes?: number): string {
   if (!bytes) return ''
   if (bytes < 1024) return `${bytes} B`
@@ -161,6 +168,12 @@ export function safeFileDownloadUrl(item: FileItem): string {
   if (fileIsUnavailable(item)) return '#'
   const id = fileItemId(item)
   return id ? fileDownloadUrl(id) : '#'
+}
+
+export async function resolveSafeFileDownloadUrl(item: FileItem): Promise<string> {
+  if (fileIsUnavailable(item)) return '#'
+  const id = fileItemId(item)
+  return id ? resolveFileDownloadUrl(id) : '#'
 }
 
 async function hydrateJunctionFileIds(items: FileItem[]): Promise<FileItem[]> {

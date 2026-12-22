@@ -1,4 +1,5 @@
 import type { DocTemplateRecord, DocTemplateSnapshotRecord } from '@/interfaces'
+import { stripDocumentAssetTickets } from '@/core/graphql/filesProxy'
 import {
   bridgeCreateItem,
   bridgeReadItem,
@@ -206,7 +207,7 @@ export async function createDocTemplateSnapshot(input: {
     {
       template: input.templateId,
       version,
-      [DOC_TEMPLATE_BODY_FIELD]: input.body,
+      [DOC_TEMPLATE_BODY_FIELD]: stripDocumentAssetTickets(input.body),
       field_mapping: input.fieldMapping ?? null,
       [DOC_ARCHIVED_FIELD]: false,
     },

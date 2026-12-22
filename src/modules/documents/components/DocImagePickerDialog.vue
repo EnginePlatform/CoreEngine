@@ -8,10 +8,15 @@ export default {
 import { computed, ref, watch } from 'vue'
 import {
   createEmptyImageValue,
-  buildFileAssetUrl,
   type ImageValue,
 } from '@/core/fileImageValue'
-import { uploadFile } from '@/core/graphql/filesProxy'
+import {
+  resolveAssetUrlIfNeeded,
+  resolveFileAssetUrl,
+  stripDocumentAssetTickets,
+  unsignedFileAssetUrl,
+  uploadFile,
+} from '@/core/graphql/filesProxy'
 import { useTranslation } from '@/core/translation'
 import {
   closeDocImagePicker,
@@ -83,8 +88,14 @@ function resetForm(): void {
 
 function applyInitialValue(value: ImageValue): void {
   caption.value = value.caption?.trim() ?? ''
-  previewUrl.value = value.url?.trim() ?? ''
-  urlInput.value = value.url?.trim() ?? ''
+  const stored = value.url?.trim() ?? ''
+  previewUrl.value = stored
+  urlInput.value = stored
+  if (stored) {
+    void resolveAssetUrlIfNeeded(stored).then((signed) => {
+      if (previewUrl.value === stored) previewUrl.value = signed
+    })
+  }
 }
 
 async function loadAttachments(): Promise<void> {
@@ -134,6 +145,9 @@ function selectAttachment(item: RecordImageAttachment): void {
     caption.value = item.title
   }
   formError.value = null
+  void resolveFileAssetUrl(item.fileId, { width: 1200 }).then((signed) => {
+    if (selectedAttachmentId.value === item.fileId) previewUrl.value = signed
+  })
 }
 
 function onUploadChange(event: Event): void {
@@ -155,7 +169,9 @@ async function handleUpload(fileList: FileList | null): Promise<void> {
 
   try {
     const uploaded = await uploadFile(file)
-    previewUrl.value = buildFileAssetUrl(uploaded.id, { width: 1200 })
+    previewUrl.value = await resolveFileAssetUrl(uploaded.id, { width: 1200 }).catch(
+      () => unsignedFileAssetUrl(uploaded.id, { width: 1200 }),
+    )
     selectedAttachmentId.value = null
     if (!caption.value.trim()) {
       caption.value = file.name
@@ -205,7 +221,18 @@ function confirm(): void {
 
   const result = buildResult()
   if (!result) return
-  finish(result)
+  void (async () => {
+    let url = result.url
+    try {
+      url = await resolveAssetUrlIfNeeded(result.url)
+    } catch {
+      url = stripDocumentAssetTickets(result.url)
+    }
+    finish({
+      url,
+      caption: result.caption,
+    })
+  })()
 }
 
 function clearValue(): void {

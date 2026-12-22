@@ -56,6 +56,13 @@ import {
 import { authJwtSecret } from './auth/jwt.js'
 import { bearerToken } from './auth/tokenClaims.js'
 import { requireAuthenticatedUser } from './auth/accessGuards.js'
+import { fetchMeByUserId } from './adapters/usersAdapter.js'
+import { applyLocationContext } from './auth/locationContext.js'
+import { assertMaintenanceAllowsUser } from './services/maintenanceMode.js'
+import {
+  signAssetTicket,
+  verifyAssetTicket,
+} from './files/assetTicket.js'
 import { readRolePreviewHeader } from './auth/rolePreview.js'
 import { rateLimitConsume, rateLimitPeek, rateLimitReset } from './auth/rateLimit.js'
 import {
@@ -191,14 +198,20 @@ const DATA_BODY_LIMIT = Math.max(1, Number(process.env.BFF_DATA_BODY_LIMIT_MB) |
 const app = Fastify({
   logger: {
     redact: {
-      paths: ['req.headers.authorization', 'req.query.access_token'],
+      paths: [
+        'req.headers.authorization',
+        'req.query.access_token',
+        'req.query.sig',
+      ],
       censor: '[Redacted]',
     },
     serializers: {
       req(request) {
         const url =
           typeof request.url === 'string'
-            ? request.url.replace(/([?&]access_token=)[^&]*/gi, '$1[Redacted]')
+            ? request.url
+                .replace(/([?&]access_token=)[^&]*/gi, '$1[Redacted]')
+                .replace(/([?&]sig=)[^&]*/gi, '$1[Redacted]')
             : request.url
         return {
           method: request.method,
@@ -637,28 +650,40 @@ function authHeaderFromFastify(request: { headers: Record<string, unknown> }): s
 }
 
 /**
- * <img>/<iframe src> cannot send Authorization. Allow a short-lived access_token
- * query on GET /assets only (same JWT as Bearer). Prefer the header when present.
+ * <img>/<iframe src> cannot send Authorization. Prefer Bearer when present;
+ * otherwise accept a short-lived file-scoped HMAC ticket (uid/exp/sig).
+ * Session JWTs in the query string are rejected.
  */
-function authContextForAssetRequest(request: {
+async function requireAssetUser(request: {
   headers: Record<string, unknown>
   query: Record<string, string>
-}): {
-  authorization: string | null
-  rolePreview: string | null
-} {
+  params: { id: string }
+}): Promise<Awaited<ReturnType<typeof requireAuthenticatedUser>>> {
   const header = authHeaderFromFastify(request)
   if (header) {
-    return {
+    return requireAuthenticatedUser({
       authorization: header,
       rolePreview: rolePreviewFromFastify(request),
-    }
+    })
   }
-  const token = String(request.query.access_token || '').trim()
-  return {
-    authorization: token ? `Bearer ${token}` : null,
-    rolePreview: rolePreviewFromFastify(request),
+  const ticket = verifyAssetTicket({
+    fileId: request.params.id,
+    uid: request.query.uid,
+    exp: request.query.exp,
+    sig: request.query.sig,
+  })
+  if (!ticket) {
+    throw new Error('Authentication required')
   }
+  const me = await fetchMeByUserId(ticket.userId)
+  if (!me?.id) {
+    throw new Error('Authentication required')
+  }
+  if (me.mustChangePassword) {
+    throw new Error('Password change required')
+  }
+  await assertMaintenanceAllowsUser(me)
+  return applyLocationContext(me)
 }
 
 function sendSafeHttpError(
@@ -825,13 +850,40 @@ app.delete<{
 
 app.get<{
   Params: { id: string }
+}>('/assets/:id/sign', async (request, reply) => {
+  try {
+    const me = await requireAuthenticatedUser(authContextFromFastify(request))
+    await assertFileReadable(me, request.params.id)
+    if (!me.id) {
+      return reply.status(403).send({ error: 'Authentication required' })
+    }
+    const ticket = signAssetTicket({ fileId: request.params.id, userId: me.id })
+    const search = new URLSearchParams({
+      uid: ticket.uid,
+      exp: String(ticket.exp),
+      sig: ticket.sig,
+    })
+    return reply.send({
+      url: `/assets/${encodeURIComponent(request.params.id)}?${search}`,
+      expiresAt: ticket.exp,
+    })
+  } catch (error) {
+    return sendSafeHttpError(reply, request, error, 'Asset sign failed')
+  }
+})
+
+app.get<{
+  Params: { id: string }
   Querystring: Record<string, string>
 }>('/assets/:id', async (request, reply) => {
   const queryForAsset = { ...request.query }
   delete queryForAsset.access_token
+  delete queryForAsset.uid
+  delete queryForAsset.exp
+  delete queryForAsset.sig
   const search = new URLSearchParams(queryForAsset).toString()
   try {
-    const me = await requireAuthenticatedUser(authContextForAssetRequest(request))
+    const me = await requireAssetUser(request)
     await assertFileReadable(me, request.params.id)
     const asset = await loadAsset(request.params.id, search)
     if (!asset) {
@@ -862,7 +914,8 @@ app.get<{
         : `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data:; media-src blob:; frame-ancestors ${frameAncestors}`,
     )
     reply.header('cross-origin-resource-policy', 'cross-origin')
-    reply.header('cache-control', 'private, max-age=3600')
+    reply.header('referrer-policy', 'no-referrer')
+    reply.header('cache-control', 'private, max-age=60')
     return reply.send(asset.buffer)
   } catch (error) {
     return sendSafeHttpError(reply, request, error, 'Asset fetch failed')

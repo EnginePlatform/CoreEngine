@@ -26,6 +26,7 @@ import {
   type DocListFilterMetaBlock,
 } from '@/modules/documents/services/docPopulation'
 import { loadDocTemplateByIdForCurrentUser } from '@/modules/documents/services/docTemplateService'
+import { signDocumentAssetUrls } from '@/core/graphql/filesProxy'
 import { canAccessDocTemplate } from '@/modules/documents/services/docTemplateRole'
 
 const props = withDefaults(
@@ -161,13 +162,14 @@ async function loadReport(): Promise<void> {
         ? { repeatableSectionInstances: populated.repeatableSectionInstances }
         : {}),
     }
-    populatedDoc.value = doc
+    const signedDoc = await signDocumentAssetUrls(doc)
+    populatedDoc.value = signedDoc
 
     await Promise.resolve()
     if (mode.value === 'pdf') {
-      await renderPdfPreview(doc)
+      await renderPdfPreview(signedDoc)
     } else {
-      await renderHtmlPreview(doc)
+      await renderHtmlPreview(signedDoc)
     }
   } catch (err) {
     populatedDoc.value = null

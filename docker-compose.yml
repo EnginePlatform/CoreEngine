@@ -88,7 +88,7 @@ services:
     volumes:
       - ./scripts:/app/scripts:ro
       - ./supabase:/app/supabase
-      - ./.env:/app/.env
+      - ./.env:/app/.env:ro
     depends_on:
       db:
         condition: service_healthy

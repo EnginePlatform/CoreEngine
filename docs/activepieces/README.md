@@ -27,7 +27,7 @@ n8n webhooks can use a stable path `/webhook/ce-{key}`. Activepieces Catch Webho
 
 ## Activepieces in the minimal stack
 
-Uses a **dedicated** Postgres + Redis (not CoreEngine `db`). UI on **127.0.0.1:8081** so it does not clash with CoreEngine web on `:8080`.
+Uses a **dedicated** Postgres + Redis (not CoreEngine `db`). UI on **127.0.0.1:8082** so it does not clash with CoreEngine web on `:8080` or local Keycloak on `:8081`.
 
 ```bash
 # After provision + Integration user:
@@ -40,9 +40,10 @@ npm run registry:seed-n8n-automation-user   # note printed password → .env CRM
 #   ACTIVEPIECES_BASE_URL=http://127.0.0.1:8082  # host BFF; Docker BFF → http://activepieces:80
 #   ACTIVEPIECES_WEBHOOK_SECRET=…               # or reuse N8N_WEBHOOK_SECRET
 # Optional: ACTIVEPIECES_PUBLISH_PORT=8082, AP_FRONTEND_URL=http://127.0.0.1:8082
+# Optional: AP_EXECUTION_MODE=UNSANDBOXED only if you trust every flow editor
 
 docker compose -f docker-compose.minimal.yml up -d activepieces activepieces-worker
-# Open http://127.0.0.1:8081 → create first admin → Catch Webhook flows
+# Open http://127.0.0.1:8082 → create first admin → Catch Webhook flows
 # Restart BFF after setting ACTIVEPIECES_BASE_URL so production secret checks apply:
 docker compose -f docker-compose.minimal.yml up -d bff
 ```
@@ -51,7 +52,7 @@ docker compose -f docker-compose.minimal.yml up -d bff
 
 | Compose service | Role |
 |-----------------|------|
-| `activepieces` | App + UI (host `127.0.0.1:8081` → container `:80`) |
+| `activepieces` | App + UI (host `127.0.0.1:8082` → container `:80`) |
 | `activepieces-worker` | Runs flows (`AP_FRONTEND_URL=http://activepieces` for Docker DNS) |
 | `activepieces-db` | pgvector Postgres for Activepieces only |
 | `activepieces-redis` | Job queue |
@@ -62,15 +63,16 @@ docker compose -f docker-compose.minimal.yml up -d bff
 |----------|---------|
 | `ACTIVEPIECES_BASE_URL` | Origin the BFF reaches. Host `bff:dev` → `http://127.0.0.1:{ACTIVEPIECES_PUBLISH_PORT}`; Compose BFF → `http://activepieces:80`. Required for `target=activepieces` |
 | `ACTIVEPIECES_WEBHOOK_SECRET` | Injected as `X-CRM-Flow-Secret` on BFF → Activepieces. Falls back to `N8N_WEBHOOK_SECRET` if unset |
-| `ACTIVEPIECES_PUBLISH_PORT` | Host port for the UI (default `8081`) |
-| `AP_FRONTEND_URL` | URL browsers use (default `http://127.0.0.1:8081`) — Live URLs in the UI |
-| `ACTIVEPIECES_SEED_URL` | Host URL for `registry:seed-activepieces-flows` (defaults to `AP_FRONTEND_URL` / `127.0.0.1:8081`) |
+| `ACTIVEPIECES_PUBLISH_PORT` | Host port for the UI (default `8082`; Keycloak uses `8081`) |
+| `AP_FRONTEND_URL` | URL browsers use (default `http://127.0.0.1:8082`) — Live URLs in the UI |
+| `ACTIVEPIECES_SEED_URL` | Host URL for `registry:seed-activepieces-flows` (defaults to `AP_FRONTEND_URL` / `127.0.0.1:8082`) |
+| `AP_EXECUTION_MODE` | Default `SANDBOX_CODE_ONLY` (V8 isolate for Code steps). Override only with trusted editors |
 | `AP_EMAIL` / `AP_PASSWORD` | Activepieces admin for CE JWT seed (aliases: `ACTIVEPIECES_EMAIL` / `ACTIVEPIECES_PASSWORD`) |
 | `AP_ENCRYPTION_KEY` | 32 hex chars — required by compose; keep fixed or connections become unreadable |
 | `AP_JWT_SECRET` | Required by compose |
 | `AP_POSTGRES_PASSWORD` | Password for `activepieces-db` |
 | `FLOWS_HTTP_ALLOWED_HOSTS` | Include `activepieces,activepieces:80` (minimal compose default already does) |
-| `BFF_URL` | Reachable BFF from Activepieces. Host `bff:dev` → `http://host.docker.internal:4000`; Compose BFF → `http://bff:4000` |
+| `BFF_URL` | Reachable BFF from Activepieces. Compose default `http://bff:4000`. Host `bff:dev` is published on `127.0.0.1` only, so `host.docker.internal:4000` cannot reach it unless you republish BFF on a Docker-reachable address |
 | `CRM_N8N_EMAIL` / `CRM_N8N_PASSWORD` | Same Integration user as n8n templates |
 
 Production BFF refuses to start if `ACTIVEPIECES_BASE_URL` is set without a webhook secret.
@@ -81,7 +83,7 @@ Platform **API Keys** are Enterprise-only. On MIT, seed with a **user JWT** (adm
 
 ```bash
 # .env: AP_EMAIL, AP_PASSWORD, ACTIVEPIECES_WEBHOOK_SECRET, CRM_N8N_EMAIL, CRM_N8N_PASSWORD
-# Optional: ACTIVEPIECES_SEED_URL=http://127.0.0.1:8081  BFF_URL=http://host.docker.internal:4000
+# Optional: ACTIVEPIECES_SEED_URL=http://127.0.0.1:8082  BFF_URL=http://bff:4000
 npm run registry:seed-n8n-automation-user   # Integration user for BFF login pieces
 npm run registry:seed-activepieces-flows    # or --sign-up on a fresh instance; --dry-run; --only=sync_promo_prices
 ```
@@ -95,7 +97,7 @@ Imports `docs/activepieces/*.flow.json`, publishes them, and upserts Setup → E
 3. Copy the Live URL id → Setup → External Flows → Destination **Your Activepieces (MIT)** → paste flow id. Optional: **Wait for response (/sync)**.
 4. Add HTTP pieces: `POST {BFF_URL}/auth/login`, then GraphQL / REST with `Authorization: Bearer {{…body.access_token}}` and `X-CRM-Automation: activepieces`.
    The HTTP piece nests JSON under **`body`** — use `BFF Login → body → access_token`, not a top-level `access_token`. Easier: Credentials → **Bearer Token** and paste that same field as Token.
-   With host `npm run bff:dev` (no Compose `bff` container), use `http://host.docker.internal:4000` in every HTTP URL — `http://bff:4000` only resolves when the Compose `bff` service is up.
+   With host `npm run bff:dev` (no Compose `bff` container), Activepieces cannot reach a BFF published only on `127.0.0.1:4000`. Run the Compose `bff` service (`http://bff:4000`) or republish the host BFF on an address Docker can reach, then set `BFF_URL`.
 5. Prefer leaving pack seeds on n8n when this customer uses only Activepieces — switch each flow key’s destination in Setup.
 
 ## Piece sketch (Message outbox / document)
@@ -149,7 +151,9 @@ Importable template: [`snapshot-parameter-reference.flow.json`](./snapshot-param
 |-------|----------|
 | **Webhook secret** | BFF sends `X-CRM-Flow-Secret` only to hosts under `ACTIVEPIECES_BASE_URL`. Configure Catch Webhook Header Auth to require that header. |
 | **No direct DB** | HTTP/GraphQL to BFF only — never point pieces at CoreEngine Postgres |
-| **Network** | UI bound to loopback; BFF uses Docker DNS `activepieces:80` |
+| **Network** | UI bound to loopback; BFF uses Docker DNS `activepieces:80`. Compose BFF is `http://bff:4000` |
+| **Sandbox** | Default `AP_EXECUTION_MODE=SANDBOX_CODE_ONLY`. Code steps cannot `require` or read the worker environment |
+| **Trusted editors** | Anyone who can edit flows can still read project variables (`CRM_N8N_PASSWORD`, webhook secret) through HTTP pieces. Treat Activepieces editors as trusted operators |
 | **Keys** | Keep `AP_ENCRYPTION_KEY` / `AP_JWT_SECRET` fixed across recreate |
 
 ## Related

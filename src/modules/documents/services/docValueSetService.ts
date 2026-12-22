@@ -9,6 +9,7 @@ import {
   bridgeReadItems,
   bridgeUpdateItem,
 } from '@/core/graphql/itemsBridge'
+import { stripDocumentAssetTickets } from '@/core/graphql/filesProxy'
 import {
   DOC_ARCHIVED_FIELD,
   DOC_VALUE_SET_COLLECTION,
@@ -131,7 +132,7 @@ export async function saveDocValueSet(
   const payload: Record<string, unknown> = {
     name,
     template: templateId,
-    values: input.values,
+    values: stripDocumentAssetTickets(input.values),
     [DOC_ARCHIVED_FIELD]: false,
   }
   if (input.description !== undefined) {

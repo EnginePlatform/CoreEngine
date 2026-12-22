@@ -16,7 +16,7 @@
 # UI (optional): http://localhost:8080
 # n8n (optional): http://127.0.0.1:5678 only (not LAN) — import docs/n8n/*.workflow.json
 #   BFF reaches n8n on the Docker network (http://n8n:5678). Hardening: docs/n8n/README.md
-# Activepieces MIT (always, restart: always): http://127.0.0.1:8081
+# Activepieces MIT (always, restart: always): http://127.0.0.1:8082
 #   Required in .env: AP_ENCRYPTION_KEY, AP_JWT_SECRET, AP_POSTGRES_PASSWORD,
 #   ACTIVEPIECES_WEBHOOK_SECRET. docs/activepieces/README.md
 
@@ -83,7 +83,7 @@ services:
       - ./supabase:/app/supabase
       - ./docs/n8n:/app/docs/n8n:ro
       - ./docs/activepieces:/app/docs/activepieces:ro
-      - ./.env:/app/.env
+      - ./.env:/app/.env:ro
     depends_on:
       db:
         condition: service_healthy
@@ -142,7 +142,7 @@ services:
       - bff
 
   # MIT Activepieces. Upstream image ghcr.io/activepieces/activepieces (not baked into CoreEngine).
-  # Own Postgres + Redis (do not reuse CoreEngine db). UI on 127.0.0.1:8081 (avoids clash with web:8080).
+  # Own Postgres + Redis (do not reuse CoreEngine db). UI on 127.0.0.1:8082 (avoids web:8080 and Keycloak:8081).
   # restart: always — Docker starts these again whenever the daemon starts.
   # Before start: AP_ENCRYPTION_KEY (32 hex), AP_JWT_SECRET, AP_POSTGRES_PASSWORD,
   # ACTIVEPIECES_WEBHOOK_SECRET (or N8N_WEBHOOK_SECRET).
@@ -183,7 +183,7 @@ services:
       AP_CONTAINER_TYPE: APP
       AP_ENVIRONMENT: ${AP_ENVIRONMENT:-prod}
       # Browser / copied Live URLs — loopback only (host port below).
-      AP_FRONTEND_URL: ${AP_FRONTEND_URL:-http://127.0.0.1:8081}
+      AP_FRONTEND_URL: ${AP_FRONTEND_URL:-http://127.0.0.1:8082}
       AP_ENCRYPTION_KEY: ${AP_ENCRYPTION_KEY:?Set AP_ENCRYPTION_KEY in .env (32 hex chars) before starting Activepieces}
       AP_JWT_SECRET: ${AP_JWT_SECRET:?Set AP_JWT_SECRET in .env before starting Activepieces}
       AP_POSTGRES_DATABASE: ${AP_POSTGRES_DATABASE:-activepieces}
@@ -193,17 +193,18 @@ services:
       AP_POSTGRES_PASSWORD: ${AP_POSTGRES_PASSWORD:?Set AP_POSTGRES_PASSWORD in .env before starting Activepieces}
       AP_REDIS_HOST: activepieces-redis
       AP_REDIS_PORT: 6379
-      AP_EXECUTION_MODE: ${AP_EXECUTION_MODE:-UNSANDBOXED}
+      AP_EXECUTION_MODE: ${AP_EXECUTION_MODE:-SANDBOX_CODE_ONLY}
       AP_TELEMETRY_ENABLED: ${AP_TELEMETRY_ENABLED:-false}
       AP_WEBHOOK_TIMEOUT_SECONDS: ${AP_WEBHOOK_TIMEOUT_SECONDS:-30}
       # Same Integration user as n8n templates (HTTP pieces → BFF).
-      # Host `npm run bff:dev` → host.docker.internal; Compose `bff` service → http://bff:4000
-      BFF_URL: ${BFF_URL:-http://host.docker.internal:4000}
+      # Compose `bff` is on Docker DNS. Host `bff:dev` cannot be reached via
+      # host.docker.internal while BFF is published only on 127.0.0.1.
+      BFF_URL: ${BFF_URL:-http://bff:4000}
       ACTIVEPIECES_WEBHOOK_SECRET: ${ACTIVEPIECES_WEBHOOK_SECRET:-}
       CRM_N8N_EMAIL: ${CRM_N8N_EMAIL:-}
       CRM_N8N_PASSWORD: ${CRM_N8N_PASSWORD:-}
     ports:
-      - "127.0.0.1:${ACTIVEPIECES_PUBLISH_PORT:-8081}:80"
+      - "127.0.0.1:${ACTIVEPIECES_PUBLISH_PORT:-8082}:80"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -232,10 +233,10 @@ services:
       AP_POSTGRES_PASSWORD: ${AP_POSTGRES_PASSWORD:?Set AP_POSTGRES_PASSWORD in .env before starting Activepieces}
       AP_REDIS_HOST: activepieces-redis
       AP_REDIS_PORT: 6379
-      AP_EXECUTION_MODE: ${AP_EXECUTION_MODE:-UNSANDBOXED}
+      AP_EXECUTION_MODE: ${AP_EXECUTION_MODE:-SANDBOX_CODE_ONLY}
       AP_TELEMETRY_ENABLED: ${AP_TELEMETRY_ENABLED:-false}
       AP_FLOW_TIMEOUT_SECONDS: ${AP_FLOW_TIMEOUT_SECONDS:-600}
-      BFF_URL: ${BFF_URL:-http://host.docker.internal:4000}
+      BFF_URL: ${BFF_URL:-http://bff:4000}
       ACTIVEPIECES_WEBHOOK_SECRET: ${ACTIVEPIECES_WEBHOOK_SECRET:-}
       CRM_N8N_EMAIL: ${CRM_N8N_EMAIL:-}
       CRM_N8N_PASSWORD: ${CRM_N8N_PASSWORD:-}
