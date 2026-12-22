@@ -26,7 +26,7 @@ export function normalizePhoneDigits(phone: string): string {
 
 /**
  * Exact digit match after normalize, or country-code prefix (±1–3 digits) when
- * the national number is at least 8 digits (`+39…` vs local / `0039…`).
+ * the national number is at least 9 digits (`+39…` vs local / `0039…`).
  */
 export function phonesMatchNormalized(a: string, b: string): boolean {
   const na = normalizePhoneDigits(a)
@@ -35,7 +35,7 @@ export function phonesMatchNormalized(a: string, b: string): boolean {
   if (na === nb) return true
   const [longer, shorter] = na.length >= nb.length ? [na, nb] : [nb, na]
   return (
-    shorter.length >= 8 &&
+    shorter.length >= 9 &&
     longer.length - shorter.length <= 3 &&
     longer.endsWith(shorter)
   )

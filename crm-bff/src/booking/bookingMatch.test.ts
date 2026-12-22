@@ -78,6 +78,7 @@ describe('bookingMatch', () => {
       phonesMatchNormalized('+39 02 12345678', '00390212345678'),
     ).toBe(true)
     expect(phonesMatchNormalized('0212345678', '+390212345678')).toBe(true)
+    expect(phonesMatchNormalized('12345678', '+3912345678')).toBe(false)
   })
 
   it('requires name agreement for phone-only patient match', () => {

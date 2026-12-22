@@ -574,13 +574,13 @@ const messages = {
       loadError: 'Failed to load MCP credentials',
       settingsHeading: 'Server',
       settingsHint:
-        'Enable the Streamable HTTP endpoint for Cursor/Claude. Takes effect immediately — no BFF restart.',
+        'Enable the Streamable HTTP endpoint for Cursor/Claude. Stored in org settings for every BFF replica. MCP_HTTP_ENABLED=false in env locks this off.',
       httpEnabled: 'MCP HTTP endpoint',
       httpEnabledOn: 'MCP HTTP endpoint enabled.',
       httpEnabledOff: 'MCP HTTP endpoint disabled.',
       schemaWriteEnabled: 'Allow schema / layout write tools',
       schemaWriteHint:
-        'Still queues for human approval. Requires schema scope on the credential.',
+        'Still queues for human approval. Requires schema scope on the credential. MCP_SCHEMA_WRITE_ENABLED=false in env locks this off.',
       schemaWriteOn: 'MCP schema/layout writes enabled.',
       schemaWriteOff: 'MCP schema/layout writes disabled.',
       settingsError: 'Failed to update MCP settings',

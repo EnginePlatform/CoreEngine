@@ -9,10 +9,17 @@ vi.mock('../auth/accessGuards.js', () => ({
     requireAuthenticatedUser(...args),
 }))
 
+vi.mock('../services/orgSettingsService.js', () => ({
+  getOrgSetting: vi.fn(async () => null),
+  upsertOrgSetting: vi.fn(async () => undefined),
+}))
+
 import { assertToolAccess } from './auth.js'
+import { invalidateMcpSettingsCache } from './settings.js'
 
 describe('MCP assertToolAccess', () => {
   beforeEach(() => {
+    invalidateMcpSettingsCache()
     requireAdminAccess.mockReset()
     requireAuthenticatedUser.mockReset()
   })

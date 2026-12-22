@@ -1,9 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../services/orgSettingsService.js', () => ({
+  getOrgSetting: vi.fn(async () => null),
+  upsertOrgSetting: vi.fn(async () => undefined),
+}))
+
 import {
   mcpQueryMaxLimit,
   mcpRateLimitPerMinute,
   mcpSchemaWriteEnabled,
 } from './limits.js'
+import { invalidateMcpSettingsCache } from './settings.js'
 
 const KEYS = [
   'MCP_SCHEMA_WRITE_ENABLED',
@@ -14,6 +21,7 @@ const KEYS = [
 const saved: Record<string, string | undefined> = {}
 
 afterEach(() => {
+  invalidateMcpSettingsCache()
   for (const key of KEYS) {
     if (saved[key] === undefined) delete process.env[key]
     else process.env[key] = saved[key]
@@ -26,16 +34,22 @@ function stash(key: (typeof KEYS)[number]): void {
 }
 
 describe('mcp limits', () => {
-  it('defaults schema write off', () => {
+  it('defaults schema write off', async () => {
     stash('MCP_SCHEMA_WRITE_ENABLED')
     delete process.env.MCP_SCHEMA_WRITE_ENABLED
-    expect(mcpSchemaWriteEnabled()).toBe(false)
+    await expect(mcpSchemaWriteEnabled()).resolves.toBe(false)
   })
 
-  it('enables schema write when flagged', () => {
+  it('enables schema write when flagged', async () => {
     stash('MCP_SCHEMA_WRITE_ENABLED')
     process.env.MCP_SCHEMA_WRITE_ENABLED = 'true'
-    expect(mcpSchemaWriteEnabled()).toBe(true)
+    await expect(mcpSchemaWriteEnabled()).resolves.toBe(true)
+  })
+
+  it('keeps schema write off when env is explicitly false', async () => {
+    stash('MCP_SCHEMA_WRITE_ENABLED')
+    process.env.MCP_SCHEMA_WRITE_ENABLED = 'false'
+    await expect(mcpSchemaWriteEnabled()).resolves.toBe(false)
   })
 
   it('caps rate and query limits', () => {

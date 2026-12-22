@@ -525,13 +525,13 @@ const messages = {
       loadError: 'Не вдалося завантажити облікові дані MCP',
       settingsHeading: 'Сервер',
       settingsHint:
-        'Увімкніть Streamable HTTP для Cursor/Claude. Діє одразу — без перезапуску BFF.',
+        'Увімкніть Streamable HTTP для Cursor/Claude. Зберігається в org settings для всіх реплік BFF. MCP_HTTP_ENABLED=false в env блокує увімкнення.',
       httpEnabled: 'MCP HTTP endpoint',
       httpEnabledOn: 'MCP HTTP endpoint увімкнено.',
       httpEnabledOff: 'MCP HTTP endpoint вимкнено.',
       schemaWriteEnabled: 'Дозволити інструменти зміни схеми / макетів',
       schemaWriteHint:
-        'Усе одно йде на підтвердження людиною. Потрібен scope schema на облікових даних.',
+        'Усе одно йде на підтвердження людиною. Потрібен scope schema на облікових даних. MCP_SCHEMA_WRITE_ENABLED=false в env блокує увімкнення.',
       schemaWriteOn: 'Запис схеми/макетів через MCP увімкнено.',
       schemaWriteOff: 'Запис схеми/макетів через MCP вимкнено.',
       settingsError: 'Не вдалося оновити налаштування MCP',

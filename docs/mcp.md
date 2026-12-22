@@ -5,7 +5,8 @@ CoreEngine exposes a **Model Context Protocol** server on the BFF so Claude, Cur
 ## Enable
 
 ```env
-MCP_HTTP_ENABLED=true
+# Optional operator defaults / kill switches. Explicit false locks Setup off.
+# MCP_HTTP_ENABLED=true
 # Schema/layout write tools (upsert_object_schema, update_role_layout) — default off
 # MCP_SCHEMA_WRITE_ENABLED=false
 # Per-user MCP HTTP calls / minute (default 120) — in-process per BFF instance
@@ -14,7 +15,7 @@ MCP_HTTP_ENABLED=true
 # MCP_QUERY_MAX_LIMIT=50
 ```
 
-Restart the BFF. Endpoint:
+Setup → MCP stores the live toggles in `org_settings` (`ops.mcp`) so every BFF replica sees the same flags. An env var set explicitly to off (`false` / `0` / `off`) always wins and cannot be overridden in the UI. Endpoint:
 
 ```text
 http://localhost:4000/api/v1/mcp
@@ -58,7 +59,7 @@ OIDC IdP access tokens via JWKS are **not** accepted. See [oidc-sso.md](./oidc-s
 
 **Default is `read`.** Issue write/schema only when an admin consciously opts in. Prefer short TTL + least privilege.
 
-`schema` tools also require `MCP_SCHEMA_WRITE_ENABLED=true`. That env flag is **coarse** (all admins with a `schema`-scoped credential) — fine for a pilot.
+`schema` tools also require schema writes enabled (Setup → MCP, or `MCP_SCHEMA_WRITE_ENABLED=true` when the org setting is unset). Explicit `MCP_SCHEMA_WRITE_ENABLED=false` is an operator lock. The flag is **coarse** (all admins with a `schema`-scoped credential) — fine for a pilot.
 
 **What needs human approval today**
 
@@ -67,7 +68,7 @@ OIDC IdP access tokens via JWKS are **not** accepted. See [oidc-sso.md](./oidc-s
 | `query_records` / other read tools | Yes | No |
 | `create_record` / `update_record` | **Yes** (with `write` scope + object ACL) | **No** |
 | `retry_message` | No | Yes (`write` scope) |
-| `upsert_object_schema` / `update_role_layout` | No | Yes (`schema` + `MCP_SCHEMA_WRITE_ENABLED`) |
+| `upsert_object_schema` / `update_role_layout` | No | Yes (`schema` + schema writes enabled) |
 
 Ordinary record writes are **not** gated by pending approval. Treat a `write`-scoped credential as able to mutate any object the underlying user can Update/Create.
 
@@ -108,7 +109,7 @@ For a remote BFF use `https://…` only. Never put MCP tokens in tickets, chats,
 |------|---------|
 | `list_objects` | List business objects |
 | `inspect_schema` | Fields, relations, sensitivity, role layouts |
-| `upsert_object_schema` | Request object/field upsert — **`schema` scope + `MCP_SCHEMA_WRITE_ENABLED`**; **queues for Setup → MCP approval** |
+| `upsert_object_schema` | Request object/field upsert — **`schema` scope + schema writes enabled**; **queues for Setup → MCP approval** |
 | `update_role_layout` | Request role layout upsert — same gates; **queues for approval** |
 | `export_domain_pack` | Return pack-shaped JSON (no disk write) |
 | `validate_domain_pack` | Validate pack JSON shape |
@@ -158,12 +159,12 @@ A model-set boolean is **not** approval. Prompt injection cannot bypass the UI d
 Enqueue still requires:
 
 - Authenticated MCP credential with the right scope (`write` / `schema`)
-- For schema tools: `MCP_SCHEMA_WRITE_ENABLED=true`
+- For schema tools: schema writes enabled (Setup → MCP / `ops.mcp`; env `false` locks)
 - For `retry_message`: Update ACL on the Message at enqueue time (re-checked on approve)
 
 ### Admin schema writes are high-risk
 
-`upsert_object_schema` and `update_role_layout` can change who sees what. Enqueue stays **disabled** until `MCP_SCHEMA_WRITE_ENABLED=true`, the credential must include `schema`, and a human must approve the pending action. Prefer short-lived credentials; keep day-to-day MCP on `read`.
+`upsert_object_schema` and `update_role_layout` can change who sees what. Enqueue stays **disabled** until schema writes are enabled, the credential must include `schema`, and a human must approve the pending action. Prefer short-lived credentials; keep day-to-day MCP on `read`.
 
 ### Flow logs / PII
 

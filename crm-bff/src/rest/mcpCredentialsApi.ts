@@ -12,7 +12,11 @@ import {
   resolveAppUserPk,
   revokeMcpCredential,
 } from '../mcp/credentials.js'
-import { getMcpSettings, setMcpSettings } from '../mcp/settings.js'
+import {
+  getMcpSettings,
+  McpSettingsLockedError,
+  setMcpSettings,
+} from '../mcp/settings.js'
 
 function authFromRequest(request: FastifyRequest) {
   return {
@@ -32,7 +36,7 @@ export async function registerMcpCredentialsApi(
   app.get('/api/v1/mcp/settings', async (request, reply) => {
     try {
       await requireAdminAccess(authFromRequest(request))
-      return reply.send(getMcpSettings())
+      return reply.send(await getMcpSettings())
     } catch (error) {
       return sendAuthError(reply, error)
     }
@@ -61,6 +65,9 @@ export async function registerMcpCredentialsApi(
       const settings = await setMcpSettings(me, patch)
       return reply.send(settings)
     } catch (error) {
+      if (error instanceof McpSettingsLockedError) {
+        return reply.status(error.statusCode).send({ error: error.message })
+      }
       return sendAuthError(reply, error)
     }
   })

@@ -10,7 +10,7 @@ CoreEngine separates your **Control Plane** (schema registry, role-scoped layout
 - **Backend-agnostic BFF:** Unified GraphQL & REST layer decoupling your UI configurations from underlying data providers.
 - **Built-in operational modules:** Resource scheduling, Kanban/Gantt projects, tiered/campaign pricing engines, and scheduled background tasks.
 - **Teams peer-read + Regions:** Same-team (and optional same-role) peer **read** on owner-secured objects; multi-site `region_id` from verified identity only (`access_all_regions` audited, fail closed). See [`docs/security.md`](docs/security.md).
-- **Built-in MCP server:** Off by default (`MCP_HTTP_ENABLED`); Setup → MCP `ce_mcp_…` credentials; same object ACL / FLS / owner RLS / region scope as the UI. Doc: [`docs/mcp.md`](docs/mcp.md).
+- **Built-in MCP server:** Off by default; Setup → MCP stores the toggle in org settings (`MCP_HTTP_ENABLED=false` locks it off). `ce_mcp_…` credentials; same object ACL / FLS / owner RLS / region scope as the UI. Doc: [`docs/mcp.md`](docs/mcp.md).
 - **Structured documents:** [DocEngine](https://docengine.pro/) interactive editor — typed fields, `$payload` Mapping, in-document fill, HTML preview, and PDF from one `EditorDocument` model (sections/tables grow with data; not fixed-coordinate pixel grids). List Document reports and selected-group tree reports ship from the same templates. See [docengine.pro/docs](https://docengine.pro/docs).
 - **Git-versioned domain packs:** Ship and version full vertical configurations as code (see [`docs/domain-packs.md`](docs/domain-packs.md) for starter packs including **Sales**, **Pricing**, **Clinic**, and **Documents**).
 

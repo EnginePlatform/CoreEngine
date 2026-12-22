@@ -38,6 +38,18 @@ export type McpSettingsDto = {
   httpEnabled: boolean
   schemaWriteEnabled: boolean
   endpoint: string
+  httpLockedOff: boolean
+  schemaWriteLockedOff: boolean
+}
+
+function mapMcpSettings(body: Partial<McpSettingsDto>): McpSettingsDto {
+  return {
+    httpEnabled: Boolean(body.httpEnabled),
+    schemaWriteEnabled: Boolean(body.schemaWriteEnabled),
+    endpoint: typeof body.endpoint === 'string' ? body.endpoint : '',
+    httpLockedOff: Boolean(body.httpLockedOff),
+    schemaWriteLockedOff: Boolean(body.schemaWriteLockedOff),
+  }
 }
 
 export async function fetchMcpSettings(): Promise<McpSettingsDto> {
@@ -48,11 +60,7 @@ export async function fetchMcpSettings(): Promise<McpSettingsDto> {
   })
   if (!response.ok) throw new Error(await parseError(response))
   const body = (await response.json()) as Partial<McpSettingsDto>
-  return {
-    httpEnabled: Boolean(body.httpEnabled),
-    schemaWriteEnabled: Boolean(body.schemaWriteEnabled),
-    endpoint: typeof body.endpoint === 'string' ? body.endpoint : '',
-  }
+  return mapMcpSettings(body)
 }
 
 export async function patchMcpSettings(patch: {
@@ -67,11 +75,7 @@ export async function patchMcpSettings(patch: {
   })
   if (!response.ok) throw new Error(await parseError(response))
   const body = (await response.json()) as Partial<McpSettingsDto>
-  return {
-    httpEnabled: Boolean(body.httpEnabled),
-    schemaWriteEnabled: Boolean(body.schemaWriteEnabled),
-    endpoint: typeof body.endpoint === 'string' ? body.endpoint : '',
-  }
+  return mapMcpSettings(body)
 }
 
 export async function fetchMcpCredentials(): Promise<McpCredentialDto[]> {

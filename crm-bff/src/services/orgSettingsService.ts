@@ -8,6 +8,7 @@ import { query } from '../db/pool.js'
  * - `files_upload` — allowed image MIME types, max upload MB
  * - `ops.failed_run_notify` — `{ enabled: boolean }`
  * - `ops.maintenance` — `{ enabled, freezeWrites, message, updatedAt, updatedBy }`
+ * - `ops.mcp` — `{ httpEnabled, schemaWriteEnabled }`
  * Keep new keys non-secret, or redact before any audit write.
  */
 export async function getOrgSetting(settingKey: string): Promise<unknown> {

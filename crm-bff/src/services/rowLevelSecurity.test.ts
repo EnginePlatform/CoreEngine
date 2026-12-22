@@ -323,6 +323,22 @@ describe('region criteria', () => {
       }),
     ).not.toThrow()
     expect(() =>
+      assertRecordLocation(
+        me({ id: 'u1', locationId: 'reg-1' }),
+        'patient',
+        { location_id: null },
+        'update',
+      ),
+    ).toThrow('Permission denied: update on patient')
+    expect(() =>
+      assertRecordLocation(
+        me({ id: 'u1', locationId: 'reg-1' }),
+        'patient',
+        { location_id: null },
+        'delete',
+      ),
+    ).toThrow('Permission denied: delete on patient')
+    expect(() =>
       assertRecordLocation(me({ id: 'u1', locationId: 'reg-1' }), 'patient', {
         location_id: 'reg-2',
       }),

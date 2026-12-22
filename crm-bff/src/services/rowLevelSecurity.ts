@@ -44,8 +44,9 @@ import { bumpCacheEpoch, readCacheEpoch } from './cacheEpoch.js'
  * Admins are **not** an implicit all-locations bypass — only
  * `access_all_locations`, SYSTEM, Share across locations, or role
  * **View all locations** (read-only, per object) skips location filter/assert
- * on reads. Null/empty `location_id` means shared with every location (visible
- * to scoped callers as well as all-locations).
+ * on reads. Null/empty `location_id` means shared with every location for reads
+ * (visible to scoped callers as well as all-locations). Scoped update/delete
+ * require a matching home location.
  *
  * Enforcement surface (keep in sync when adding loaders):
  * - Facade: `findManyRecords` / `findOneRecord` / update / delete / `aggregateRecords`
@@ -745,8 +746,9 @@ export function readRecordLocationId(
 }
 
 /**
- * Require record.location_id matches identity location, or is null/empty
- * (shared with all locations). Scoped callers only.
+ * Require record.location_id matches identity location. Scoped callers only.
+ * Null/empty location_id is readable in every location; update/delete stay
+ * with Access all locations (or Admin with that grant).
  */
 export function assertRecordLocation(
   me: MeUser,
@@ -759,8 +761,11 @@ export function assertRecordLocation(
     throw new Error(`Permission denied: ${action} on ${entityApiName}`)
   }
   const rowLocation = readRecordLocationId(record)
-  // Null/empty location_id = shared globally (visible in every location).
-  if (!rowLocation) return
+  // Null/empty location_id = shared globally for reads.
+  if (!rowLocation) {
+    if (action === 'read') return
+    throw new Error(`Permission denied: ${action} on ${entityApiName}`)
+  }
   if (rowLocation === myLocation) return
   throw new Error(`Permission denied: ${action} on ${entityApiName}`)
 }

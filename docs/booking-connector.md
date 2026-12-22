@@ -59,14 +59,14 @@ Old `/api/v1/booking/locations` + create `locationId` (catalog) are removed — 
 
 ## Patient matching (trusted hub)
 
-Create matches an existing patient by **case-insensitive email**, then **normalized phone + name** (digits; `+39` / `0039` treated alike; phone-only also requires first+last or display name), else creates one. Lookup runs **before** the practitioner lock; if a brand-new patient is created and the appointment then hits the overlap constraint, that patient is soft-deleted so retries do not leave orphans. The response returns `patientId`, so it confirms whether a patient already exists. Acceptable when ScheduleEngine (or another trusted hub) has already verified contact; do **not** expose this API publicly without verification / captcha / OTP.
+Create matches an existing patient by **case-insensitive email**, then **normalized phone + name** (digits; `+39` / `0039` treated alike when the national number is at least 9 digits; phone-only also requires first+last or display name), else creates one. Existing patient names are left unchanged; blank name fields may be filled. Lookup runs **before** the practitioner lock; if a brand-new patient is created and the appointment then hits the overlap constraint, that patient is soft-deleted so retries do not leave orphans. The response returns `appointmentId` and `appointmentName`. Acceptable when ScheduleEngine (or another trusted hub) has already verified contact; do **not** expose this API publicly without verification / captcha / OTP.
 
 ## Limitations (shipped)
 
 | Topic | Behavior |
 |-------|----------|
 | **Trust boundary** | Opaque static `BOOKING_API_KEY` (env). No per-call audit table beyond BFF warn logs on 401; rotate by changing env + restart. Failed attempts are IP rate-limited in Postgres (`app_rate_limit_buckets`; migrate `202612030001`) so multi-replica BFFs share the window. |
-| **Public exposure** | Not safe as a raw public internet API: patient match returns `patientId` (existence oracle); no OTP / captcha on create. Put ScheduleEngine (or equivalent) in front with verified contact. |
+| **Public exposure** | Not safe as a raw public internet API: no OTP / captcha on create. Put ScheduleEngine (or equivalent) in front with verified contact. |
 | **Double-book** | Booking API uses an **in-process** per-practitioner lock (single instance only). DB constraint `appointment_practitioner_no_overlap` (GiST exclude on practitioner + time range; migrate `202612020002` + ddlSync after clinic pack) covers booking API, UI, and multi-replica. Overlap → 409. |
 | **Availability** | Range capped at **31 days**; schedule/busy queries capped at **1000** rows each (`truncated: true` when hit). Hub must page or narrow the window. |
 | **Location stamp** | All-locations service user **requires** `regionId`; BFF stamps `location_id` from the first Location→Region link (by name). Patient email/phone match is filtered to that location. Scoped users: `regionId` must include their home location among Location→Region links (or be unmapped). One Region may link to several Locations. |

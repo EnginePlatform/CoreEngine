@@ -162,7 +162,10 @@ export async function resolveCreateLocationStamp(
 
   const fromClient =
     typeof clientLocationId === 'string' ? clientLocationId.trim() : ''
-  if (fromClient) return fromClient
+  if (fromClient) {
+    if (await locationIsActive(fromClient)) return fromClient
+    return null
+  }
 
   const assignedOwner =
     typeof options?.assignedOwnerId === 'string'

@@ -108,12 +108,21 @@ describe('regionContext', () => {
   })
 
   it('create stamp for all-locations prefers client, then Default', async () => {
+    queryMock.mockResolvedValueOnce([{ id: 'loc-client' }] as never)
     await expect(
       resolveCreateLocationStamp(
         me({ id: 'a1', accessAllLocations: true }),
         'loc-client',
       ),
     ).resolves.toBe('loc-client')
+
+    queryMock.mockResolvedValueOnce([] as never)
+    await expect(
+      resolveCreateLocationStamp(
+        me({ id: 'a1', accessAllLocations: true }),
+        'loc-inactive',
+      ),
+    ).resolves.toBeNull()
 
     queryMock
       .mockResolvedValueOnce([{ id: 'loc-default' }] as never) // Default by name

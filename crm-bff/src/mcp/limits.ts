@@ -15,8 +15,9 @@ function envInt(name: string, fallback: number, min: number, max: number): numbe
 }
 
 /** Schema / layout write tools (upsert_object_schema, update_role_layout). Default off. */
-export function mcpSchemaWriteEnabled(): boolean {
-  return envFlag('MCP_SCHEMA_WRITE_ENABLED', false)
+export async function mcpSchemaWriteEnabled(): Promise<boolean> {
+  const { isMcpSchemaWriteEnabled } = await import('./settings.js')
+  return isMcpSchemaWriteEnabled()
 }
 
 /** Max MCP HTTP tool invocations per user per minute. */

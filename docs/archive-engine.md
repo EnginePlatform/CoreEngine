@@ -10,7 +10,7 @@ Enabled status shows on Entity parameters (read-only). Edit rules in **EngineCon
 **Do not** implement ClickHouse workers or cold blob storage inside CoreEngine. This repo only:
 
 1. Stores admin archive config on entities (`backend_config.archive`) — **edited in private EngineConsole** (Archive admin), not in CoreEngine Setup UI. Entity parameters shows enabled/disabled status only.
-2. Proxies history reads through the BFF (`GET /api/v1/archive/records`) with **location from verified identity** (`resolveLocationScope`) — Account record **Order history** button
+2. Proxies history reads through the BFF (`GET /api/v1/archive/records`) with **location from verified identity** (`resolveLocationScope`), then applies **owner / peer RLS** and **field-tier redaction** before returning frozen packages — Account record **Order history** button
 3. Links here for operators
 
 ## Locked product decisions

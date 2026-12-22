@@ -1,4 +1,4 @@
-import { getMaintenanceState } from '../services/maintenanceMode.js'
+import { assertMaintenanceAllowsWrites } from '../services/maintenanceMode.js'
 import { ensurePlatformScheduledTasks } from './platformTasks.js'
 import {
   failStaleRuns,
@@ -30,8 +30,9 @@ async function tick(): Promise<void> {
   if (ticking) return
   ticking = true
   try {
-    const maintenance = await getMaintenanceState()
-    if (maintenance.freezeWrites) {
+    try {
+      await assertMaintenanceAllowsWrites()
+    } catch {
       return
     }
     await failStaleRuns()

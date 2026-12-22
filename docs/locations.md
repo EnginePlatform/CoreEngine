@@ -21,7 +21,7 @@ Configure on **Setup → Users** (and the signed-in user menu Location picker).
 
 | Grant | Behavior |
 |-------|----------|
-| Home location only | `resolveLocationScope` → **scoped**. Lists/detail filter to home **or** null `location_id`. Cannot change `location_id` on record update. |
+| Home location only | `resolveLocationScope` → **scoped**. Lists/detail filter to home **or** null `location_id`. Update/delete require a matching home `location_id`. Cannot change `location_id` on record update. |
 | Access all locations | Mode **all**. Sees every site; must set Location on create. Picking a concrete location in the user menu clears the all-locations grant. |
 | Neither | **Fail closed** on location-scoped objects (including admins without an explicit grant). |
 
@@ -34,11 +34,11 @@ Independent of Owner RLS (both can apply).
 | Record `location_id` | Who can see it (when the object is location-scoped) |
 |----------------------|-----------------------------------------------------|
 | Set to a Location | Users scoped to that home location; users with Access all locations; roles with **All locations** on that object (read only) |
-| **Empty / null** | **Shared globally** — visible to every scoped user and to all-locations users |
+| **Empty / null** | **Shared globally for reads** — visible to every scoped user and to all-locations users. Scoped users cannot update or delete those rows; **Access all locations** (or Admin with that grant) maintains them. Whole-object catalogs should use **Share between locations**. |
 | Object has Share between locations On | Not location-filtered (ACL off); `location_id` kept for origin |
 | Object has no `location_id` | Not location-filtered (document catalogs: `profile`, `doc_*`) |
 
-**How to share one equipment / catalog row across sites:** clear Location on the record (all-locations users or Admin can do this on edit). Scoped users then see it in every location; site-specific rows stay filtered.
+**How to share one equipment / catalog row across sites:** clear Location on the record (all-locations users or Admin can do this on edit). Scoped users then see it in every location; updates stay with all-locations grants. Site-specific rows stay filtered. All-locations creates must supply an **active** `location_id`.
 
 ## Share between locations (object-level)
 

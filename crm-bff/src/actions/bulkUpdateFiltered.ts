@@ -57,6 +57,11 @@ function resolvePathValue(
   return current
 }
 
+function isPermissionDenied(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /permission denied/i.test(message)
+}
+
 function asFiniteNumber(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (typeof value === 'string' && value.trim()) {
@@ -155,14 +160,22 @@ export async function bulkUpdateFilteredFromAction(
         continue
       }
 
-      await updateRecord(
-        collection,
-        id,
-        { [targetField]: nextValue },
-        ['id', targetField],
-        { actorUserId: input.actorUserId ?? null, access },
-      )
-      updatedCount += 1
+      try {
+        await updateRecord(
+          collection,
+          id,
+          { [targetField]: nextValue },
+          ['id', targetField],
+          { actorUserId: input.actorUserId ?? null, access },
+        )
+        updatedCount += 1
+      } catch (error) {
+        if (isPermissionDenied(error)) {
+          skippedCount += 1
+          continue
+        }
+        throw error
+      }
     }
 
     return { createdCount: 0, updatedCount, skippedCount }
@@ -233,14 +246,22 @@ export async function bulkUpdateFilteredFromAction(
       continue
     }
 
-    await updateRecord(
-      collection,
-      id,
-      { [targetField]: nextValue },
-      ['id', targetField],
-      { actorUserId: input.actorUserId ?? null, access },
-    )
-    updatedCount += 1
+    try {
+      await updateRecord(
+        collection,
+        id,
+        { [targetField]: nextValue },
+        ['id', targetField],
+        { actorUserId: input.actorUserId ?? null, access },
+      )
+      updatedCount += 1
+    } catch (error) {
+      if (isPermissionDenied(error)) {
+        skippedCount += 1
+        continue
+      }
+      throw error
+    }
   }
 
   return { createdCount: 0, updatedCount, skippedCount }

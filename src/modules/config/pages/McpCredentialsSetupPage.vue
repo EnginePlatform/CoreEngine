@@ -439,7 +439,7 @@ onMounted(() => {
           {{
             t(
               'setup.mcp.settingsHint',
-              'Enable the Streamable HTTP endpoint for Cursor/Claude. Takes effect immediately — no BFF restart.',
+              'Enable the Streamable HTTP endpoint for Cursor/Claude. Stored in org settings for every BFF replica. MCP_HTTP_ENABLED=false in env locks this off.',
             )
           }}
         </p>
@@ -455,7 +455,7 @@ onMounted(() => {
             </div>
             <ToggleSwitch
               :model-value="Boolean(settings?.httpEnabled)"
-              :disabled="savingSettings || !settings"
+              :disabled="savingSettings || !settings || Boolean(settings?.httpLockedOff)"
               @update:model-value="toggleHttpEnabled"
             />
           </div>
@@ -468,14 +468,14 @@ onMounted(() => {
                 {{
                   t(
                     'setup.mcp.schemaWriteHint',
-                    'Still queues for human approval. Requires schema scope on the credential.',
+                    'Still queues for human approval. Requires schema scope on the credential. MCP_SCHEMA_WRITE_ENABLED=false in env locks this off.',
                   )
                 }}
               </div>
             </div>
             <ToggleSwitch
               :model-value="Boolean(settings?.schemaWriteEnabled)"
-              :disabled="savingSettings || !settings"
+              :disabled="savingSettings || !settings || Boolean(settings?.schemaWriteLockedOff)"
               @update:model-value="toggleSchemaWriteEnabled"
             />
           </div>

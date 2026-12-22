@@ -921,7 +921,8 @@ async function start() {
     app.log.info(
       `REST generate document at http://localhost:${port}/api/v1/documents/generate`,
     )
-    if (/^(1|true|yes|on)$/i.test(String(process.env.MCP_HTTP_ENABLED || ''))) {
+    const { isMcpHttpEnabled } = await import('./mcp/settings.js')
+    if (await isMcpHttpEnabled()) {
       app.log.info(`MCP Streamable HTTP at http://localhost:${port}/api/v1/mcp`)
     }
     startTaskScheduler()

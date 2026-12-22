@@ -1,8 +1,17 @@
 /**
  * Proxy to sibling ArchiveEngine for cold history.
  * Location scope from verified identity only (never client body/query location).
+ * Owner RLS and field-tier redaction run on the BFF before the payload is returned.
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { findOneRecord } from '../adapters/recordsAdapter.js'
+import {
+  ARCHIVE_FETCH_TIMEOUT_MS,
+  clampArchiveLimit,
+  filterArchiveListBody,
+  loadEntityArchiveConfig,
+  sanitizeArchiveDetailBody,
+} from '../archive/archiveAccess.js'
 import { requireAuthenticatedUser } from '../auth/accessGuards.js'
 import { resolveLocationScope } from '../auth/locationContext.js'
 import { readRolePreviewHeader } from '../auth/rolePreview.js'
@@ -41,21 +50,54 @@ async function proxyArchive(
     }
   }
   const url = `${archiveEngineBase()}${pathAndQuery}`
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-  })
-  const text = await res.text()
-  let body: unknown = null
   try {
-    body = text ? JSON.parse(text) : null
-  } catch {
-    body = { error: text || `ArchiveEngine HTTP ${res.status}` }
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      signal: AbortSignal.timeout(ARCHIVE_FETCH_TIMEOUT_MS),
+    })
+    const text = await res.text()
+    let body: unknown = null
+    try {
+      body = text ? JSON.parse(text) : null
+    } catch {
+      body = { error: text || `ArchiveEngine HTTP ${res.status}` }
+    }
+    return { status: res.status, body }
+  } catch (error) {
+    const timedOut =
+      error instanceof Error &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError')
+    return {
+      status: timedOut ? 504 : 502,
+      body: {
+        error: timedOut
+          ? 'ArchiveEngine request timed out'
+          : 'ArchiveEngine request failed',
+      },
+    }
   }
-  return { status: res.status, body }
+}
+
+async function resolvePartyEntity(
+  parentEntity: string,
+  partyField: string | null,
+): Promise<string | null> {
+  if (!partyField) return null
+  const rel = await query<{ related: string | null }>(
+    `SELECT rel.api_name AS related
+     FROM public.fields f
+     JOIN public.entities e ON e.id = f.entity_id
+     LEFT JOIN public.relations r ON r.field_id = f.id
+     LEFT JOIN public.entities rel ON rel.id = r.related_entity_id
+     WHERE e.api_name = $1 AND f.api_name = $2 AND f.deleted_at IS NULL
+     LIMIT 1`,
+    [parentEntity, partyField],
+  )
+  return rel[0]?.related ? String(rel[0].related) : null
 }
 
 export async function registerArchiveRestApi(
@@ -124,17 +166,7 @@ export async function registerArchiveRestApi(
 
       let partyEntity: string | null = null
       if (archive.partyField) {
-        const rel = await query<{ related: string | null }>(
-          `SELECT rel.api_name AS related
-           FROM public.fields f
-           JOIN public.entities e ON e.id = f.entity_id
-           LEFT JOIN public.relations r ON r.field_id = f.id
-           LEFT JOIN public.entities rel ON rel.id = r.related_entity_id
-           WHERE e.api_name = $1 AND f.api_name = $2 AND f.deleted_at IS NULL
-           LIMIT 1`,
-          [apiName, archive.partyField],
-        )
-        partyEntity = rel[0]?.related ? String(rel[0].related) : null
+        partyEntity = await resolvePartyEntity(apiName, archive.partyField)
       }
 
       if (partyFilter) {
@@ -180,7 +212,7 @@ export async function registerArchiveRestApi(
     const q = request.query as Record<string, unknown>
     const entity = String(q.entity || '').trim().toLowerCase()
     const clientId = String(q.clientId || '').trim()
-    const limit = String(q.limit || '50')
+    const limit = clampArchiveLimit(q.limit)
     if (!entity || !clientId) {
       return reply
         .status(400)
@@ -201,6 +233,21 @@ export async function registerArchiveRestApi(
       return reply.status(403).send({ error: message })
     }
 
+    const archive = await loadEntityArchiveConfig(entity)
+    const partyEntity = await resolvePartyEntity(
+      entity,
+      archive?.partyField ?? null,
+    )
+    if (partyEntity) {
+      try {
+        await findOneRecord(partyEntity, clientId, ['id'], { me })
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Permission denied'
+        return reply.status(403).send({ error: message })
+      }
+    }
+
     const scope = await resolveLocationScope(me)
     if (scope.mode === 'deny') {
       return reply.status(403).send({ error: 'Location access denied' })
@@ -209,7 +256,7 @@ export async function registerArchiveRestApi(
     const params = new URLSearchParams()
     params.set('entity', entity)
     params.set('clientId', clientId)
-    params.set('limit', limit)
+    params.set('limit', String(limit))
     if (scope.mode === 'all') {
       params.set('accessAllLocations', 'true')
     } else if (scope.locationId) {
@@ -217,7 +264,11 @@ export async function registerArchiveRestApi(
     }
 
     const proxied = await proxyArchive(`/archive/records?${params}`)
-    return reply.status(proxied.status).send(proxied.body)
+    if (proxied.status >= 400) {
+      return reply.status(proxied.status).send(proxied.body)
+    }
+    const filtered = await filterArchiveListBody(me, entity, proxied.body)
+    return reply.status(proxied.status).send(filtered)
   })
 
   app.get<{
@@ -273,6 +324,13 @@ export async function registerArchiveRestApi(
     const proxied = await proxyArchive(
       `/archive/records/${encodeURIComponent(entity)}/${encodeURIComponent(id)}${qs ? `?${qs}` : ''}`,
     )
-    return reply.status(proxied.status).send(proxied.body)
+    if (proxied.status >= 400) {
+      return reply.status(proxied.status).send(proxied.body)
+    }
+    const sanitized = await sanitizeArchiveDetailBody(me, entity, proxied.body)
+    if (!sanitized.ok) {
+      return reply.status(sanitized.status).send({ error: sanitized.error })
+    }
+    return reply.status(proxied.status).send(sanitized.body)
   })
 }

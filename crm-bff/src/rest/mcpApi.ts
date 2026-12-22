@@ -1,7 +1,7 @@
 /**
  * MCP Streamable HTTP endpoint for CoreEngine.
- * POST/GET/DELETE /api/v1/mcp — always registered; gated per request by MCP_HTTP_ENABLED
- * (toggleable at runtime from Setup → MCP).
+ * POST/GET/DELETE /api/v1/mcp — always registered; gated per request by MCP HTTP
+ * (Setup → MCP / org_settings, with MCP_HTTP_ENABLED=false as operator lock).
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
@@ -78,7 +78,7 @@ async function sendWebResponse(
 
 export async function registerMcpApi(app: FastifyInstance): Promise<void> {
   const handler = async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!isMcpHttpEnabled()) {
+    if (!(await isMcpHttpEnabled())) {
       return reply.status(503).send({
         error:
           'MCP HTTP is disabled. Enable it in Setup → MCP (or set MCP_HTTP_ENABLED=true).',
@@ -184,11 +184,11 @@ export async function registerMcpApi(app: FastifyInstance): Promise<void> {
     handler,
   })
 
-  if (isMcpHttpEnabled()) {
+  if (await isMcpHttpEnabled()) {
     app.log.info('MCP Streamable HTTP at /api/v1/mcp')
   } else {
     app.log.info(
-      'MCP Streamable HTTP registered but disabled (Setup → MCP or MCP_HTTP_ENABLED=true)',
+      'MCP Streamable HTTP registered but disabled (Setup → MCP, unless MCP_HTTP_ENABLED=false)',
     )
   }
 }

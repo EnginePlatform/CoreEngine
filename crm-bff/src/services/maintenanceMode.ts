@@ -60,16 +60,20 @@ export function invalidateMaintenanceCache(): void {
   cache = null
 }
 
+async function loadMaintenanceState(): Promise<MaintenanceState> {
+  const raw = await getOrgSetting(MAINTENANCE_SETTING_KEY)
+  const state = normalizeMaintenanceState(raw)
+  cache = { at: Date.now(), state }
+  return state
+}
+
 export async function getMaintenanceState(): Promise<MaintenanceState> {
   const now = Date.now()
   if (cache && now - cache.at < CACHE_MS) return cache.state
   try {
-    const raw = await getOrgSetting(MAINTENANCE_SETTING_KEY)
-    const state = normalizeMaintenanceState(raw)
-    cache = { at: now, state }
-    return state
+    return await loadMaintenanceState()
   } catch {
-    return { ...DEFAULT_STATE }
+    return cache?.state ?? { ...DEFAULT_STATE }
   }
 }
 
@@ -110,7 +114,20 @@ export async function assertMaintenanceAllowsUser(me: {
 }
 
 export async function assertMaintenanceAllowsWrites(): Promise<void> {
-  const state = await getMaintenanceState()
+  let state: MaintenanceState
+  try {
+    const now = Date.now()
+    state =
+      cache && now - cache.at < CACHE_MS
+        ? cache.state
+        : await loadMaintenanceState()
+  } catch {
+    throw new MaintenanceModeError(
+      MAINTENANCE_WRITES_FROZEN_CODE,
+      'Writes are frozen because maintenance state could not be read. Try again after the database recovers.',
+      503,
+    )
+  }
   if (!state.freezeWrites) return
   throw new MaintenanceModeError(
     MAINTENANCE_WRITES_FROZEN_CODE,

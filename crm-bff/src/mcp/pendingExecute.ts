@@ -132,7 +132,7 @@ export async function executeUpsertObjectSchema(
   me: MeUser,
   payload: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  if (!mcpSchemaWriteEnabled()) {
+  if (!(await mcpSchemaWriteEnabled())) {
     throw new Error(
       'upsert_object_schema is disabled until MCP_SCHEMA_WRITE_ENABLED=true',
     )
@@ -292,7 +292,7 @@ export async function executeUpdateRoleLayout(
   me: MeUser,
   payload: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  if (!mcpSchemaWriteEnabled()) {
+  if (!(await mcpSchemaWriteEnabled())) {
     throw new Error(
       'update_role_layout is disabled until MCP_SCHEMA_WRITE_ENABLED=true',
     )

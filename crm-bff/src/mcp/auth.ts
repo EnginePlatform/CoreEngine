@@ -40,7 +40,7 @@ export async function assertToolAccess(
   if (!policy) {
     throw new Error(`Unknown MCP tool: ${toolName}`)
   }
-  if (policy.schemaWrite && !mcpSchemaWriteEnabled()) {
+  if (policy.schemaWrite && !(await mcpSchemaWriteEnabled())) {
     throw new Error(
       `${toolName} is disabled until MCP_SCHEMA_WRITE_ENABLED=true ` +
         '(schema/layout writes are high-risk for LLM clients; see docs/mcp.md)',

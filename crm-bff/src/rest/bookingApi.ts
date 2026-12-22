@@ -249,13 +249,13 @@ async function findPatientIdByPhoneAndName(
        AND (
          (${SQL_NORMALIZE_PHONE}) = $1
          OR (
-           length($1) >= 8
+           length($1) >= 9
            AND length(${SQL_NORMALIZE_PHONE}) > length($1)
            AND length(${SQL_NORMALIZE_PHONE}) - length($1) <= 3
            AND right(${SQL_NORMALIZE_PHONE}, length($1)) = $1
          )
          OR (
-           length(${SQL_NORMALIZE_PHONE}) >= 8
+           length(${SQL_NORMALIZE_PHONE}) >= 9
            AND length($1) > length(${SQL_NORMALIZE_PHONE})
            AND length($1) - length(${SQL_NORMALIZE_PHONE}) <= 3
            AND right($1, length(${SQL_NORMALIZE_PHONE})) = ${SQL_NORMALIZE_PHONE}
@@ -326,9 +326,8 @@ function isBlankNamePart(value: unknown): boolean {
 }
 
 /**
- * Trusted hub payload wins for Display Template fields.
- * Older rows may have empty / punctuation-only / single-token leftovers
- * (UI showed ". Yuri" when last_name was "." and first_name was "Yuri").
+ * Fill blank Display Template name fields from the hub payload.
+ * Existing non-blank names stay unchanged.
  */
 async function hydratePatientNameFields(options: {
   me: MeUser
@@ -347,14 +346,14 @@ async function hydratePatientNameFields(options: {
   const patch: Record<string, unknown> = {}
   const curFirst = String(existing.first_name ?? '').trim()
   const curLast = String(existing.last_name ?? '').trim()
-  if (first_name && (isBlankNamePart(curFirst) || curFirst !== first_name)) {
+  if (first_name && isBlankNamePart(curFirst)) {
     patch.first_name = first_name
   }
-  if (last_name && (isBlankNamePart(curLast) || curLast !== last_name)) {
+  if (last_name && isBlankNamePart(curLast)) {
     patch.last_name = last_name
   }
   if (Object.keys(patch).length === 0) return
-  // audit-ignore: FS-UNREDACTED-WRITE response is appointmentId/patientId only; patient update result is discarded
+  // audit-ignore: FS-UNREDACTED-WRITE response is appointmentId/appointmentName only; patient update result is discarded
   await updateRecord('patient', options.patientId, patch, ['id'], {
     access: { me: options.me },
   })
@@ -866,7 +865,6 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
       }
       return {
         appointmentId: String(row.id),
-        patientId: String(row.patient_id ?? ''),
         appointmentName:
           String(row.name || '').trim() || appointmentName,
       }
@@ -925,7 +923,7 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
 
       if (!patientId) {
         const { first_name, last_name } = splitBookingPatientName(name)
-        // audit-ignore: FS-UNREDACTED-WRITE only createdPatient.id is kept; HTTP body is appointmentId/patientId
+        // audit-ignore: FS-UNREDACTED-WRITE only createdPatient.id is kept; HTTP body is appointmentId/appointmentName
         const createdPatient = await createRecord(
           'patient',
           { name, first_name, last_name, phone, email, ...partitionStamp },
@@ -937,7 +935,7 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
       }
 
       try {
-        // audit-ignore: FS-UNREDACTED-WRITE HTTP returns only appointmentId/patientId/appointmentName scalars
+        // audit-ignore: FS-UNREDACTED-WRITE HTTP returns only appointmentId/appointmentName scalars
         const created = await createRecord(
           'appointment',
           {
@@ -957,7 +955,6 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
         )
         return {
           appointmentId: String(created.id),
-          patientId,
           appointmentName:
             String(created.name || '').trim() || appointmentName,
         }
@@ -1020,7 +1017,6 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
             }
             return {
               appointmentId: String(row.id),
-              patientId: String(row.patient_id ?? patientId),
               appointmentName:
                 String(row.name || '').trim() || appointmentName,
             }
