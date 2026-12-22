@@ -62,16 +62,19 @@ export async function registerSnapshotApi(app: FastifyInstance): Promise<void> {
 
   app.post('/api/v1/snapshot/records', async (request, reply) => {
     try {
-      await requireAdminAccess(authFromRequest(request))
+      const me = await requireAdminAccess(authFromRequest(request))
       const body = (request.body ?? {}) as {
         entities?: string[]
         confirmSensitive?: boolean
       }
       return reply.send(
-        await exportSelectedRecords({
-          entities: body.entities ?? [],
-          confirmSensitive: body.confirmSensitive,
-        }),
+        await exportSelectedRecords(
+          {
+            entities: body.entities ?? [],
+            confirmSensitive: body.confirmSensitive,
+          },
+          me,
+        ),
       )
     } catch (error) {
       return sendError(reply, error)
@@ -80,18 +83,22 @@ export async function registerSnapshotApi(app: FastifyInstance): Promise<void> {
 
   app.post('/api/v1/snapshot/records/import', async (request, reply) => {
     try {
-      await requireAdminAccess(authFromRequest(request))
+      const me = await requireAdminAccess(authFromRequest(request))
       const body = (request.body ?? {}) as {
         entities?: string[]
         records?: Record<string, never>
         confirmSensitive?: boolean
       }
       return reply.send(
-        await importSelectedRecords({
-          entities: body.entities ?? [],
-          records: body.records ?? {},
-          confirmSensitive: body.confirmSensitive,
-        }),
+        await importSelectedRecords(
+          {
+            entities: body.entities ?? [],
+            records: body.records ?? {},
+            confirmSensitive: body.confirmSensitive,
+          },
+          process.env,
+          me,
+        ),
       )
     } catch (error) {
       return sendError(reply, error)
@@ -100,8 +107,8 @@ export async function registerSnapshotApi(app: FastifyInstance): Promise<void> {
 
   app.post('/api/v1/snapshot/apply', async (request, reply) => {
     try {
-      await requireAdminAccess(authFromRequest(request))
-      return reply.send(await applyConfigSnapshot(request.body))
+      const me = await requireAdminAccess(authFromRequest(request))
+      return reply.send(await applyConfigSnapshot(request.body, me))
     } catch (error) {
       return sendError(reply, error)
     }

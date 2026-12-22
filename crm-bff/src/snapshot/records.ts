@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { query, withTransaction } from '../db/pool.js'
+import type { MeUser } from '../adapters/usersAdapter.js'
 import { SnapshotHttpError } from './errors.js'
 import { isSandboxEnvironment } from './environment.js'
+import { auditSnapshotRecordCopy } from './snapshotAudit.js'
 import {
   directRelations,
   isDeferredImportEdge,
@@ -109,15 +111,37 @@ async function readEntityRecords(entity: string): Promise<SnapshotRecord[]> {
   })
 }
 
-export async function exportSelectedRecords(input: {
-  entities: string[]
-  confirmSensitive?: boolean
-}): Promise<{ order: string[]; records: Record<string, SnapshotRecord[]> }> {
+function assertSnapshotRecordScope(me: MeUser | undefined): void {
+  if (me?.accessAllLocations === true) return
+  throw new SnapshotHttpError(
+    403,
+    'Snapshot record copy requires Access all locations.',
+  )
+}
+
+export async function exportSelectedRecords(
+  input: {
+    entities: string[]
+    confirmSensitive?: boolean
+  },
+  me?: MeUser,
+): Promise<{ order: string[]; records: Record<string, SnapshotRecord[]> }> {
+  assertSnapshotRecordScope(me)
   const edges = await loadRelationEdges()
   const plan = planRecordImport(input.entities, edges, Boolean(input.confirmSensitive))
   const records: Record<string, SnapshotRecord[]> = {}
+  const counts: Record<string, number> = {}
   for (const entity of plan.order) {
     records[entity] = await readEntityRecords(entity)
+    counts[entity] = records[entity].length
+  }
+  if (me) {
+    await auditSnapshotRecordCopy(me, {
+      kind: 'export',
+      entities: plan.order,
+      counts,
+      confirmSensitive: input.confirmSensitive,
+    })
   }
   return { order: plan.order, records }
 }
@@ -158,6 +182,7 @@ export async function importSelectedRecords(
     confirmSensitive?: boolean
   },
   env: NodeJS.ProcessEnv = process.env,
+  me?: MeUser,
 ): Promise<{ imported: number }> {
   if (!isSandboxEnvironment(env)) {
     throw new SnapshotHttpError(
@@ -165,6 +190,7 @@ export async function importSelectedRecords(
       'Record import is only allowed when APP_ENV=sandbox.',
     )
   }
+  assertSnapshotRecordScope(me)
   const edges = await loadRelationEdges()
   const plan = planRecordImport(input.entities, edges, Boolean(input.confirmSensitive))
   const clearFields = new Map<string, Set<string>>()
@@ -278,6 +304,14 @@ export async function importSelectedRecords(
     }
     return count
   })
+  if (me) {
+    await auditSnapshotRecordCopy(me, {
+      kind: 'import',
+      entities: plan.order,
+      imported,
+      confirmSensitive: input.confirmSensitive,
+    })
+  }
   return { imported }
 }
 

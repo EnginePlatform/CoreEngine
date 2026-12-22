@@ -8,8 +8,20 @@ vi.mock('../db/pool.js', () => ({
 }))
 
 import { applyConfigSnapshot } from './applySnapshot.js'
-import { importSelectedRecords } from './records.js'
+import { exportSelectedRecords, importSelectedRecords } from './records.js'
 import { SnapshotHttpError } from './errors.js'
+import { promotedAdminRoleNames } from './snapshotAudit.js'
+import type { MeUser } from '../adapters/usersAdapter.js'
+
+const scopedAdmin = {
+  id: 'admin-1',
+  accessAllLocations: false,
+} as MeUser
+
+const allLocationsAdmin = {
+  id: 'admin-1',
+  accessAllLocations: true,
+} as MeUser
 
 describe('applyConfigSnapshot', () => {
   beforeEach(() => {
@@ -53,5 +65,65 @@ describe('importSelectedRecords', () => {
       importSelectedRecords({ entities: ['item'], records: {} }, {}),
     ).rejects.toMatchObject({ status: 403 })
     expect(query).not.toHaveBeenCalled()
+  })
+
+  it('returns 403 when the caller lacks Access all locations', async () => {
+    process.env.APP_ENV = 'sandbox'
+    await expect(
+      importSelectedRecords({ entities: ['item'], records: {} }, process.env, scopedAdmin),
+    ).rejects.toMatchObject({
+      status: 403,
+      message: /Access all locations/,
+    })
+    expect(query).not.toHaveBeenCalled()
+  })
+})
+
+describe('exportSelectedRecords', () => {
+  beforeEach(() => {
+    query.mockReset()
+  })
+
+  it('returns 403 when the caller lacks Access all locations', async () => {
+    await expect(
+      exportSelectedRecords({ entities: ['item'] }, scopedAdmin),
+    ).rejects.toMatchObject({
+      status: 403,
+      message: /Access all locations/,
+    })
+  })
+
+  it('allows Access all locations to proceed past the scope gate', async () => {
+    query.mockResolvedValue([])
+    await expect(
+      exportSelectedRecords({ entities: ['item'] }, allLocationsAdmin),
+    ).resolves.toMatchObject({ order: ['item'] })
+  })
+})
+
+describe('promotedAdminRoleNames', () => {
+  it('lists roles that gained is_admin', () => {
+    expect(
+      promotedAdminRoleNames(
+        {
+          entities: [],
+          roles: [{ name: 'Sales', isAdmin: false }],
+          layoutCount: 0,
+          reportCount: 0,
+          dashboardCount: 0,
+          docTemplateCount: 0,
+          taskCount: 0,
+        },
+        {
+          entities: [],
+          roles: [{ name: 'Sales', isAdmin: true }],
+          layoutCount: 0,
+          reportCount: 0,
+          dashboardCount: 0,
+          docTemplateCount: 0,
+          taskCount: 0,
+        },
+      ),
+    ).toEqual(['Sales'])
   })
 })

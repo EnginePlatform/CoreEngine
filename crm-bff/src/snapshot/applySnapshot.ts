@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { query } from '../db/pool.js'
+import type { MeUser } from '../adapters/usersAdapter.js'
+import {
+  auditSnapshotApply,
+  readSnapshotConfigSummary,
+} from './snapshotAudit.js'
 import {
   createRegistryEntity,
   deleteRegistryEntity,
@@ -534,10 +539,14 @@ function jsonCast(column: string, index: number): string {
   return `$${index}`
 }
 
-export async function applyConfigSnapshot(body: unknown): Promise<{ applied: true }> {
+export async function applyConfigSnapshot(
+  body: unknown,
+  me?: MeUser,
+): Promise<{ applied: true }> {
   assertConfigOnly(body)
   const snapshot = body as ConfigSnapshot
   assertKernelMatch(snapshot.kernelMigrations ?? [], await readKernelMigrations())
+  const before = me ? await readSnapshotConfigSummary() : null
   const step = async (name: string, fn: () => Promise<void>) => {
     try {
       await fn()
@@ -562,5 +571,8 @@ export async function applyConfigSnapshot(body: unknown): Promise<{ applied: tru
   await step('reports', () => applyLayouts(snapshot.reports ?? [], [REPORT_GROUP]))
   await step('dashboards', () => applyDashboards(snapshot))
   await step('docTemplates', () => applyDocTemplates(snapshot))
+  if (me && before) {
+    await auditSnapshotApply(me, before, await readSnapshotConfigSummary())
+  }
   return { applied: true }
 }

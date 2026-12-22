@@ -16,8 +16,17 @@ function b64url(input: Buffer): string {
     .replace(/=+$/g, '')
 }
 
+function lengthPrefixed(value: string): string {
+  return `${value.length}:${value}`
+}
+
 function ticketPayload(fileId: string, userId: string, exp: number): string {
-  return `${ASSET_TICKET_USE}\n${fileId}\n${userId}\n${exp}`
+  return [
+    lengthPrefixed(ASSET_TICKET_USE),
+    lengthPrefixed(fileId),
+    lengthPrefixed(userId),
+    String(exp),
+  ].join('|')
 }
 
 export function signAssetTicket(input: {
@@ -29,6 +38,9 @@ export function signAssetTicket(input: {
   const userId = String(input.userId || '').trim()
   if (!fileId || !userId) {
     throw new Error('fileId and userId are required')
+  }
+  if (/[\r\n]/.test(fileId) || /[\r\n]/.test(userId)) {
+    throw new Error('fileId and userId must not contain newlines')
   }
   const now = input.nowSec ?? Math.floor(Date.now() / 1000)
   const exp = now + ASSET_TICKET_TTL_SEC
@@ -52,6 +64,7 @@ export function verifyAssetTicket(input: {
   const sig = String(input.sig ?? '').trim()
   const exp = Number(input.exp)
   if (!fileId || !userId || !sig || !Number.isFinite(exp)) return null
+  if (/[\r\n]/.test(fileId) || /[\r\n]/.test(userId)) return null
   const now = input.nowSec ?? Math.floor(Date.now() / 1000)
   if (exp < now) return null
   if (exp > now + ASSET_TICKET_TTL_SEC + 5) return null

@@ -26,6 +26,22 @@ describe('assetTicket', () => {
     ).toEqual({ userId: 'u1' })
   })
 
+  it('rejects newline-bearing ids and keeps payloads unambiguous', () => {
+    expect(() =>
+      signAssetTicket({ fileId: 'file-1\nspoof', userId: 'u1', nowSec: 1_000 }),
+    ).toThrow(/newlines/)
+    const ticket = signAssetTicket({ fileId: 'file-1', userId: 'u1', nowSec: 1_000 })
+    expect(
+      verifyAssetTicket({
+        fileId: 'file-1\nspoof',
+        uid: ticket.uid,
+        exp: ticket.exp,
+        sig: ticket.sig,
+        nowSec: 1_010,
+      }),
+    ).toBeNull()
+  })
+
   it('rejects a ticket for a different file or an expired ticket', () => {
     const ticket = signAssetTicket({ fileId: 'file-1', userId: 'u1', nowSec: 1_000 })
     expect(
