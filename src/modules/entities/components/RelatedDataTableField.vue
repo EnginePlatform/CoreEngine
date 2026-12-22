@@ -15,7 +15,7 @@ import {
   fetchCollectionIcon,
   fetchCollectionLabel,
   fetchDataTableRuntimeMetadata,
-  fetchTranslatedFieldLabel,
+  fetchResolvedLayoutFieldLabel,
   findParentFkField,
   resolveRelatedCreateTarget,
   type RelatedCreateTarget,
@@ -230,6 +230,9 @@ const tableSortOrder = computed<1 | -1 | null>(
     props.field.dataTable?.sort?.order ??
     props.defaultSortOrder ??
     null,
+)
+const tableSortThen = computed(() =>
+  uiSortField.value ? null : tableSettings.value?.sort?.then ?? null,
 )
 
 const {
@@ -510,7 +513,7 @@ watch(
 
 async function syncLabel(): Promise<void> {
   translatedLabel.value = props.entity
-    ? await fetchTranslatedFieldLabel(props.entity, props.field.field, props.field.label)
+    ? await fetchResolvedLayoutFieldLabel(props.entity, props.field.field, props.field.label)
     : props.field.label
 }
 
@@ -1206,6 +1209,7 @@ async function handleLinkSelected(option: SelectOption | null): Promise<void> {
           :parent-record="parentRecord"
           :default-sort-field="tableSortField"
           :default-sort-order="tableSortOrder"
+          :default-sort-then="tableSortThen"
           :group-by="field.dataTable?.groupBy ?? null"
           :record-link-field="field.dataTable?.recordLinkField ?? null"
           :inline-edit-refresh="field.dataTable?.inlineEditRefresh ?? 'off'"

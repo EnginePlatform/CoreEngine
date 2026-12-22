@@ -5,14 +5,13 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useConfirm } from 'openvue/useconfirm'
 import { useToast } from 'openvue/usetoast'
 import RecordPageRenderer from '@/modules/entities/components/RecordPageRenderer.vue'
 import RecordEditDialog from '@/modules/entities/components/RecordEditDialog.vue'
 import RecordCreateDialog from '@/modules/entities/components/RecordCreateDialog.vue'
-import { currentUserId, peekCachedCurrentUserId } from '@/core/currentUser'
-import { canWriteOwnedRecord } from '@/core/ownerRowWriteAccess'
+import { useOwnerRowWriteAccess } from '@/core/useOwnerRowWriteAccess'
 import ChangeOwnerDialog from '@/modules/entities/components/ChangeOwnerDialog.vue'
 import { extractRelationFieldId } from '@/modules/entities/utils/recordDisplay'
 import DocTemplatePickerDialog from '@/modules/documents/components/DocTemplatePickerDialog.vue'
@@ -60,7 +59,6 @@ const toast = useToast()
 const {
   canRead: canReadRecord,
   canDelete: canDeleteRecord,
-  canModifyAll: canModifyAllRecords,
   ready: permissionsReady,
 } = useEntityPermissions(() => props.collection)
 const changeOwnerVisible = ref(false)
@@ -93,27 +91,13 @@ const showRenderer = computed(
     && Boolean(layoutSchema.value)
     && Object.keys(recordData.value).length > 0,
 )
-const effectiveUserId = ref<string | null>(peekCachedCurrentUserId())
-onMounted(() => {
-  void currentUserId().then((id) => {
-    effectiveUserId.value = id
-  })
-})
-watch(
-  () => [props.collection, props.parentId, recordData.value] as const,
-  () => {
-    const peeked = peekCachedCurrentUserId()
-    if (peeked) effectiveUserId.value = peeked
-    else void currentUserId().then((id) => { effectiveUserId.value = id })
-  },
-)
+const { canWriteRecord } = useOwnerRowWriteAccess(() => props.collection)
 
 const showEditRecord = computed(
-  () =>
-    canUpdateRecord.value
-    && canWriteOwnedRecord(recordData.value, effectiveUserId.value, {
-      bypassOwnerFilter: canModifyAllRecords.value,
-    }),
+  () => canUpdateRecord.value && canWriteRecord(recordData.value),
+)
+const showDeleteRecord = computed(
+  () => canDeleteRecord.value && canWriteRecord(recordData.value),
 )
 const currentOwnerId = computed((): string | null => {
   const raw =
@@ -423,7 +407,7 @@ async function handleRelatedChanged(): Promise<void> {
 }
 
 function openEditDialog(): void {
-  if (!canUpdateRecord.value || isArchivedRecord.value) return
+  if (!showEditRecord.value || isArchivedRecord.value) return
   editDialogVisible.value = true
 }
 
@@ -446,7 +430,7 @@ function onEditDeleted(id: string | number): void {
 }
 
 function deleteCurrentRecord(): void {
-  if (!canDeleteRecord.value || !hasParent.value) return
+  if (!showDeleteRecord.value || !hasParent.value) return
   if (isArchivedRecord.value) {
     restoreCurrentRecord()
     return

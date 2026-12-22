@@ -7,6 +7,12 @@ import Message from 'openvue/message'
 import { useToast } from 'openvue/usetoast'
 import AppSidebar from '@/core/ui-kit/AppSidebar.vue'
 import AppHeaderUtilities from '@/core/ui-kit/AppHeaderUtilities.vue'
+import CrmUnavailableState from '@/core/ui-kit/CrmUnavailableState.vue'
+import {
+  isBackendUnavailableError,
+  probeBackendHealth,
+  type BackendUnavailableReason,
+} from '@/core/backendAvailability'
 import {
   getRolePreviewDisplayLabel,
   isRolePreviewActive,
@@ -25,7 +31,6 @@ import {
 } from '@/core/incomingMessageAlerts'
 import { useNarrowViewport } from '@/core/useNarrowViewport'
 import { useTranslation } from './core/translation'
-import { bffBaseUrl } from '@/core/graphql/filesProxy'
 import {
   fetchPublicMaintenanceStatus,
   type PublicMaintenanceStatus,
@@ -37,6 +42,10 @@ const route = useRoute()
 const router = useRouter()
 const { isNarrow } = useNarrowViewport()
 const runtimeError = ref<string | null>(null)
+const backendChecked = ref(false)
+const backendUnavailable = ref(false)
+const backendUnavailableReason = ref<BackendUnavailableReason | null>(null)
+const backendRetrying = ref(false)
 const sidebarRef = ref<InstanceType<typeof AppSidebar> | null>(null)
 const topBarRef = ref<InstanceType<typeof AppHeaderUtilities> | null>(null)
 const navOpen = ref(false)
@@ -85,6 +94,64 @@ const maintenanceBannerText = computed(() => {
 })
 
 let maintenancePollTimer: number | null = null
+let backendPollTimer: number | null = null
+
+const backendUnavailableDetail = computed(() => {
+  if (backendUnavailableReason.value === 'database') {
+    return t(
+      'app.backendUnavailableDatabase',
+      'The application server is running, but the database is unavailable. Try again in a moment.',
+    )
+  }
+  return t(
+    'app.backendUnavailableUnreachable',
+    'The application cannot reach the server or database. Check that the backend is running, then try again.',
+  )
+})
+
+function stopBackendPoll(): void {
+  if (backendPollTimer == null) return
+  window.clearInterval(backendPollTimer)
+  backendPollTimer = null
+}
+
+function startBackendPoll(): void {
+  if (backendPollTimer != null) return
+  backendPollTimer = window.setInterval(() => {
+    void refreshBackendAvailability()
+  }, 5_000)
+}
+
+async function refreshBackendAvailability(options?: {
+  reloadOnRecover?: boolean
+}): Promise<boolean> {
+  const snapshot = await probeBackendHealth()
+  sandboxEnvironment.value = snapshot.environment === 'sandbox'
+  maintenanceStatus.value = snapshot.maintenance
+  const wasUnavailable = backendUnavailable.value
+  backendUnavailable.value = !snapshot.available
+  backendUnavailableReason.value = snapshot.reason
+  backendChecked.value = true
+  if (!snapshot.available) {
+    runtimeError.value = null
+    startBackendPoll()
+    return false
+  }
+  stopBackendPoll()
+  if (wasUnavailable && options?.reloadOnRecover !== false) {
+    window.location.reload()
+  }
+  return true
+}
+
+async function retryBackendConnection(): Promise<void> {
+  backendRetrying.value = true
+  try {
+    await refreshBackendAvailability({ reloadOnRecover: true })
+  } finally {
+    backendRetrying.value = false
+  }
+}
 
 onMounted(() => {
   // Banner label must resolve outside the user Popover — RolePreviewSelector
@@ -98,34 +165,10 @@ onMounted(() => {
     })
   }
 
-  const base = bffBaseUrl()
-  void fetch(`${base}/health`)
-    .then((response) => (response.ok ? response.json() : null))
-    .then(
-      (
-        body: {
-          environment?: string
-          maintenance?: {
-            enabled?: boolean
-            freezeWrites?: boolean
-            message?: string
-          }
-        } | null,
-      ) => {
-        sandboxEnvironment.value = body?.environment === 'sandbox'
-        maintenanceStatus.value = {
-          enabled: Boolean(body?.maintenance?.enabled),
-          freezeWrites: Boolean(body?.maintenance?.freezeWrites),
-          message: String(body?.maintenance?.message || ''),
-        }
-      },
-    )
-    .catch(() => {
-      sandboxEnvironment.value = false
-    })
+  void refreshBackendAvailability({ reloadOnRecover: false })
   // Refresh periodically while signed in so Setup toggles show up without reload.
   maintenancePollTimer = window.setInterval(() => {
-    if (!showGlobalChrome.value) return
+    if (!showGlobalChrome.value || backendUnavailable.value) return
     void fetchPublicMaintenanceStatus().then((status) => {
       maintenanceStatus.value = status
     })
@@ -262,9 +305,15 @@ onUnmounted(() => {
     window.clearInterval(maintenancePollTimer)
     maintenancePollTimer = null
   }
+  stopBackendPoll()
 })
 
 onErrorCaptured((error) => {
+  if (isBackendUnavailableError(error)) {
+    runtimeError.value = null
+    void refreshBackendAvailability({ reloadOnRecover: false })
+    return false
+  }
   runtimeError.value =
     error instanceof Error ? error.message : t('app.pageLoadError', 'Failed to load page.')
   return false
@@ -338,7 +387,7 @@ onErrorCaptured((error) => {
           {{ profilePreviewBannerText }}
         </Message>
         <Message
-          v-if="runtimeError"
+          v-if="runtimeError && !backendUnavailable"
           severity="error"
           :closable="false"
           class="m-4"
@@ -350,7 +399,28 @@ onErrorCaptured((error) => {
           class="app-root__content flex min-h-0 flex-1 flex-col"
           :class="route.name === 'reports' ? 'overflow-hidden' : 'overflow-y-auto'"
         >
-          <RouterView v-slot="{ Component }">
+          <div
+            v-if="!backendChecked"
+            class="app-root__backend-loading"
+          >
+            <ProgressSpinner stroke-width="4" />
+          </div>
+          <main
+            v-else-if="backendUnavailable"
+            class="app-shell app-root__unavailable"
+          >
+            <CrmUnavailableState
+              :title="t('app.backendUnavailableTitle', 'Cannot connect to the database')"
+              :detail="backendUnavailableDetail"
+              :retry-label="t('app.backendUnavailableRetry', 'Try again')"
+              :retrying="backendRetrying"
+              @retry="retryBackendConnection"
+            />
+          </main>
+          <RouterView
+            v-else
+            v-slot="{ Component }"
+          >
             <component
               :is="Component"
               class="app-route-page min-h-0 flex-1"
@@ -368,6 +438,15 @@ onErrorCaptured((error) => {
   inset: 2.75rem 0 0;
   position: fixed;
   z-index: 44;
+}
+
+.app-root__backend-loading,
+.app-root__unavailable {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
 }
 </style>
 

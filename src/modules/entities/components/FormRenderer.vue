@@ -891,7 +891,7 @@ defineExpose({ validateRequired })
 
 <template>
   <div class="flex flex-col gap-4">
-    <div v-if="visibleSections.length > 0" class="flex flex-col gap-4">
+    <div v-if="visibleSections.length > 0" class="flex flex-col gap-2">
       <div
         v-if="showSectionTabs"
         class="layout-tabs flex gap-[0.4rem] border-b border-line"
@@ -914,7 +914,7 @@ defineExpose({ validateRequired })
         </button>
       </div>
 
-      <section v-if="activeSection" class="grid gap-4" :class="{ 'pt-4': showSectionTabs }">
+      <section v-if="activeSection" class="grid gap-3">
         <p v-if="activeSection.description" class="mt-1 mb-0 text-[0.85rem] text-muted-color">
           {{ activeSection.description }}
         </p>
@@ -922,10 +922,16 @@ defineExpose({ validateRequired })
         <Panel
           v-for="group in visibleGroups"
           :key="group.id"
-          :header="group.title"
-          toggleable
-          v-model:collapsed="groupCollapsed[group.id]"
-          class="layout-group-panel mt-4 border border-line rounded-lg overflow-hidden"
+          :header="group.hideTitle ? undefined : group.title"
+          :toggleable="!group.hideTitle"
+          :collapsed="group.hideTitle ? false : groupCollapsed[group.id]"
+          @update:collapsed="(val: boolean) => { if (!group.hideTitle) groupCollapsed[group.id] = val }"
+          class="layout-group-panel overflow-hidden"
+          :class="
+            group.hideTitle
+              ? 'layout-group-panel--hide-title'
+              : 'border border-line rounded-lg'
+          "
         >
           <div
             class="grid grid-cols-12 gap-x-3"
@@ -951,7 +957,7 @@ defineExpose({ validateRequired })
                   :parent-id="parentId"
                   :parent-name="parentName"
                   :parent-record="formState"
-                  :active="!groupCollapsed[group.id]"
+                  :active="group.hideTitle || !groupCollapsed[group.id]"
                 />
               </template>
               <template v-else-if="isM2ABuilderField(field)">
@@ -1253,9 +1259,25 @@ defineExpose({ validateRequired })
   font-weight: 600;
 }
 
+.layout-group-panel--hide-title {
+  border: 0;
+}
+
+.layout-group-panel--hide-title :deep(.p-panel-header) {
+  display: none !important;
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
 .layout-group-panel :deep(.p-panel-content) {
   padding: 1rem;
   background: var(--app-panel, var(--p-content-background));
+}
+
+.layout-group-panel--hide-title :deep(.p-panel-content) {
+  padding: 0;
 }
 
 .files-field {

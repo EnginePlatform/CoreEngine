@@ -23,7 +23,7 @@ import {
   canShowCreateRecordAction,
 } from '@/core/createRecordAction'
 import { canCreateEntity } from '@/core/entityPermissions'
-import { canWriteOwnedRecord } from '@/core/ownerRowWriteAccess'
+import { useOwnerRowWriteAccess } from '@/core/useOwnerRowWriteAccess'
 import { currentUserId, peekCachedCurrentUserId } from '@/core/currentUser'
 import { resolveMessageComposeFromEmail } from '@/core/messageCreateDefaults'
 import { extractRelationFieldId } from '@/modules/entities/utils/recordDisplay'
@@ -78,6 +78,7 @@ export function useEntityRecordActions(options: {
 
   const collection = computed(() => options.collection())
   const recordId = computed(() => options.recordId())
+  const { canWriteRecord } = useOwnerRowWriteAccess(() => collection.value)
   const {
     flowFileVisible,
     flowFile,
@@ -92,8 +93,7 @@ export function useEntityRecordActions(options: {
 
   function isSourceWritable(): boolean {
     if (options.sourceWritable) return options.sourceWritable()
-    const me = peekCachedCurrentUserId()
-    return canWriteOwnedRecord(options.record(), me)
+    return canWriteRecord(options.record())
   }
 
   function confirmBeforeRunForAction(action: EntityAction): boolean {

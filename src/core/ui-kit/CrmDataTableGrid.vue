@@ -540,8 +540,11 @@ function rowNumberLabel(index: number): number {
 }
 
 .crm-data-table :deep(.p-datatable-column-resizer) {
+  /* Sit above full-width header content; otherwise wide columns (e.g. References)
+   * swallow pointer events and the drag handle is unreachable. */
   cursor: col-resize;
-  width: 0.5rem;
+  width: 0.75rem;
+  z-index: 3;
 }
 
 .crm-data-table :deep(.p-datatable-tbody > tr > td) {

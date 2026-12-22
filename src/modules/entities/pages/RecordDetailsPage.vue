@@ -5,7 +5,7 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { computed, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useConfirm } from 'openvue/useconfirm'
 import { useToast } from 'openvue/usetoast'
@@ -20,12 +20,9 @@ import {
   canShowCreateRecordAction,
   isCreateRecordActionVisible,
 } from '@/core/createRecordAction'
-import {
-  canChangeRecordOwner,
-  canWriteOwnedRecord,
-} from '@/core/ownerRowWriteAccess'
+import { canChangeRecordOwner } from '@/core/ownerRowWriteAccess'
+import { useOwnerRowWriteAccess } from '@/core/useOwnerRowWriteAccess'
 import ChangeOwnerDialog from '@/modules/entities/components/ChangeOwnerDialog.vue'
-import { fetchEntityMeta } from '@/core/graphql/entityMetaApi'
 import { isRecordNotFoundError } from '../utils/isRecordNotFoundError'
 import type {
   EntityAction,
@@ -122,7 +119,6 @@ const {
   canModifyAll: canModifyAllRecords,
   ready: permissionsReady,
 } = useEntityPermissions(() => detailCollectionName.value)
-const ownerRowSecurityOn = ref(false)
 const changeOwnerVisible = ref(false)
 const archiveHistoryVisible = ref(false)
 const showArchiveHistory = computed(
@@ -281,27 +277,14 @@ const pageHasHighlightsComponent = computed(() => {
 
 const isArchivedRecord = computed(() => isRecordArchived(recordData.value))
 
-const effectiveUserId = ref<string | null>(peekCachedCurrentUserId())
-onMounted(() => {
-  void currentUserId().then((id) => {
-    effectiveUserId.value = id
-  })
-})
-watch(
-  () => [detailCollectionName.value, detailRecordId.value, recordData.value] as const,
-  () => {
-    const peeked = peekCachedCurrentUserId()
-    if (peeked) effectiveUserId.value = peeked
-    else void currentUserId().then((id) => { effectiveUserId.value = id })
-  },
-)
+const {
+  ownerRowSecurityOn,
+  effectiveUserId,
+  canWriteRecord,
+} = useOwnerRowWriteAccess(() => detailCollectionName.value)
 
 /** Hide Edit/Delete/Send when Owner RLS would deny writes (preview or real session). */
-const canWriteOwnedRow = computed(() =>
-  canWriteOwnedRecord(recordData.value, effectiveUserId.value, {
-    bypassOwnerFilter: canModifyAllRecords.value,
-  }),
-)
+const canWriteOwnedRow = computed(() => canWriteRecord(recordData.value))
 const showEditRecord = computed(
   () => canUpdateRecord.value && canWriteOwnedRow.value,
 )
@@ -315,6 +298,7 @@ const showChangeOwner = computed(
     && canChangeRecordOwner(recordData.value, effectiveUserId.value, {
       bypassOwnerFilter: canModifyAllRecords.value,
       canUpdate: true,
+      ownerRowSecurity: ownerRowSecurityOn.value,
     }),
 )
 const currentOwnerId = computed((): string | null => {
@@ -558,24 +542,6 @@ watch(
   { immediate: true },
 )
 
-watch(
-  () => detailCollectionName.value,
-  (collection) => {
-    ownerRowSecurityOn.value = false
-    if (!collection) return
-    void fetchEntityMeta(collection)
-      .then((meta) => {
-        if (detailCollectionName.value !== collection) return
-        ownerRowSecurityOn.value = meta.rowLevelSecurity === 'owner'
-      })
-      .catch(() => {
-        if (detailCollectionName.value === collection) {
-          ownerRowSecurityOn.value = false
-        }
-      })
-  },
-  { immediate: true },
-)
 
 async function loadRecordDetails(collection: string, id: string): Promise<void> {
   const token = ++loadToken
@@ -657,6 +623,7 @@ async function loadRecordDetails(collection: string, id: string): Promise<void> 
 }
 
 async function openEditDialog(): Promise<void> {
+  if (!showEditRecord.value) return
   if (!editLayoutSchema.value) return
   try {
     const recordForEdit = await fetchObjectRecordForEdit(

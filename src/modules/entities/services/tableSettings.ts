@@ -22,6 +22,10 @@ import {
 import { translateField } from '@/core/translation'
 import { normalizeBarcodeScanSettings } from '@/core/barcodeScan'
 import { extractTemplateFields } from '@/modules/entities/utils/recordDisplay'
+import {
+  dataTableSortLevels,
+  normalizeDataTableSort,
+} from '@/core/dataTableSort'
 
 const SETTINGS_GROUP = 'list'
 const SETTINGS_SUB_GROUP = 'related_table'
@@ -161,8 +165,7 @@ export function normalizeTableSettings(
           ...(column.inlineEditable === true ? { inlineEditable: true } : {}),
         }))
     : []
-  const sortField = settings?.sort?.field
-  const sortOrder = settings?.sort?.order === -1 ? -1 : 1
+  const sort = normalizeDataTableSort(settings?.sort)
   const groupField = settings?.groupBy?.field?.trim()
   const recordLinkField = settings?.recordLinkField?.trim() || null
   const rowLimit = parseRelatedRowLimit(settings?.rowLimit)
@@ -177,7 +180,7 @@ export function normalizeTableSettings(
 
   return {
     columns,
-    sort: sortField ? { field: sortField, order: sortOrder } : null,
+    sort,
     groupBy: groupField
       ? {
           field: groupField,
@@ -436,19 +439,18 @@ export function buildDataTableSortFields(
     sorts.push(groupField)
   }
 
-  const sortField = sort?.field?.trim()
-  if (!sortField) return sorts
+  for (const level of dataTableSortLevels(sort)) {
+    const order = level.order === -1 ? -1 : 1
+    const parts = level.field
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
 
-  const order = sort?.order === -1 ? -1 : 1
-  const parts = sortField
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)
-
-  for (const part of parts) {
-    if (!isValidField(part) || part === groupField) continue
-    if (sorts.some((entry) => entry === part || entry === `-${part}`)) continue
-    sorts.push(`${order === -1 ? '-' : ''}${part}`)
+    for (const part of parts) {
+      if (!isValidField(part) || part === groupField) continue
+      if (sorts.some((entry) => entry === part || entry === `-${part}`)) continue
+      sorts.push(`${order === -1 ? '-' : ''}${part}`)
+    }
   }
 
   return sorts

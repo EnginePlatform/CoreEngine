@@ -8,6 +8,8 @@ export default {
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import CrmNotFoundState from '@/core/ui-kit/CrmNotFoundState.vue'
+import CrmUnavailableState from '@/core/ui-kit/CrmUnavailableState.vue'
+import { isBackendUnavailableError } from '@/core/backendAvailability'
 import { resolveAppHomeRoute } from '@/core/navigation/resolveAppHomeRoute'
 import { useTranslation } from '@/core/translation'
 
@@ -15,10 +17,12 @@ const router = useRouter()
 const { t } = useTranslation()
 const loading = ref(true)
 const showEmpty = ref(false)
+const showUnavailable = ref(false)
 
-onMounted(async () => {
+async function resolveHome(): Promise<void> {
   loading.value = true
   showEmpty.value = false
+  showUnavailable.value = false
   try {
     const homeRoute = await resolveAppHomeRoute()
     if (homeRoute) {
@@ -26,11 +30,19 @@ onMounted(async () => {
       return
     }
     showEmpty.value = true
-  } catch {
+  } catch (error) {
+    if (isBackendUnavailableError(error)) {
+      showUnavailable.value = true
+      return
+    }
     showEmpty.value = true
   } finally {
     loading.value = false
   }
+}
+
+onMounted(() => {
+  void resolveHome()
 })
 </script>
 
@@ -40,6 +52,19 @@ onMounted(async () => {
       <ProgressSpinner stroke-width="4" />
       <span>{{ t('mainPage.resolvingHome', 'Opening home...') }}</span>
     </section>
+
+    <CrmUnavailableState
+      v-else-if="showUnavailable"
+      :title="t('app.backendUnavailableTitle', 'Cannot connect to the database')"
+      :detail="
+        t(
+          'app.backendUnavailableUnreachable',
+          'The application cannot reach the server or database. Check that the backend is running, then try again.',
+        )
+      "
+      :retry-label="t('app.backendUnavailableRetry', 'Try again')"
+      @retry="resolveHome"
+    />
 
     <CrmNotFoundState
       v-else-if="showEmpty"

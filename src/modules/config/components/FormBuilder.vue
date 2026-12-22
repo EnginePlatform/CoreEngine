@@ -1201,6 +1201,17 @@ const configGroupTitle = computed({
   },
 })
 
+const configGroupHideTitle = computed({
+  get: () => selectedGroup.value?.hideTitle ?? false,
+  set: (hideTitle: boolean) => {
+    if (!selectedGroupId.value) return
+    updateGroup(selectedGroupId.value, {
+      hideTitle: hideTitle || undefined,
+      ...(hideTitle ? { collapsed: false } : {}),
+    })
+  },
+})
+
 const configGroupCollapsed = computed({
   get: () => selectedGroup.value?.collapsed ?? false,
   set: (collapsed: boolean) => {
@@ -2565,7 +2576,7 @@ const relatedFieldSettingsSummary = computed(() => {
     if (settings?.sort?.field) {
       parts.push(
         t('formBuilder.relatedSummarySort', 'Sort: {field}', {
-          field: settings.sort.field,
+          field: [settings.sort.field, ...(settings.sort.then ?? []).map((level) => level.field)].join(', '),
         }),
       )
     }
@@ -3127,7 +3138,17 @@ function hintTooltip(value: string) {
             @keydown.enter="selectGroup(group.id)"
           >
             <span class="group-block__drag" aria-hidden="true">⠿</span>
-            <span class="group-block__title">{{ group.title }}</span>
+            <span
+              class="group-block__title inline-flex items-center gap-1.5"
+              :class="{ 'opacity-60 italic': group.hideTitle }"
+            >
+              {{ group.title }}
+              <i
+                v-if="group.hideTitle"
+                class="pi pi-eye-slash text-xs text-muted-color"
+                :title="t('formBuilder.hideGroupTitle', 'Hide group title')"
+              />
+            </span>
             <button
               type="button"
               class="group-block__arrow"
@@ -3299,9 +3320,10 @@ function hintTooltip(value: string) {
                 </div>
                 <div
                   v-else-if="resolvePrimeVueComponent(element.component)"
-                  class="canvas-placeholder"
+                  class="canvas-placeholder canvas-placeholder--binding"
+                  :title="element.field"
                 >
-                  {{ element.label }}
+                  {{ element.field }}
                 </div>
                 <p v-else class="m-0 text-red-600 text-[0.8rem]">
                   {{ t('formBuilder.unknownComponent', 'Unknown component: {component}', { component: element.component }) }}
@@ -4018,6 +4040,15 @@ function hintTooltip(value: string) {
             fluid
           />
         </div>
+        <div class="properties-switch">
+          <label for="group-hide-title">
+            {{ t('formBuilder.hideGroupTitle', 'Hide group title') }}
+          </label>
+          <ToggleSwitch
+            id="group-hide-title"
+            v-model="configGroupHideTitle"
+          />
+        </div>
         <div class="flex flex-col gap-[0.35rem]">
           <label for="group-state" class="text-[0.85rem] font-medium">{{ t('formBuilder.groupState', 'Group state') }}</label>
           <Select
@@ -4027,6 +4058,7 @@ function hintTooltip(value: string) {
             :options="GROUP_STATE_OPTIONS"
             option-label="label"
             option-value="value"
+            :disabled="configGroupHideTitle"
             fluid
           />
         </div>
@@ -5065,6 +5097,11 @@ function hintTooltip(value: string) {
   font-size: 0.8rem;
   line-height: 1.2;
   transition: background-color 0.12s, color 0.12s;
+}
+
+.canvas-placeholder--binding {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
 }
 
 .canvas-field__control :deep(.p-component),

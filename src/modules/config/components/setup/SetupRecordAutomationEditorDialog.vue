@@ -839,7 +839,8 @@ watch(
             :is="conditionValueComponent(row.field)"
             v-if="
               conditionValueComponent(row.field) &&
-              !isAutoCompleteConditionField(row.field)
+              !isAutoCompleteConditionField(row.field) &&
+              !isAutomationExpressionValue(row.value)
             "
             :model-value="setFieldModelValue(row.field, row.value)"
             v-bind="conditionValueProps(row.field)"

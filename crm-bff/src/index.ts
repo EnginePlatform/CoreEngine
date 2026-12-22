@@ -277,14 +277,23 @@ app.route({
   },
 })
 
-app.get('/health', async () => {
-  const result = await pool.query('SELECT 1 AS ok')
-  const maintenance = await getMaintenanceState()
-  return healthBody(result.rows[0]?.ok === 1, process.env, {
-    enabled: maintenance.enabled,
-    freezeWrites: maintenance.freezeWrites,
-    message: maintenance.message,
-  })
+app.get('/health', async (_request, reply) => {
+  try {
+    const result = await pool.query('SELECT 1 AS ok')
+    const dbOk = result.rows[0]?.ok === 1
+    const maintenance = await getMaintenanceState()
+    const body = healthBody(dbOk, process.env, {
+      enabled: maintenance.enabled,
+      freezeWrites: maintenance.freezeWrites,
+      message: maintenance.message,
+    })
+    if (!dbOk) {
+      return reply.code(503).send(body)
+    }
+    return body
+  } catch {
+    return reply.code(503).send(healthBody(false, process.env))
+  }
 })
 
 /** request.ip honours X-Forwarded-For only from proxies allowed by TRUST_PROXY. */

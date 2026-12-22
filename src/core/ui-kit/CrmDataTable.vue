@@ -74,6 +74,7 @@ import type {
   DataTableGroupConfig,
   DataTableNumberDisplayOptions,
   DataTableSettings,
+  DataTableSortLevel,
   PrimeVueComponentType,
 } from '@/interfaces/entities'
 import { fetchDataTableRuntime } from '@/modules/entities/services/dataTableRuntime'
@@ -88,6 +89,7 @@ import {
   templateReferencesParent,
 } from '@/modules/entities/utils/recordDisplay'
 import { formatDateValue } from '@/core/dateFormatting'
+import { MAX_DATA_TABLE_SORT_LEVELS } from '@/core/dataTableSort'
 import { formatScheduleRuleSummary } from '@/core/scheduleRuleDisplay'
 import { formatAddressSummary } from '@/core/addressField'
 import { formatJsonCodeSummary } from '@/core/jsonField'
@@ -102,6 +104,7 @@ import {
   useTranslatedCollection,
 } from '@/core/translation'
 import { useEntityPermissions } from '@/core/entityPermissions'
+import { useOwnerRowWriteAccess } from '@/core/useOwnerRowWriteAccess'
 
 export interface CrmDataTableColumn {
   field: string
@@ -154,6 +157,8 @@ const props = withDefaults(
     reorderableColumns?: boolean
     defaultSortField?: string | null
     defaultSortOrder?: 1 | -1 | null
+    /** Extra default sort keys after the primary field. */
+    defaultSortThen?: Array<{ field: string; order: 1 | -1 }> | null
     collection?: string
     primaryKey?: string
     maxLocalRows?: number | null
@@ -211,6 +216,7 @@ const props = withDefaults(
     reorderableColumns: true,
     defaultSortField: null,
     defaultSortOrder: null,
+    defaultSortThen: null,
     collection: '',
     primaryKey: 'id',
     maxLocalRows: null,
@@ -294,6 +300,7 @@ const tableLayoutWidthPx = ref<number | null>(null)
 const storedColumnOrder = ref<string[] | null>(null)
 const sortField = ref<string | null>(props.defaultSortField ?? null)
 const sortOrder = ref<1 | -1 | null>(props.defaultSortOrder ?? null)
+const sortThen = ref<DataTableSortLevel[]>(normalizeSortThen(props.defaultSortThen))
 const scrollPanel = ref<HTMLElement | null>(null)
 const innerScroller = ref<HTMLElement | null>(null)
 let resizeObserver: ResizeObserver | null = null
@@ -438,6 +445,10 @@ const {
   canUpdate: canUpdateRecords,
   canDelete: canDeleteRecords,
 } = useEntityPermissions(() => managedCollection.value)
+const { canWriteRecord } = useOwnerRowWriteAccess(() => managedCollection.value)
+const selectedRowWritable = computed(() =>
+  canWriteRecord(selectedActionRow.value),
+)
 const canShowEditRecordAction = computed(
   () => props.showEditRecordAction && canUpdateRecords.value,
 )
@@ -447,7 +458,7 @@ const canShowDeleteRecordAction = computed(
 const actionMenuItems = computed(() => {
   const archived = isRecordArchived(selectedActionRow.value)
   const items: Array<{ label: string; command: () => void }> = []
-  if (canShowEditRecordAction.value) {
+  if (canShowEditRecordAction.value && selectedRowWritable.value) {
     items.push({
       label: t('common.edit', 'Edit'),
       command: () => emitAction('editRecord'),
@@ -459,7 +470,7 @@ const actionMenuItems = computed(() => {
       command: () => emitAction('viewRecord'),
     })
   }
-  if (canShowDeleteRecordAction.value) {
+  if (canShowDeleteRecordAction.value && selectedRowWritable.value) {
     items.push(
       archived
         ? {
@@ -581,15 +592,8 @@ const tableRows = computed(() => {
     const groupField = activeGroupField.value
     if (!groupField) return rows
 
-    const secondaryField = sortField.value
-    const secondaryOrder = (sortOrder.value ?? 1) as 1 | -1
-
-    rows.sort((left, right) => {
-      const groupCompare = compareRowsByField(left, right, groupField, 1)
-      if (groupCompare !== 0) return groupCompare
-      if (!secondaryField || secondaryField === groupField) return 0
-      return compareRowsByField(left, right, secondaryField, secondaryOrder)
-    })
+    const levels = activeClientSortLevels(groupField)
+    rows.sort((left, right) => compareRowsBySortLevels(left, right, levels))
 
     return rows
   }
@@ -601,9 +605,8 @@ const tableRows = computed(() => {
     sortField.value &&
     sortOrder.value != null
   ) {
-    const field = sortField.value
-    const order = (sortOrder.value === -1 ? -1 : 1) as 1 | -1
-    rows.sort((left, right) => compareRowsByField(left, right, field, order))
+    const levels = activeClientSortLevels(null)
+    rows.sort((left, right) => compareRowsBySortLevels(left, right, levels))
   }
 
   return rows
@@ -627,10 +630,16 @@ watch(
 )
 
 watch(
-  () => [props.defaultSortField, props.defaultSortOrder] as const,
+  () =>
+    [
+      props.defaultSortField,
+      props.defaultSortOrder,
+      JSON.stringify(props.defaultSortThen ?? null),
+    ] as const,
   ([field, order]) => {
     sortField.value = field ?? null
     sortOrder.value = order ?? null
+    sortThen.value = normalizeSortThen(props.defaultSortThen)
   },
 )
 
@@ -1120,6 +1129,7 @@ function isCellInlineEditable(
 ): boolean {
   if (!inlineEditableFieldSet.value.has(column.field)) return false
   if (isRecordArchived(row)) return false
+  if (!canWriteRecord(row)) return false
   if (column.field === managedPrimaryKey.value) return false
   if (inlineRowKey(row) === null) return false
   const collection = managedCollection.value
@@ -1756,7 +1766,7 @@ function handleColumnResizeEnd(event: {
   const dataStart = leadingFixedColumnCount()
   const dataIndex = headers.indexOf(th) - dataStart
   const column = displayedColumns.value[dataIndex]
-  if (!column || column.autoRecordId) return
+  if (!column) return
 
   const width = Math.round(th.getBoundingClientRect().width)
   if (width < 40) return
@@ -1765,10 +1775,10 @@ function handleColumnResizeEnd(event: {
   // Expand mode only holds siblings in the DOM during drag; Vue rebind of
   // columnStyle/tableStyle with minWidth:100% redistributes free space.
   // Do not bump columnLayoutKey (remount would redistribute again).
+  // Include the auto Name/Id link column so its resized width survives reload.
   const next = { ...columnWidthOverrides.value }
   next[resolveColumnKey(column)] = `${width}px`
   displayedColumns.value.forEach((col, index) => {
-    if (col.autoRecordId) return
     const header = headers[dataStart + index]
     if (!(header instanceof HTMLElement)) return
     const w = Math.round(header.getBoundingClientRect().width)
@@ -1833,6 +1843,7 @@ function handleSort(event: unknown): void {
   sortField.value =
     typeof payload.sortField === 'string' ? payload.sortField : null
   sortOrder.value = coerceSortOrder(payload.sortOrder)
+  sortThen.value = []
 
   emit('sort-change', {
     field: sortField.value,
@@ -1918,6 +1929,7 @@ function emitAction(
 ): void {
   if (!selectedActionRow.value) return
   if (action === 'editRecord') {
+    if (!canWriteRecord(selectedActionRow.value)) return
     if (isManaged.value) {
       void openManagedEditDialog(selectedActionRow.value)
       return
@@ -1930,6 +1942,7 @@ function emitAction(
     return
   }
   if (action === 'restoreRecord') {
+    if (!canWriteRecord(selectedActionRow.value)) return
     if (isManaged.value) {
       restoreManagedRecord(selectedActionRow.value)
       return
@@ -1937,6 +1950,7 @@ function emitAction(
     emit('restoreRecord', selectedActionRow.value)
     return
   }
+  if (!canWriteRecord(selectedActionRow.value)) return
   if (isManaged.value) {
     deleteManagedRecord(selectedActionRow.value)
     return
@@ -1985,6 +1999,7 @@ async function openManagedEditDialog(
 ): Promise<void> {
   const collection = managedCollection.value
   if (!collection) return
+  if (!canWriteRecord(row)) return
   const id = row[managedPrimaryKey.value]
   if (id === null || id === undefined || id === '') return
 
@@ -2164,6 +2179,7 @@ async function handleRecordCreated(row: Record<string, unknown>): Promise<void> 
   // A user-selected sort would move the freshly-created row away from the top.
   sortField.value = null
   sortOrder.value = null
+  sortThen.value = []
   emitRows(maxRows ? nextRows.slice(0, maxRows) : nextRows)
   emit('record-created', listRow)
 }
@@ -2833,6 +2849,56 @@ function sortableValue(value: unknown, column?: CrmDataTableColumn): string | nu
   return String(value).toLowerCase()
 }
 
+function normalizeSortThen(
+  then: Array<{ field: string; order: 1 | -1 }> | null | undefined,
+): DataTableSortLevel[] {
+  if (!Array.isArray(then)) return []
+  const levels: DataTableSortLevel[] = []
+  const seen = new Set<string>()
+  for (const level of then) {
+    const field = String(level?.field ?? '').trim()
+    if (!field || seen.has(field)) continue
+    seen.add(field)
+    levels.push({ field, order: level.order === -1 ? -1 : 1 })
+    if (levels.length >= MAX_DATA_TABLE_SORT_LEVELS - 1) break
+  }
+  return levels
+}
+
+function activeClientSortLevels(
+  groupField: string | null,
+): Array<{ field: string; order: 1 | -1 }> {
+  const levels: Array<{ field: string; order: 1 | -1 }> = []
+  const seen = new Set<string>()
+  const push = (field: string | null | undefined, order: 1 | -1) => {
+    const key = String(field ?? '').trim()
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    levels.push({ field: key, order })
+  }
+
+  if (groupField) push(groupField, 1)
+  if (sortField.value && sortOrder.value != null) {
+    push(sortField.value, sortOrder.value === -1 ? -1 : 1)
+    for (const level of sortThen.value) {
+      push(level.field, level.order)
+    }
+  }
+  return levels
+}
+
+function compareRowsBySortLevels(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+  levels: Array<{ field: string; order: 1 | -1 }>,
+): number {
+  for (const level of levels) {
+    const cmp = compareRowsByField(left, right, level.field, level.order)
+    if (cmp !== 0) return cmp
+  }
+  return 0
+}
+
 function compareRowsByField(
   left: Record<string, unknown>,
   right: Record<string, unknown>,
@@ -3259,18 +3325,27 @@ function compareRowsByField(
   display: flex;
 }
 
-.crm-data-table__scroll-panel--compact :deep(.p-datatable-header),
-.crm-data-table__scroll-panel--compact :deep(.p-datatable-thead > tr > th) {
+.crm-data-table__scroll-panel--compact :deep(.p-datatable-header) {
   position: static;
 }
 
-.crm-data-table__scroll-panel :deep(.p-datatable-header) {
+/* Related/compact lists: relative (not sticky) so absolute column resizers
+ * stay on each header edge. Sticky headers are for full-page scroll panels. */
+.crm-data-table__scroll-panel--compact :deep(.p-datatable-thead > tr > th) {
+  position: relative;
+  top: auto;
+  z-index: auto;
+}
+
+.crm-data-table__scroll-panel:not(.crm-data-table__scroll-panel--compact)
+  :deep(.p-datatable-header) {
   position: sticky;
   top: 0;
   z-index: 2;
 }
 
-.crm-data-table__scroll-panel :deep(.p-datatable-thead > tr > th) {
+.crm-data-table__scroll-panel:not(.crm-data-table__scroll-panel--compact)
+  :deep(.p-datatable-thead > tr > th) {
   position: sticky;
   top: 0;
   z-index: 2;

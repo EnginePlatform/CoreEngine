@@ -12,6 +12,7 @@ import {
 } from '@/core/auth/session'
 import { resolveAppHomeRoute } from '@/core/navigation/resolveAppHomeRoute'
 import { fetchPublicMaintenanceStatus } from '@/core/orgMaintenance'
+import { isBackendUnavailableError } from '@/core/backendAvailability'
 
 const { t } = useTranslation()
 const router = useRouter()
@@ -144,8 +145,12 @@ async function submitLogin(): Promise<void> {
     }
     await goHomeAfterLogin()
   } catch (err) {
-    error.value =
-      err instanceof Error
+    error.value = isBackendUnavailableError(err)
+      ? t(
+          'app.backendUnavailableUnreachable',
+          'The application cannot reach the server or database. Check that the backend is running, then try again.',
+        )
+      : err instanceof Error
         ? err.message
         : t('auth.loginFailed', 'Sign-in failed. Check your email and password.')
   } finally {
@@ -175,8 +180,12 @@ async function submitChangePassword(): Promise<void> {
       'Password updated. Sign in with your new password.',
     )
   } catch (err) {
-    error.value =
-      err instanceof Error
+    error.value = isBackendUnavailableError(err)
+      ? t(
+          'app.backendUnavailableUnreachable',
+          'The application cannot reach the server or database. Check that the backend is running, then try again.',
+        )
+      : err instanceof Error
         ? err.message
         : t('auth.changePasswordFailed', 'Could not change password.')
   } finally {

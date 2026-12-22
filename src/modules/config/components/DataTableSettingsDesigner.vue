@@ -12,6 +12,7 @@ import type {
   BarcodeScanSettings,
   DataTableColumnConfig,
   DataTableSettings,
+  DataTableSortLevel,
   FieldDefinition,
   ListViewAction,
   ListViewBulkUpdateValueMode,
@@ -37,6 +38,10 @@ import {
 } from '@/core/relationHelpers'
 import { isFieldM2O } from '@/modules/entities/utils/relatedTransferSchema'
 import { listDataTableFields, normalizeTableSettings, DEFAULT_RELATED_ROW_LIMIT } from '@/modules/entities/services/tableSettings'
+import {
+  MAX_DATA_TABLE_SORT_LEVELS,
+  omitDataTableSortField,
+} from '@/core/dataTableSort'
 import {
   fetchCollectionDisplayTemplate,
   fetchRelatedCollectionOptionById,
@@ -187,9 +192,15 @@ const sortOptions = computed(() => {
     seen.add(field)
     options.push({ label: column.header, value: field })
   }
-  const current = String(props.modelValue.sort?.field ?? '').trim()
-  if (current && !seen.has(current)) {
-    options.push({ label: current, value: current })
+  const currentFields = [
+    String(props.modelValue.sort?.field ?? '').trim(),
+    ...(props.modelValue.sort?.then ?? []).map((level) => String(level.field ?? '').trim()),
+  ]
+  for (const current of currentFields) {
+    if (current && !seen.has(current)) {
+      seen.add(current)
+      options.push({ label: current, value: current })
+    }
   }
   return options
 })
@@ -225,18 +236,49 @@ const groupByExpandable = computed({
     })
   },
 })
+function writeSort(
+  field: string,
+  order: 1 | -1,
+  then: DataTableSortLevel[],
+): void {
+  const primary = field.trim()
+  if (!primary) {
+    updateSettings({
+      ...props.modelValue,
+      sort: null,
+    })
+    return
+  }
+
+  const seen = new Set([primary])
+  const nextThen: DataTableSortLevel[] = []
+  for (const level of then) {
+    const thenField = level.field.trim()
+    if (!thenField || seen.has(thenField)) continue
+    seen.add(thenField)
+    nextThen.push({
+      field: thenField,
+      order: (level.order === -1 ? -1 : 1) as 1 | -1,
+    })
+    if (nextThen.length >= MAX_DATA_TABLE_SORT_LEVELS - 1) break
+  }
+
+  updateSettings({
+    ...props.modelValue,
+    sort: nextThen.length
+      ? { field: primary, order, then: nextThen }
+      : { field: primary, order },
+  })
+}
+
 const sortField = computed({
   get: () => props.modelValue.sort?.field ?? '',
   set: (field: string) => {
-    updateSettings({
-      ...props.modelValue,
-      sort: field
-        ? {
-            field,
-            order: props.modelValue.sort?.order === -1 ? -1 : 1,
-          }
-        : null,
-    })
+    writeSort(
+      field,
+      props.modelValue.sort?.order === -1 ? -1 : 1,
+      props.modelValue.sort?.then ?? [],
+    )
   },
 })
 const sortOrder = computed({
@@ -244,16 +286,85 @@ const sortOrder = computed({
   set: (order: 1 | -1) => {
     const field = props.modelValue.sort?.field
     if (!field) return
-    updateSettings({
-      ...props.modelValue,
-      sort: { field, order },
-    })
+    writeSort(field, order === -1 ? -1 : 1, props.modelValue.sort?.then ?? [])
   },
+})
+const sortThen = computed(() => props.modelValue.sort?.then ?? [])
+const canAddThenSort = computed(() => {
+  if (!sortField.value) return false
+  if (sortThen.value.length >= MAX_DATA_TABLE_SORT_LEVELS - 1) return false
+  return unusedThenSortField() !== ''
 })
 const sortOrderOptions = [
   { label: t('tableSettings.ascending', 'Ascending'), value: 1 },
   { label: t('tableSettings.descending', 'Descending'), value: -1 },
 ]
+
+function usedSortFields(exceptThenIndex = -1): Set<string> {
+  const used = new Set<string>()
+  const primary = String(props.modelValue.sort?.field ?? '').trim()
+  if (primary) used.add(primary)
+  sortThen.value.forEach((level, index) => {
+    if (index === exceptThenIndex) return
+    const field = level.field.trim()
+    if (field) used.add(field)
+  })
+  return used
+}
+
+function thenSortOptions(index: number): Array<{ label: string; value: string }> {
+  const used = usedSortFields(index)
+  const current = sortThen.value[index]?.field ?? ''
+  return sortOptions.value.filter(
+    (option) => option.value && (!used.has(option.value) || option.value === current),
+  )
+}
+
+function unusedThenSortField(): string {
+  const used = usedSortFields()
+  const unused = sortOptions.value.filter((option) => option.value && !used.has(option.value))
+  return unused.find((option) => option.value !== 'id')?.value ?? unused[0]?.value ?? ''
+}
+
+function addThenSort(): void {
+  const field = unusedThenSortField()
+  const primary = sortField.value
+  if (!field || !primary || !canAddThenSort.value) return
+  writeSort(primary, sortOrder.value === -1 ? -1 : 1, [
+    ...sortThen.value,
+    { field, order: 1 },
+  ])
+}
+
+function updateThenSortField(index: number, field: string): void {
+  const primary = sortField.value
+  if (!primary) return
+  const next = sortThen.value.map((level, levelIndex) =>
+    levelIndex === index ? { ...level, field } : level,
+  )
+  writeSort(primary, sortOrder.value === -1 ? -1 : 1, next)
+}
+
+function updateThenSortOrder(index: number, order: 1 | -1): void {
+  const primary = sortField.value
+  if (!primary) return
+  const next = sortThen.value.map((level, levelIndex) =>
+    levelIndex === index
+      ? { ...level, order: (order === -1 ? -1 : 1) as 1 | -1 }
+      : level,
+  )
+  writeSort(primary, sortOrder.value === -1 ? -1 : 1, next)
+}
+
+function removeThenSort(index: number): void {
+  const primary = sortField.value
+  if (!primary) return
+  writeSort(
+    primary,
+    sortOrder.value === -1 ? -1 : 1,
+    sortThen.value.filter((_, levelIndex) => levelIndex !== index),
+  )
+}
 const recordLinkFieldOptions = computed(() => [
   {
     label: t('tableSettings.recordLinkName', 'Name'),
@@ -1424,7 +1535,7 @@ function removeColumn(field: string): void {
   updateSettings({
     ...props.modelValue,
     columns,
-    sort: props.modelValue.sort?.field === field ? null : props.modelValue.sort ?? null,
+    sort: omitDataTableSortField(props.modelValue.sort, field),
     groupBy: nextGroupBy,
     recordLinkField:
       props.modelValue.recordLinkField === field
@@ -1579,7 +1690,7 @@ const optionsSectionHint = computed(() => {
     parts.push(
       t(
         'tableSettings.sortWithGroupHint',
-        'When grouping is enabled, rows are sorted by the group field first, then by the selected sort field.',
+        'When grouping is enabled, rows are sorted by the group field first, then by the selected sort fields.',
       ),
     )
   }
@@ -1986,23 +2097,86 @@ const batchInsertHint = computed(() =>
         </div>
 
         <div class="table-settings-inline-options__item table-settings-inline-options__item--sort">
-          <label class="table-settings-inline-options__label">{{ t('tableSettings.defaultSort', 'Default sort') }}</label>
-          <div class="table-settings-inline-options__sort">
-            <Select
-              v-model="sortField"
-              class="table-settings-inline-options__sort-field"
-              :options="sortOptions"
-              option-label="label"
-              option-value="value"
-              :placeholder="t('tableSettings.sortField', 'Sort field')"
+          <div class="table-settings-inline-options__label-row">
+            <label class="table-settings-inline-options__label">{{ t('tableSettings.defaultSort', 'Default sort') }}</label>
+            <button
+              type="button"
+              class="table-settings-hint"
+              v-tooltip.bottom="
+                hintTooltip(
+                  t(
+                    'tableSettings.defaultSortHint',
+                    'Sort by up to 3 fields. Later fields break ties from earlier ones.',
+                  ),
+                )
+              "
+              :aria-label="t('common.moreInfo', 'More information')"
             />
-            <Select
-              v-model="sortOrder"
-              class="table-settings-inline-options__sort-order"
-              :options="sortOrderOptions"
-              option-label="label"
-              option-value="value"
-              :disabled="!sortField"
+          </div>
+          <div class="table-settings-inline-options__sort-stack">
+            <div class="table-settings-inline-options__sort">
+              <Select
+                v-model="sortField"
+                class="table-settings-inline-options__sort-field"
+                :options="sortOptions"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('tableSettings.sortField', 'Sort field')"
+              />
+              <Select
+                v-model="sortOrder"
+                class="table-settings-inline-options__sort-order"
+                :options="sortOrderOptions"
+                option-label="label"
+                option-value="value"
+                :disabled="!sortField"
+              />
+            </div>
+            <div
+              v-for="(level, index) in sortThen"
+              :key="`then-sort-${index}`"
+              class="table-settings-inline-options__sort"
+            >
+              <span class="table-settings-inline-options__then-label">
+                {{ t('tableSettings.thenBy', 'Then by') }}
+              </span>
+              <Select
+                :model-value="level.field"
+                class="table-settings-inline-options__sort-field"
+                :options="thenSortOptions(index)"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('tableSettings.sortField', 'Sort field')"
+                @update:model-value="updateThenSortField(index, String($event ?? ''))"
+              />
+              <Select
+                :model-value="level.order"
+                class="table-settings-inline-options__sort-order"
+                :options="sortOrderOptions"
+                option-label="label"
+                option-value="value"
+                @update:model-value="updateThenSortOrder(index, $event === -1 ? -1 : 1)"
+              />
+              <Button
+                icon="pi pi-times"
+                size="small"
+                severity="danger"
+                text
+                rounded
+                :aria-label="t('tableSettings.removeThenSort', 'Remove sort field')"
+                @click="removeThenSort(index)"
+              />
+            </div>
+            <Button
+              v-if="canAddThenSort"
+              type="button"
+              icon="pi pi-plus"
+              size="small"
+              severity="secondary"
+              text
+              class="table-settings-inline-options__add-then"
+              :label="t('tableSettings.addThenSort', 'Add sort field')"
+              @click="addThenSort"
             />
           </div>
         </div>
@@ -2905,7 +3079,7 @@ const batchInsertHint = computed(() =>
 }
 
 .table-settings-inline-options__item--sort {
-  grid-column: span 2;
+  grid-column: 1 / -1;
 }
 
 .table-settings-inline-options__item--pair {
@@ -2921,11 +3095,29 @@ const batchInsertHint = computed(() =>
   min-width: 0;
 }
 
+.table-settings-inline-options__sort-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
 .table-settings-inline-options__sort {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
+}
+
+.table-settings-inline-options__then-label {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  color: var(--list-ink-muted);
+  white-space: nowrap;
+}
+
+.table-settings-inline-options__add-then {
+  align-self: flex-start;
 }
 
 .table-settings-inline-options__sort-field {

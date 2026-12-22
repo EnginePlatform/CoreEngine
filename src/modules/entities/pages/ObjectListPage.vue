@@ -1192,19 +1192,25 @@ function applyClientSort(
   records: Record<string, unknown>[],
   sort: DataTableSortConfig,
 ): Record<string, unknown>[] {
-  const { field, order } = sort
+  const levels = [
+    { field: sort.field, order: sort.order },
+    ...(sort.then ?? []),
+  ]
   return [...records].sort((a, b) => {
-    const av = a[field]
-    const bv = b[field]
-    let cmp: number
-    if (av instanceof Date && bv instanceof Date) {
-      cmp = av.getTime() - bv.getTime()
-    } else if (typeof av === 'number' && typeof bv === 'number') {
-      cmp = av - bv
-    } else {
-      cmp = String(av ?? '').localeCompare(String(bv ?? ''))
+    for (const level of levels) {
+      const av = a[level.field]
+      const bv = b[level.field]
+      let cmp: number
+      if (av instanceof Date && bv instanceof Date) {
+        cmp = av.getTime() - bv.getTime()
+      } else if (typeof av === 'number' && typeof bv === 'number') {
+        cmp = av - bv
+      } else {
+        cmp = String(av ?? '').localeCompare(String(bv ?? ''))
+      }
+      if (cmp !== 0) return level.order === -1 ? -cmp : cmp
     }
-    return order === -1 ? -cmp : cmp
+    return 0
   })
 }
 

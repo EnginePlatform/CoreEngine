@@ -115,6 +115,53 @@ export function normalizeJsonListValue(
   })
 }
 
+export function resolveJsonListColumns(
+  value: unknown,
+  configuredColumns?: JsonListColumn[],
+): JsonListColumn[] {
+  const valid = (configuredColumns ?? []).filter((col) => Boolean(col?.name?.trim()))
+  if (valid.length > 0) return valid
+  if (!Array.isArray(value)) return []
+
+  const keys: string[] = []
+  const keySet = new Set<string>()
+  const objects: Record<string, unknown>[] = []
+
+  for (const item of value) {
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const rec = item as Record<string, unknown>
+      objects.push(rec)
+      for (const key of Object.keys(rec)) {
+        if (!keySet.has(key)) {
+          keySet.add(key)
+          keys.push(key)
+        }
+      }
+    }
+  }
+
+  return keys.map((name) => {
+    const nonNullValues = objects
+      .map((obj) => obj[name])
+      .filter((v) => v !== null && v !== undefined)
+    let type: JsonListColumnType = 'string'
+    if (nonNullValues.length > 0) {
+      if (nonNullValues.every((v) => typeof v === 'boolean')) {
+        type = 'boolean'
+      } else if (nonNullValues.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+        type = 'number'
+      }
+    }
+    return { name, type }
+  })
+}
+
+export function hasJsonCodeValue(value: unknown): boolean {
+  if (value === null || value === undefined) return false
+  if (typeof value === 'string') return value.trim().length > 0
+  return true
+}
+
 /** Compact one-line summary for read-only / list views. */
 export function formatJsonListSummary(
   value: unknown,

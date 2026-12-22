@@ -5,7 +5,7 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { MenuItem } from 'openvue/menuitem'
 import FormRendererLight from '@/modules/entities/components/FormRendererLight.vue'
 import CompactRecordTooltip from '@/modules/entities/components/CompactRecordTooltip.vue'
@@ -46,15 +46,11 @@ import {
   useEntityPermissions,
 } from '@/core/entityPermissions'
 import { useRecordEditAccess } from '@/core/useRecordEditAccess'
-import { currentUserId, peekCachedCurrentUserId } from '@/core/currentUser'
 import { isRecordPagePathReadonly } from '@/core/layoutFieldRules'
 import { useNarrowViewport } from '@/core/useNarrowViewport'
-import {
-  canChangeRecordOwner,
-  canWriteOwnedRecord,
-} from '@/core/ownerRowWriteAccess'
+import { canChangeRecordOwner } from '@/core/ownerRowWriteAccess'
+import { useOwnerRowWriteAccess } from '@/core/useOwnerRowWriteAccess'
 import { isCreateRecordActionVisible } from '@/core/createRecordAction'
-import { fetchEntityMeta } from '@/core/graphql/entityMetaApi'
 
 type HighlightsBarAction =
   | { key: string; kind: 'edit' | 'delete' | 'restore' | 'changeOwner'; label: string }
@@ -99,30 +95,14 @@ const { canEdit: canUpdateRecord } = useRecordEditAccess(
   () => props.collection,
   () => props.recordId,
 )
-const ownerRowSecurityOn = ref(false)
-
-/** Reactive stand-in for peekCachedCurrentUserId (cache warm is async). */
-const effectiveUserId = ref<string | null>(peekCachedCurrentUserId())
-onMounted(() => {
-  void currentUserId().then((id) => {
-    effectiveUserId.value = id
-  })
-})
-watch(
-  () => [props.collection, props.recordId, props.modelValue] as const,
-  () => {
-    const peeked = peekCachedCurrentUserId()
-    if (peeked) effectiveUserId.value = peeked
-    else void currentUserId().then((id) => { effectiveUserId.value = id })
-  },
-)
+const {
+  ownerRowSecurityOn,
+  effectiveUserId,
+  canWriteRecord,
+} = useOwnerRowWriteAccess(() => props.collection)
 
 /** Hide Edit/Delete/Send when Owner RLS would deny writes (preview or real session). */
-const canWriteOwnedRow = computed(() =>
-  canWriteOwnedRecord(props.modelValue, effectiveUserId.value, {
-    bypassOwnerFilter: canModifyAllRecords.value,
-  }),
-)
+const canWriteOwnedRow = computed(() => canWriteRecord(props.modelValue))
 const showEditRecord = computed(
   () => canUpdateRecord.value && canWriteOwnedRow.value,
 )
@@ -136,24 +116,8 @@ const showChangeOwner = computed(
     && canChangeRecordOwner(props.modelValue, effectiveUserId.value, {
       bypassOwnerFilter: canModifyAllRecords.value,
       canUpdate: true,
+      ownerRowSecurity: ownerRowSecurityOn.value,
     }),
-)
-
-watch(
-  () => props.collection,
-  (collection) => {
-    ownerRowSecurityOn.value = false
-    if (!collection) return
-    void fetchEntityMeta(collection)
-      .then((meta) => {
-        if (props.collection !== collection) return
-        ownerRowSecurityOn.value = meta.rowLevelSecurity === 'owner'
-      })
-      .catch(() => {
-        if (props.collection === collection) ownerRowSecurityOn.value = false
-      })
-  },
-  { immediate: true },
 )
 
 const collectionLabel = useTranslatedCollection(() => props.collection)
@@ -279,6 +243,7 @@ const pathDisabled = computed(
     props.actionsDisabled
     || props.recordArchived
     || !canUpdateRecord.value
+    || !canWriteOwnedRow.value
     || pathLoading.value
     || Boolean(pathError.value)
     || pathSteps.value.length === 0

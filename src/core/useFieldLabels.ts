@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import type { LayoutFieldMetadata } from '@/interfaces'
-import { fetchTranslatedFieldLabel } from '@/modules/entities/services/collectionSchema'
+import { fetchResolvedLayoutFieldLabel } from '@/modules/entities/services/collectionSchema'
 
 export function useFieldLabels(entity: () => string) {
   const labels = reactive<Record<string, string>>({})
@@ -12,7 +12,11 @@ export function useFieldLabels(entity: () => string) {
     }
     await Promise.all(
       fields.map(async (field) => {
-        labels[field.field] = await fetchTranslatedFieldLabel(entity(), field.field, field.label)
+        labels[field.field] = await fetchResolvedLayoutFieldLabel(
+          entity(),
+          field.field,
+          field.label,
+        )
       }),
     )
   }

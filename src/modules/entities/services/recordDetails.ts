@@ -22,7 +22,7 @@ import {
   fetchCollectionDisplayTemplate,
   fetchFieldDisplayTemplate,
   fetchFieldRuntimeMetadata,
-  fetchTranslatedFieldLabel,
+  fetchResolvedLayoutFieldLabel,
   getCachedCollectionFields,
   getCachedRelations,
   fetchRelatedCollectionOptionById,
@@ -402,7 +402,7 @@ export async function fetchCompactRecordDetails(
         id,
         field,
         resolveNestedCellValue(record, field.field),
-        await fetchTranslatedFieldLabel(collection, field.field, field.label),
+        await fetchResolvedLayoutFieldLabel(collection, field.field, field.label),
       ),
     ),
   )
@@ -412,7 +412,7 @@ export async function fetchCompactRecordDetails(
       : await Promise.all(
           schema.relatedCounts.map(async (item) => ({
             id: item.id,
-            label: await fetchTranslatedFieldLabel(collection, item.field, item.label),
+            label: await fetchResolvedLayoutFieldLabel(collection, item.field, item.label),
             relatedCollection: item.relatedCollection,
             count: await countRelatedRecords(
               collection,

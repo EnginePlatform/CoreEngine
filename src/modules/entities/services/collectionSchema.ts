@@ -59,6 +59,7 @@ import {
 import { isRolesAssetCollection } from '@/core/rolesField'
 import { isUsersAssetCollection } from '@/core/usersField'
 import {
+  resolveLayoutFieldLabel,
   translateCollection,
   translateField,
   translateLabel,
@@ -1321,6 +1322,26 @@ export async function fetchTranslatedFieldLabel(
     return translatedFieldLabel(definition, fallbackLabel)
   } catch {
     return translateLabel(fallbackLabel, [
+      `fields.${collection}.${field}`,
+      `${collection}.${field}`,
+      field,
+    ])
+  }
+}
+
+/** Resolve a layout field label, keeping custom layout renames over registry translations. */
+export async function fetchResolvedLayoutFieldLabel(
+  collection: string,
+  field: string,
+  layoutLabel: string,
+): Promise<string> {
+  const custom = layoutLabel?.trim() ?? ''
+  try {
+    const definition = await getCachedField(collection, field)
+    return resolveLayoutFieldLabel(definition, custom)
+  } catch {
+    if (!custom) return custom
+    return translateLabel(custom, [
       `fields.${collection}.${field}`,
       `${collection}.${field}`,
       field,

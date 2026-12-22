@@ -56,6 +56,11 @@ export function useDataTableLazy(options: UseDataTableLazyOptions) {
   const defaultSortOrder = computed<1 | -1 | null>(() =>
     activeSort.value?.order ?? tableDefaultSortOrder.value,
   )
+  const defaultSortThen = computed(() => {
+    if (options.disableSort?.value) return null
+    if (activeSort.value) return activeSort.value.then ?? null
+    return options.settings.value?.sort?.then ?? null
+  })
   const hasMore = computed(
     () => (runtime.value?.rows.length ?? 0) < (runtime.value?.totalCount ?? 0),
   )
@@ -70,6 +75,7 @@ export function useDataTableLazy(options: UseDataTableLazyOptions) {
     totalRecords: runtime.value?.totalCount ?? 0,
     defaultSortField: defaultSortField.value,
     defaultSortOrder: defaultSortOrder.value,
+    defaultSortThen: defaultSortThen.value,
     groupBy: tableGroupBy.value,
     recordLinkField: options.settings.value?.recordLinkField ?? null,
   }))
@@ -269,6 +275,7 @@ export function useDataTableLazy(options: UseDataTableLazyOptions) {
     tableGroupBy,
     defaultSortField,
     defaultSortOrder,
+    defaultSortThen,
     hasMore,
     crmDataTableProps,
     reload,

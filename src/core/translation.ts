@@ -199,6 +199,42 @@ export async function translateField(
   )
 }
 
+/** True when {@link label} is the field key, humanized name, note, or a registry translation. */
+export function isRegistryDefaultFieldLabel(
+  definition: TranslationFieldDefinition,
+  label: string,
+): boolean {
+  const value = label.trim().toLowerCase()
+  if (!value) return true
+
+  const defaults = new Set<string>()
+  defaults.add(definition.field.trim().toLowerCase())
+  defaults.add(humanizeName(definition.field).toLowerCase())
+  const note = definition.meta?.note?.trim()
+  if (note) defaults.add(note.toLowerCase())
+  for (const entry of definition.meta?.translations ?? []) {
+    const translated = entry.translation?.trim()
+    if (translated) defaults.add(translated.toLowerCase())
+  }
+  return defaults.has(value)
+}
+
+/**
+ * Layout-authored labels win over registry field translations when the admin
+ * renamed the field on the layout. Default layout labels still follow field i18n.
+ */
+export async function resolveLayoutFieldLabel(
+  definition: TranslationFieldDefinition,
+  layoutLabel: string,
+  nextLanguage = language.value,
+): Promise<string> {
+  const custom = layoutLabel.trim()
+  if (custom && !isRegistryDefaultFieldLabel(definition, custom)) {
+    return translateLabel(custom, [], nextLanguage)
+  }
+  return translateField(definition, custom || undefined, nextLanguage)
+}
+
 export async function translateChoice(
   choice: TranslationChoiceOption,
   context: DynamicTranslationContext = {},

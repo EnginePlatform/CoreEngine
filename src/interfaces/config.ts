@@ -453,6 +453,8 @@ export interface EntityRecordAutomation {
 export interface LayoutGroup {
   id: string
   title: string
+  /** When true, the group header/title is hidden in runtime views and the group stays expanded. */
+  hideTitle?: boolean
   fields: LayoutFieldMetadata[]
   collapsed?: boolean
   /** When true, field labels sit beside values (Salesforce-style). Default: stacked. */

@@ -659,6 +659,12 @@ async function prepareDataTableContext(
   if (hasStatusField(fields)) {
     extraFields.push('status')
   }
+  if (fieldByName.has('owner_id')) {
+    extraFields.push('owner_id')
+  }
+  if (fieldByName.has('user_created')) {
+    extraFields.push('user_created')
+  }
 
   if (usesPrimaryKeyRecordLink(options.settings?.recordLinkField, primaryKey)) {
     if (fieldByName.has('name')) {

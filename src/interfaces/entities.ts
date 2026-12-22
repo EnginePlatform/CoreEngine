@@ -298,9 +298,14 @@ export interface DataTableColumnConfig {
   inlineEditable?: boolean
 }
 
-export interface DataTableSortConfig {
+export interface DataTableSortLevel {
   field: string
   order: 1 | -1
+}
+
+export interface DataTableSortConfig extends DataTableSortLevel {
+  /** Extra sort keys after the primary field. Combined with the primary, max 3 fields. */
+  then?: DataTableSortLevel[] | null
 }
 
 export interface DataTableGroupConfig {

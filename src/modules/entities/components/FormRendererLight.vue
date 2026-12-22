@@ -68,9 +68,10 @@ import {
 import { resolveCustomBlockRender } from '@/core/customBlocks/registry'
 import { formatAddressMultiline } from '@/core/addressField'
 import {
-  formatJsonCodeSummary,
-  formatJsonListSummary,
+  hasJsonCodeValue,
+  stringifyJsonCode,
 } from '@/core/jsonField'
+import CrmJsonListTable from '@/core/ui-kit/CrmJsonListTable.vue'
 import CrmSensitivityCrossTable from '@/core/ui-kit/CrmSensitivityCrossTable.vue'
 import { useTranslation } from '@/core/translation'
 import {
@@ -144,6 +145,15 @@ watch(
 )
 
 const groupCollapsed = reactive<Record<string, boolean>>({})
+const expandedJsonFields = reactive<Record<string, boolean>>({})
+
+function toggleJsonField(fieldId: string): void {
+  expandedJsonFields[fieldId] = !expandedJsonFields[fieldId]
+}
+
+function jsonListRowCount(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0
+}
 
 watch(
   layoutSchema,
@@ -327,12 +337,12 @@ watch(
           v-for="group in visibleGroups"
           :key="group.id"
           class="overflow-hidden"
-          :class="embedded && !group.title
+          :class="embedded && (!group.title || group.hideTitle)
             ? ''
             : 'app-elevated-panel border border-line rounded-lg bg-panel'"
         >
           <button
-            v-if="group.title"
+            v-if="group.title && !group.hideTitle"
             type="button"
             class="app-section-header w-full flex items-center justify-between m-0 px-3.5 py-2.5 text-[0.9rem] font-semibold border-0 cursor-pointer font-[inherit] text-left"
             @click="groupCollapsed[group.id] = !groupCollapsed[group.id]"
@@ -342,10 +352,10 @@ watch(
           </button>
 
           <div
-            v-show="!groupCollapsed[group.id]"
+            v-show="!group.title || group.hideTitle || !groupCollapsed[group.id]"
             class="grid grid-cols-12 gap-x-3"
             :class="[
-              group.title ? 'px-3.5 py-3' : (embedded ? 'p-0' : 'px-3.5 py-3'),
+              group.title && !group.hideTitle ? 'px-3.5 py-3' : (embedded ? 'p-0' : 'px-3.5 py-3'),
               isGroupInlineLabels(group) ? 'gap-y-0 layout-fields--inline' : 'gap-y-3',
             ]"
           >
@@ -526,13 +536,35 @@ watch(
                   :class="{ 'md:w-[7.5rem] md:shrink-0 md:grow-0': isGroupInlineLabels(group) }"
                 >{{ fieldLabels.getLabel(field) }}</div>
                 <div
-                  class="layout-field__value min-w-0 break-words text-ink text-[0.95rem] leading-[1.35]"
+                  class="layout-field__value min-w-0 text-ink text-[0.95rem] leading-[1.35]"
                   :class="{
                     'min-h-[2.35rem] border border-line rounded-md bg-canvas px-[0.65rem] py-[0.55rem]':
                       !embedded && !isGroupInlineLabels(group),
                     'flex-1 w-full min-w-0 py-0.5': embedded || isGroupInlineLabels(group),
                   }"
-                >{{ formatJsonListSummary(modelValue[field.field], []) }}</div>
+                >
+                  <template v-if="jsonListRowCount(modelValue[field.field]) > 0">
+                    <Button
+                      type="button"
+                      text
+                      size="small"
+                      class="!px-0 !py-0.5"
+                      :icon="expandedJsonFields[field.id] ? 'pi pi-chevron-up' : 'pi pi-chevron-down'"
+                      :label="
+                        expandedJsonFields[field.id]
+                          ? t('jsonField.hideTable', 'Hide table')
+                          : `${t('jsonField.showTable', 'Show table')} (${jsonListRowCount(modelValue[field.field])})`
+                      "
+                      @click="toggleJsonField(field.id)"
+                    />
+                    <CrmJsonListTable
+                      v-if="expandedJsonFields[field.id]"
+                      :model-value="modelValue[field.field]"
+                      class="mt-2"
+                    />
+                  </template>
+                  <span v-else>-</span>
+                </div>
               </template>
 
               <template v-else-if="isJsonCodeField(field)">
@@ -541,13 +573,34 @@ watch(
                   :class="{ 'md:w-[7.5rem] md:shrink-0 md:grow-0': isGroupInlineLabels(group) }"
                 >{{ fieldLabels.getLabel(field) }}</div>
                 <div
-                  class="layout-field__value min-w-0 break-words font-mono text-sm text-ink leading-[1.35]"
+                  class="layout-field__value min-w-0 text-ink text-[0.95rem] leading-[1.35]"
                   :class="{
                     'min-h-[2.35rem] border border-line rounded-md bg-canvas px-[0.65rem] py-[0.55rem]':
                       !embedded && !isGroupInlineLabels(group),
                     'flex-1 w-full min-w-0 py-0.5': embedded || isGroupInlineLabels(group),
                   }"
-                >{{ formatJsonCodeSummary(modelValue[field.field]) }}</div>
+                >
+                  <template v-if="hasJsonCodeValue(modelValue[field.field])">
+                    <Button
+                      type="button"
+                      text
+                      size="small"
+                      class="!px-0 !py-0.5"
+                      :icon="expandedJsonFields[field.id] ? 'pi pi-chevron-up' : 'pi pi-chevron-down'"
+                      :label="
+                        expandedJsonFields[field.id]
+                          ? t('jsonField.hideJson', 'Hide JSON')
+                          : t('jsonField.showJson', 'Show JSON')
+                      "
+                      @click="toggleJsonField(field.id)"
+                    />
+                    <pre
+                      v-if="expandedJsonFields[field.id]"
+                      class="mt-2 mb-0 max-h-80 overflow-auto rounded-md border border-line bg-surface-50 dark:bg-surface-900 p-2 font-mono text-xs whitespace-pre-wrap break-words"
+                    >{{ stringifyJsonCode(modelValue[field.field]) }}</pre>
+                  </template>
+                  <span v-else>-</span>
+                </div>
               </template>
 
               <template v-else-if="isHtmlEditorField(field)">
