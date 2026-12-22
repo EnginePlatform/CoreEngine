@@ -3,8 +3,10 @@ import { query } from '../db/pool.js'
 import type { MeUser } from '../adapters/usersAdapter.js'
 import {
   auditSnapshotApply,
+  auditSnapshotApplyStart,
   hashSnapshotBody,
   readSnapshotConfigSummary,
+  type SnapshotConfigSummary,
 } from './snapshotAudit.js'
 import {
   createRegistryEntity,
@@ -549,6 +551,9 @@ export async function applyConfigSnapshot(
   assertKernelMatch(snapshot.kernelMigrations ?? [], await readKernelMigrations())
   const before = me ? await readSnapshotConfigSummary() : null
   const snapshotHash = hashSnapshotBody(body)
+  if (me && before) {
+    await auditSnapshotApplyStart(me, before, snapshotHash)
+  }
   let failedStep: string | null = null
   let applyError: unknown = null
   try {
@@ -583,9 +588,16 @@ export async function applyConfigSnapshot(
     throw error
   } finally {
     if (me && before) {
+      let after: SnapshotConfigSummary | null = null
+      let afterReadError: string | null = null
       try {
-        await auditSnapshotApply(me, before, await readSnapshotConfigSummary(), {
-          status: applyError ? 'partial' : 'complete',
+        after = await readSnapshotConfigSummary()
+      } catch (error) {
+        afterReadError = error instanceof Error ? error.message : String(error)
+      }
+      try {
+        await auditSnapshotApply(me, before, after, {
+          status: afterReadError ? 'incomplete' : applyError ? 'partial' : 'complete',
           failedStep,
           error:
             applyError == null
@@ -593,10 +605,12 @@ export async function applyConfigSnapshot(
               : applyError instanceof Error
                 ? applyError.message
                 : String(applyError),
+          afterReadError,
           snapshotHash,
         })
       } catch (auditError) {
-        console.error('[snapshot] apply audit failed', auditError)
+        if (!applyError) throw auditError
+        console.error('[snapshot] completion audit failed after apply error', auditError)
       }
     }
   }

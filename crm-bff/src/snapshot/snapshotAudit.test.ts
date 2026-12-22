@@ -1,8 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const query = vi.fn()
+
+vi.mock('../db/pool.js', () => ({
+  query: (...args: unknown[]) => query(...args),
+  pool: { query: vi.fn(), end: vi.fn() },
+}))
+
 import {
   diffSnapshotConfig,
   emptySnapshotConfigSummary,
   hashSnapshotBody,
+  isMissingAuditRelation,
+  readSnapshotConfigSummary,
 } from './snapshotAudit.js'
 
 describe('hashSnapshotBody', () => {
@@ -57,5 +67,56 @@ describe('diffSnapshotConfig', () => {
       sensitivityFields: ['patient.ssn'],
       sections: ['fieldSensitivity', 'automations', 'roles', 'permissions'],
     })
+  })
+})
+
+describe('readSnapshotConfigSummary', () => {
+  beforeEach(() => {
+    query.mockReset()
+  })
+
+  it('treats a missing optional table as empty', async () => {
+    query.mockImplementation(async (sql: string) => {
+      const text = String(sql)
+      if (text.includes('count(*)')) {
+        if (text.includes('doc_template')) {
+          throw new Error('relation "crm_schema.doc_template" does not exist')
+        }
+        return [{ count: '0' }]
+      }
+      if (text.includes('crm_schema.doc_template')) {
+        throw new Error('relation "crm_schema.doc_template" does not exist')
+      }
+      return []
+    })
+    await expect(readSnapshotConfigSummary()).resolves.toMatchObject({
+      entities: [],
+      docTemplateCount: 0,
+    })
+  })
+
+  it('fails the inventory read on a non-missing database error', async () => {
+    query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('FROM public.entities')) {
+        throw new Error('connection reset')
+      }
+      if (String(sql).includes('count(*)')) return [{ count: '0' }]
+      return []
+    })
+    await expect(readSnapshotConfigSummary()).rejects.toThrow(/connection reset/)
+  })
+})
+
+describe('isMissingAuditRelation', () => {
+  it('matches only missing-table errors for the named relation', () => {
+    expect(
+      isMissingAuditRelation(
+        new Error('relation "public.app_scheduled_tasks" does not exist'),
+        /app_scheduled_tasks/i,
+      ),
+    ).toBe(true)
+    expect(isMissingAuditRelation(new Error('connection reset'), /app_scheduled_tasks/i)).toBe(
+      false,
+    )
   })
 })

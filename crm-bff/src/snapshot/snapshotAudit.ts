@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import type { QueryResultRow } from 'pg'
 import { query } from '../db/pool.js'
 import type { MeUser } from '../adapters/usersAdapter.js'
-import { recordConfigAudit } from '../audit/configAuditService.js'
+import { actorIdFromMe } from '../auth/rolePreview.js'
+import { recordConfigAudit, writeConfigAudit } from '../audit/configAuditService.js'
 
 export type SnapshotSectionName =
   | 'entities'
@@ -47,9 +48,10 @@ export type SnapshotApplyDiff = {
 }
 
 export type SnapshotApplyAuditMeta = {
-  status: 'complete' | 'partial'
+  status: 'complete' | 'partial' | 'incomplete'
   failedStep?: string | null
   error?: string | null
+  afterReadError?: string | null
   snapshotHash: string
 }
 
@@ -99,21 +101,68 @@ export function hashSnapshotBody(body: unknown): string {
   return hashJson(body)
 }
 
-async function queryOrEmpty<T extends QueryResultRow>(sql: string): Promise<T[]> {
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** Optional tables may be absent on older installs; any other read error must fail. */
+export function isMissingAuditRelation(error: unknown, table: RegExp): boolean {
+  const message = errorMessage(error)
+  return table.test(message) && /does not exist/i.test(message)
+}
+
+async function queryRequired<T extends QueryResultRow>(sql: string): Promise<T[]> {
+  return query<T>(sql)
+}
+
+async function queryOptional<T extends QueryResultRow>(
+  sql: string,
+  missingTable: RegExp,
+): Promise<T[]> {
   try {
     return await query<T>(sql)
-  } catch {
-    return []
+  } catch (error) {
+    if (isMissingAuditRelation(error, missingTable)) return []
+    throw error
   }
 }
 
-async function countOrZero(sql: string): Promise<number> {
+async function countRequired(sql: string): Promise<number> {
+  const rows = await query<{ count: string }>(sql)
+  return Number(rows[0]?.count || 0)
+}
+
+async function countOptional(sql: string, missingTable: RegExp): Promise<number> {
   try {
-    const rows = await query<{ count: string }>(sql)
-    return Number(rows[0]?.count || 0)
-  } catch {
-    return 0
+    return await countRequired(sql)
+  } catch (error) {
+    if (isMissingAuditRelation(error, missingTable)) return 0
+    throw error
   }
+}
+
+async function requireConfigAudit(
+  me: MeUser,
+  options: {
+    action: 'CREATE' | 'REPLACE'
+    summary: string
+    before?: Record<string, unknown> | null
+    after?: Record<string, unknown> | null
+  },
+): Promise<string> {
+  const id = await writeConfigAudit({
+    action: options.action,
+    resourceType: 'other',
+    resourceKey: 'snapshot:apply',
+    summary: options.summary,
+    userId: actorIdFromMe(me),
+    before: options.before,
+    after: options.after,
+  })
+  if (!id) {
+    throw new Error('Snapshot apply audit write failed')
+  }
+  return id
 }
 
 function emptySectionHashes(): SnapshotSectionHashes {
@@ -155,7 +204,7 @@ export async function readSnapshotConfigSummary(): Promise<SnapshotConfigSummary
     docTemplateCount,
     taskCount,
   ] = await Promise.all([
-    queryOrEmpty<{
+    queryRequired<{
       api_name: string
       label: string | null
       display_template: string | null
@@ -168,7 +217,7 @@ export async function readSnapshotConfigSummary(): Promise<SnapshotConfigSummary
        WHERE deleted_at IS NULL
        ORDER BY api_name`,
     ),
-    queryOrEmpty<{
+    queryRequired<{
       entity_api_name: string
       api_name: string
       field_type: string | null
@@ -180,13 +229,13 @@ export async function readSnapshotConfigSummary(): Promise<SnapshotConfigSummary
        WHERE e.deleted_at IS NULL
        ORDER BY e.api_name, f.api_name`,
     ),
-    queryOrEmpty<{ name: string; is_admin: boolean; can_author_reports: boolean }>(
+    queryRequired<{ name: string; is_admin: boolean; can_author_reports: boolean }>(
       `SELECT name, COALESCE(is_admin, false) AS is_admin,
               COALESCE(can_author_reports, false) AS can_author_reports
        FROM public.app_roles
        ORDER BY name`,
     ),
-    queryOrEmpty<Record<string, unknown>>(
+    queryRequired<Record<string, unknown>>(
       `SELECT r.name AS role_name, rp.entity_api_name,
               rp.can_create, rp.can_read, rp.can_update, rp.can_delete,
               rp.can_import, rp.can_export, rp.can_view_all, rp.can_modify_all,
@@ -196,7 +245,7 @@ export async function readSnapshotConfigSummary(): Promise<SnapshotConfigSummary
        JOIN public.app_roles r ON r.id = rp.role_id
        ORDER BY r.name, rp.entity_api_name`,
     ),
-    queryOrEmpty<{
+    queryRequired<{
       entity_api_name: string
       group_key: string
       sub_group: string | null
@@ -207,35 +256,48 @@ export async function readSnapshotConfigSummary(): Promise<SnapshotConfigSummary
        FROM public.layout_settings
        ORDER BY entity_api_name, group_key, COALESCE(sub_group, ''), COALESCE(role_id::text, ''), id`,
     ),
-    queryOrEmpty<Record<string, unknown>>(
+    queryOptional<Record<string, unknown>>(
       `SELECT backend_dashboard_id, name, icon, note, color
        FROM public.app_dashboards
        ORDER BY name, backend_dashboard_id`,
+      /app_dashboards/i,
     ),
-    queryOrEmpty<Record<string, unknown>>(
+    queryOptional<Record<string, unknown>>(
       `SELECT backend_panel_id, dashboard_id, name, icon, color, show_header, note, type,
               position_x, position_y, width, height, options
        FROM public.app_panels
        ORDER BY dashboard_id, backend_panel_id`,
+      /app_panels/i,
     ),
-    queryOrEmpty<Record<string, unknown>>(
+    queryOptional<Record<string, unknown>>(
       `SELECT name, collection, description, body, field_mapping, role, output_format,
               hide_empty, attach_file, archived
        FROM crm_schema.doc_template
        ORDER BY name, collection`,
+      /doc_template/i,
     ),
-    queryOrEmpty<Record<string, unknown>>(
+    queryOptional<Record<string, unknown>>(
       `SELECT key, name, job_type, cron, schedule, timezone, enabled, params, description
        FROM public.app_scheduled_tasks
        ORDER BY key`,
+      /app_scheduled_tasks/i,
     ),
-    countOrZero(`SELECT count(*)::text AS count FROM public.layout_settings`),
-    countOrZero(
+    countRequired(`SELECT count(*)::text AS count FROM public.layout_settings`),
+    countRequired(
       `SELECT count(*)::text AS count FROM public.layout_settings WHERE group_key = 'report'`,
     ),
-    countOrZero(`SELECT count(*)::text AS count FROM public.app_dashboards`),
-    countOrZero(`SELECT count(*)::text AS count FROM crm_schema.doc_template`),
-    countOrZero(`SELECT count(*)::text AS count FROM public.app_scheduled_tasks`),
+    countOptional(
+      `SELECT count(*)::text AS count FROM public.app_dashboards`,
+      /app_dashboards/i,
+    ),
+    countOptional(
+      `SELECT count(*)::text AS count FROM crm_schema.doc_template`,
+      /doc_template/i,
+    ),
+    countOptional(
+      `SELECT count(*)::text AS count FROM public.app_scheduled_tasks`,
+      /app_scheduled_tasks/i,
+    ),
   ])
 
   const rolePermissionHashes: Record<string, string> = {}
@@ -414,33 +476,55 @@ function changedSummaryBits(diff: SnapshotApplyDiff): string[] {
   ].filter((bit): bit is string => Boolean(bit))
 }
 
+export async function auditSnapshotApplyStart(
+  me: MeUser,
+  before: SnapshotConfigSummary,
+  snapshotHash: string,
+): Promise<string> {
+  return requireConfigAudit(me, {
+    action: 'CREATE',
+    summary: `Started config snapshot apply; snapshot ${snapshotHash.slice(0, 12)}`,
+    before: persistSummary(before),
+    after: {
+      status: 'started',
+      snapshotHash,
+    },
+  })
+}
+
 export async function auditSnapshotApply(
   me: MeUser,
   before: SnapshotConfigSummary,
-  after: SnapshotConfigSummary,
+  after: SnapshotConfigSummary | null,
   meta: SnapshotApplyAuditMeta,
 ): Promise<void> {
-  const diff = diffSnapshotConfig(before, after)
-  const statusLabel = meta.status === 'partial' ? 'Partial snapshot apply' : 'Applied config snapshot'
+  const incomplete = meta.status === 'incomplete' || after == null
+  const diff = after ? diffSnapshotConfig(before, after) : null
+  const statusLabel = incomplete
+    ? 'Incomplete snapshot apply audit'
+    : meta.status === 'partial'
+      ? 'Partial snapshot apply'
+      : 'Applied config snapshot'
+  const inventory = after ?? before
   const summary = [
-    `${statusLabel} (${after.entities.length} entities, ${after.roles.length} roles)`,
+    `${statusLabel} (${inventory.entities.length} entities, ${inventory.roles.length} roles)`,
     meta.status === 'partial' && meta.failedStep ? `failed at ${meta.failedStep}` : null,
+    incomplete ? 'after-read failed' : null,
     `snapshot ${meta.snapshotHash.slice(0, 12)}`,
-    ...changedSummaryBits(diff),
+    ...(diff ? changedSummaryBits(diff) : []),
   ]
     .filter(Boolean)
     .join('; ')
-  await recordConfigAudit(me, {
+  await requireConfigAudit(me, {
     action: 'REPLACE',
-    resourceType: 'other',
-    resourceKey: 'snapshot:apply',
     summary,
     before: persistSummary(before),
     after: {
-      ...persistSummary(after),
-      status: meta.status,
+      ...(after ? persistSummary(after) : { afterReadFailed: true }),
+      status: incomplete ? 'incomplete' : meta.status,
       failedStep: meta.failedStep ?? null,
       error: meta.error ?? null,
+      afterReadError: meta.afterReadError ?? null,
       snapshotHash: meta.snapshotHash,
       changed: diff,
     },

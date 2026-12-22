@@ -95,13 +95,108 @@ describe('applyConfigSnapshot', () => {
         allLocationsAdmin,
       ),
     ).rejects.toThrow(/snapshot apply failed at tasks/)
-    expect(audits).toHaveLength(1)
-    expect(audits[0]?.summary).toMatch(/Partial snapshot apply/)
-    expect(audits[0]?.summary).toMatch(/failed at tasks/)
-    expect(audits[0]?.after.status).toBe('partial')
-    expect(audits[0]?.after.failedStep).toBe('tasks')
-    expect(String(audits[0]?.after.snapshotHash || '')).toMatch(/^[0-9a-f]{64}$/)
-    expect(audits[0]?.after.changed).toBeTruthy()
+    expect(audits).toHaveLength(2)
+    expect(audits[0]?.summary).toMatch(/Started config snapshot apply/)
+    expect(audits[0]?.after.status).toBe('started')
+    expect(audits[1]?.summary).toMatch(/Partial snapshot apply/)
+    expect(audits[1]?.summary).toMatch(/failed at tasks/)
+    expect(audits[1]?.after.status).toBe('partial')
+    expect(audits[1]?.after.failedStep).toBe('tasks')
+    expect(String(audits[1]?.after.snapshotHash || '')).toMatch(/^[0-9a-f]{64}$/)
+    expect(audits[1]?.after.changed).toBeTruthy()
+  })
+
+  it('refuses to apply when the started audit row cannot be written', async () => {
+    const sqls: string[] = []
+    query.mockImplementation(async (sql: string) => {
+      const text = String(sql)
+      sqls.push(text)
+      if (text.includes('INSERT INTO public.config_audits')) return []
+      if (text.includes('schema_migrations')) return [{ filename: 'a.sql' }]
+      if (text.includes('count(*)')) return [{ count: '0' }]
+      return []
+    })
+    await expect(
+      applyConfigSnapshot(
+        {
+          kernelMigrations: ['a.sql'],
+          entities: [],
+          platformEntities: [],
+          roles: [],
+          tasks: [],
+        },
+        allLocationsAdmin,
+      ),
+    ).rejects.toThrow(/Snapshot apply audit write failed/)
+    expect(sqls.some((sql) => sql.includes('backend_target'))).toBe(false)
+  })
+
+  it('refuses to apply when the before inventory read fails', async () => {
+    query.mockImplementation(async (sql: string) => {
+      const text = String(sql)
+      if (text.includes('schema_migrations')) return [{ filename: 'a.sql' }]
+      if (text.includes('display_template, hidden, singleton, backend_config')) {
+        throw new Error('connection reset')
+      }
+      if (text.includes('count(*)')) return [{ count: '0' }]
+      return []
+    })
+    await expect(
+      applyConfigSnapshot(
+        { kernelMigrations: ['a.sql'], entities: [], roles: [], tasks: [] },
+        allLocationsAdmin,
+      ),
+    ).rejects.toThrow(/connection reset/)
+    expect(
+      query.mock.calls.some((call) => String(call[0]).includes('INSERT INTO public.config_audits')),
+    ).toBe(false)
+  })
+
+  it('marks the completion audit incomplete when the after inventory read fails', async () => {
+    const audits: Array<{ summary: string; after: Record<string, unknown> }> = []
+    let summaryReads = 0
+    query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      const text = String(sql)
+      if (text.includes('INSERT INTO public.config_audits')) {
+        audits.push({
+          summary: String(params?.[3] ?? ''),
+          after: JSON.parse(String(params?.[6] ?? '{}')) as Record<string, unknown>,
+        })
+        return [{ id: `audit-${audits.length}` }]
+      }
+      if (text.includes('schema_migrations')) return [{ filename: 'a.sql' }]
+      if (text.includes('count(*)')) return [{ count: '0' }]
+      if (text.includes('display_template, hidden, singleton, backend_config')) {
+        summaryReads += 1
+        if (summaryReads > 1) throw new Error('after read boom')
+        return []
+      }
+      if (text.includes("to_regclass('crm_schema.doc_template')")) return [{ exists: false }]
+      return []
+    })
+    await expect(
+      applyConfigSnapshot(
+        {
+          kernelMigrations: ['a.sql'],
+          entities: [],
+          platformEntities: [],
+          roles: [],
+          tasks: [],
+          layouts: [],
+          navigation: [],
+          dashboards: [],
+          panels: [],
+          reports: [],
+          docTemplates: [],
+        },
+        allLocationsAdmin,
+      ),
+    ).resolves.toEqual({ applied: true })
+    expect(audits).toHaveLength(2)
+    expect(audits[1]?.after.status).toBe('incomplete')
+    expect(audits[1]?.after.afterReadError).toMatch(/after read boom/)
+    expect(audits[1]?.after.changed).toBeNull()
+    expect(audits[1]?.summary).toMatch(/Incomplete snapshot apply audit/)
   })
 })
 
