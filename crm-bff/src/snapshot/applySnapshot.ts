@@ -3,6 +3,7 @@ import { query } from '../db/pool.js'
 import type { MeUser } from '../adapters/usersAdapter.js'
 import {
   auditSnapshotApply,
+  hashSnapshotBody,
   readSnapshotConfigSummary,
 } from './snapshotAudit.js'
 import {
@@ -547,32 +548,56 @@ export async function applyConfigSnapshot(
   const snapshot = body as ConfigSnapshot
   assertKernelMatch(snapshot.kernelMigrations ?? [], await readKernelMigrations())
   const before = me ? await readSnapshotConfigSummary() : null
-  const step = async (name: string, fn: () => Promise<void>) => {
-    try {
-      await fn()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      throw new Error(`snapshot apply failed at ${name}: ${message}`)
+  const snapshotHash = hashSnapshotBody(body)
+  let failedStep: string | null = null
+  let applyError: unknown = null
+  try {
+    const step = async (name: string, fn: () => Promise<void>) => {
+      try {
+        await fn()
+      } catch (error) {
+        failedStep = name
+        const message = error instanceof Error ? error.message : String(error)
+        throw new Error(`snapshot apply failed at ${name}: ${message}`)
+      }
+    }
+    await step('ddl', () => applyDdl(snapshot))
+    await step('roles', () => applyRoles(snapshot))
+    await step('automations', () => applyAutomations(snapshot))
+    await step('tasks', () => applyTasks(snapshot))
+    const navigation = (snapshot.navigation ?? []).map((row) => ({
+      ...row,
+      entityApiName: 'crm_navigation',
+      groupKey: str(row.groupKey) || 'app',
+      payload: row.body ?? row.payload ?? {},
+    }))
+    await step('layouts', () =>
+      applyLayouts([...(snapshot.layouts ?? []), ...navigation], UI_LAYOUT_GROUPS),
+    )
+    await step('reports', () => applyLayouts(snapshot.reports ?? [], [REPORT_GROUP]))
+    await step('dashboards', () => applyDashboards(snapshot))
+    await step('docTemplates', () => applyDocTemplates(snapshot))
+    return { applied: true }
+  } catch (error) {
+    applyError = error
+    throw error
+  } finally {
+    if (me && before) {
+      try {
+        await auditSnapshotApply(me, before, await readSnapshotConfigSummary(), {
+          status: applyError ? 'partial' : 'complete',
+          failedStep,
+          error:
+            applyError == null
+              ? null
+              : applyError instanceof Error
+                ? applyError.message
+                : String(applyError),
+          snapshotHash,
+        })
+      } catch (auditError) {
+        console.error('[snapshot] apply audit failed', auditError)
+      }
     }
   }
-  await step('ddl', () => applyDdl(snapshot))
-  await step('roles', () => applyRoles(snapshot))
-  await step('automations', () => applyAutomations(snapshot))
-  await step('tasks', () => applyTasks(snapshot))
-  const navigation = (snapshot.navigation ?? []).map((row) => ({
-    ...row,
-    entityApiName: 'crm_navigation',
-    groupKey: str(row.groupKey) || 'app',
-    payload: row.body ?? row.payload ?? {},
-  }))
-  await step('layouts', () =>
-    applyLayouts([...(snapshot.layouts ?? []), ...navigation], UI_LAYOUT_GROUPS),
-  )
-  await step('reports', () => applyLayouts(snapshot.reports ?? [], [REPORT_GROUP]))
-  await step('dashboards', () => applyDashboards(snapshot))
-  await step('docTemplates', () => applyDocTemplates(snapshot))
-  if (me && before) {
-    await auditSnapshotApply(me, before, await readSnapshotConfigSummary())
-  }
-  return { applied: true }
 }

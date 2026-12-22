@@ -10,7 +10,10 @@ vi.mock('../db/pool.js', () => ({
 import { applyConfigSnapshot } from './applySnapshot.js'
 import { exportSelectedRecords, importSelectedRecords } from './records.js'
 import { SnapshotHttpError } from './errors.js'
-import { promotedAdminRoleNames } from './snapshotAudit.js'
+import {
+  emptySnapshotConfigSummary,
+  promotedAdminRoleNames,
+} from './snapshotAudit.js'
 import type { MeUser } from '../adapters/usersAdapter.js'
 
 const scopedAdmin = {
@@ -51,6 +54,54 @@ describe('applyConfigSnapshot', () => {
     await expect(
       applyConfigSnapshot({ kernelMigrations: ['a.sql'], entities: [], roles: [], tasks: [] }),
     ).rejects.toThrow(/sandbox/)
+  })
+
+  it('audits a partial apply when a later step fails after roles', async () => {
+    const audits: Array<{ summary: string; after: Record<string, unknown> }> = []
+    query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      const text = String(sql)
+      if (text.includes('INSERT INTO public.config_audits')) {
+        audits.push({
+          summary: String(params?.[3] ?? ''),
+          after: JSON.parse(String(params?.[6] ?? '{}')) as Record<string, unknown>,
+        })
+        return [{ id: 'audit-1' }]
+      }
+      if (text.includes('schema_migrations')) return [{ filename: 'a.sql' }]
+      if (text.includes('count(*)')) return [{ count: '0' }]
+      if (text.includes('SELECT *') && text.includes('app_scheduled_tasks')) {
+        throw new Error('tasks boom')
+      }
+      if (text.includes('FROM public.app_roles') && text.includes('SELECT name')) {
+        return [{ name: 'Sales', is_admin: true, can_author_reports: false }]
+      }
+      return []
+    })
+    await expect(
+      applyConfigSnapshot(
+        {
+          kernelMigrations: ['a.sql'],
+          entities: [],
+          platformEntities: [],
+          roles: [],
+          tasks: [],
+          layouts: [],
+          navigation: [],
+          dashboards: [],
+          panels: [],
+          reports: [],
+          docTemplates: [],
+        },
+        allLocationsAdmin,
+      ),
+    ).rejects.toThrow(/snapshot apply failed at tasks/)
+    expect(audits).toHaveLength(1)
+    expect(audits[0]?.summary).toMatch(/Partial snapshot apply/)
+    expect(audits[0]?.summary).toMatch(/failed at tasks/)
+    expect(audits[0]?.after.status).toBe('partial')
+    expect(audits[0]?.after.failedStep).toBe('tasks')
+    expect(String(audits[0]?.after.snapshotHash || '')).toMatch(/^[0-9a-f]{64}$/)
+    expect(audits[0]?.after.changed).toBeTruthy()
   })
 })
 
@@ -106,22 +157,12 @@ describe('promotedAdminRoleNames', () => {
     expect(
       promotedAdminRoleNames(
         {
-          entities: [],
+          ...emptySnapshotConfigSummary(),
           roles: [{ name: 'Sales', isAdmin: false }],
-          layoutCount: 0,
-          reportCount: 0,
-          dashboardCount: 0,
-          docTemplateCount: 0,
-          taskCount: 0,
         },
         {
-          entities: [],
+          ...emptySnapshotConfigSummary(),
           roles: [{ name: 'Sales', isAdmin: true }],
-          layoutCount: 0,
-          reportCount: 0,
-          dashboardCount: 0,
-          docTemplateCount: 0,
-          taskCount: 0,
         },
       ),
     ).toEqual(['Sales'])

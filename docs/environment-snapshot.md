@@ -23,7 +23,7 @@ Run the sibling from **EngineConsole** (EnvironmentEngine card). This install’
 | `GET /api/v1/snapshot/relations?entity=` | Direct M2O relations for record-copy picking |
 | `POST /api/v1/snapshot/records` | Export selected objects. Admin **and** `access_all_locations` required — this is a full-table copy (every location, every owner, every field). Writes a `config_audits` row. |
 | `POST /api/v1/snapshot/records/import` | Import records — **only when `APP_ENV=sandbox`**. Same Access all locations grant. Audited. |
-| `POST /api/v1/snapshot/apply` | Apply whole configuration snapshot; **refuses `records`**; **409** if kernel migration lists differ. Writes one `config_audits` row with a before/after summary (including roles promoted to admin). |
+| `POST /api/v1/snapshot/apply` | Apply whole configuration snapshot; **refuses `records`**; **409** if kernel migration lists differ. Writes one `config_audits` row after every apply that passed kernel checks, including **partial** applies that fail after DDL or roles. The row stores a SHA-256 of the snapshot body, before/after section hashes, and a changed list (permission roles, automation entities, field sensitivity, other sections), plus roles promoted to admin. |
 
 Apply order: DDL → permissions (real matrix) → record automations + scheduled-task definitions → UI layouts / navigation / dashboards → reports → document template heads.
 
