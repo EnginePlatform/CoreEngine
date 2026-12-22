@@ -214,6 +214,11 @@ vi.mock('./o2mNestedWrite.js', async () => {
     applyO2MNestedWrites,
   }
 })
+// CI BFF tests run without Postgres. Keep this unit test offline; production
+// still fail-closes writes when maintenance state cannot be read.
+vi.mock('../../services/maintenanceMode.js', () => ({
+  assertMaintenanceAllowsWrites: async () => undefined,
+}))
 
 import { updateRecord } from './facade.js'
 import { SYSTEM_RECORD_ACCESS } from './types.js'
