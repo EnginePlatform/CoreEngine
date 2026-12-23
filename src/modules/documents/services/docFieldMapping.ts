@@ -31,7 +31,10 @@ import {
   listParentRelatedCollections,
   type ParentRelatedCollectionRef,
 } from '@/modules/entities/services/collectionSchema'
-import { buildDocSourceSamplePayload } from '@/modules/documents/services/docSourceSamplePayload'
+import {
+  buildDocSourceSamplePayload,
+  DOC_SOURCE_RELATED_CHILD_LEVELS,
+} from '@/modules/documents/services/docSourceSamplePayload'
 import {
   ITEM_GROUP_TREE_ITEM_SORT_KEY,
   ITEM_GROUP_TREE_KEY,
@@ -60,6 +63,7 @@ import {
 export {
   buildDocSourceSamplePayload,
   collectionSupportsItemGroupPriceTreeSample,
+  DOC_SOURCE_RELATED_CHILD_LEVELS,
   DOC_SOURCE_SAMPLE_MAX_DEPTH,
 } from '@/modules/documents/services/docSourceSamplePayload'
 
@@ -469,14 +473,47 @@ function addNestedFieldPaths(target: Set<string>, segments: string[]): void {
   }
 }
 
+interface RelatedFetchPlan {
+  relationKey: string
+  relatedCollection: string
+  parentFkField: string
+  fields: string[]
+  nestedFetches: RelatedFetchPlan[]
+}
+
 interface PayloadFetchPlan {
   rootFields: string[]
-  relatedFetches: Array<{
-    relationKey: string
-    relatedCollection: string
-    parentFkField: string
-    fields: string[]
-  }>
+  relatedFetches: RelatedFetchPlan[]
+}
+
+type RelatedRefCache = Map<string, ParentRelatedCollectionRef[]>
+
+async function relatedRefsForCollection(
+  collection: string,
+  cache: RelatedRefCache,
+): Promise<ParentRelatedCollectionRef[]> {
+  const cached = cache.get(collection)
+  if (cached) return cached
+  const refs = await listParentRelatedCollections(collection)
+  cache.set(collection, refs)
+  return refs
+}
+
+function findRelatedRef(
+  refs: ParentRelatedCollectionRef[],
+  segment: string,
+): ParentRelatedCollectionRef | null {
+  return refs.find((entry) => entry.relationKey === segment) ?? null
+}
+
+function recordFkId(value: unknown): string | null {
+  if (value == null || value === '') return null
+  if (typeof value === 'object' && !Array.isArray(value) && 'id' in value) {
+    const id = (value as { id: unknown }).id
+    if (id == null || id === '') return null
+    return String(id)
+  }
+  return String(value)
 }
 
 function resolveParentFkField(
@@ -566,18 +603,20 @@ function m2oRelatedCollection(
   return direct?.related_collection ?? ''
 }
 
-function resolveTerminalM2OContext(
+async function resolveTerminalM2OContext(
   rootCollection: string,
   segments: string[],
   relations: RelationDefinition[],
-  relatedByKey: Map<string, ParentRelatedCollectionRef>,
+  relatedRefCache: RelatedRefCache,
   rootFieldSet: Set<string>,
   relatedFieldSets: Map<string, Set<string>>,
-): TerminalM2OContext | null {
+): Promise<TerminalM2OContext | null> {
   if (segments.length === 0) return null
 
   let collection = rootCollection
   let fieldSet = rootFieldSet
+  let pathPrefix = ''
+  let relatedHops = 0
 
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]
@@ -593,19 +632,33 @@ function resolveTerminalM2OContext(
       }
     }
 
-    const related = relatedByKey.get(segment)
+    const nextPrefix = pathPrefix ? `${pathPrefix}.${segment}` : segment
+    const related =
+      relatedHops < DOC_SOURCE_RELATED_CHILD_LEVELS
+        ? findRelatedRef(
+            await relatedRefsForCollection(collection, relatedRefCache),
+            segment,
+          )
+        : null
     if (related) {
-      fieldSet = relatedFieldSets.get(segment) ?? new Set<string>(['id'])
-      relatedFieldSets.set(segment, fieldSet)
+      fieldSet = relatedFieldSets.get(nextPrefix) ?? new Set<string>(['id'])
+      relatedFieldSets.set(nextPrefix, fieldSet)
       collection = related.relatedCollection
+      pathPrefix = nextPrefix
+      relatedHops += 1
       continue
     }
 
     const o2mChildCollection = findO2MChildCollection(collection, segment, relations)
     if (o2mChildCollection) {
-      fieldSet = relatedFieldSets.get(segment) ?? new Set<string>(['id'])
-      relatedFieldSets.set(segment, fieldSet)
+      fieldSet =
+        relatedFieldSets.get(nextPrefix) ??
+        relatedFieldSets.get(segment) ??
+        new Set<string>(['id'])
+      relatedFieldSets.set(nextPrefix, fieldSet)
       collection = o2mChildCollection
+      pathPrefix = nextPrefix
+      relatedHops += 1
       continue
     }
 
@@ -614,11 +667,13 @@ function resolveTerminalM2OContext(
       fieldSet = relatedFieldSets.get(segment) ?? new Set<string>(['id'])
       relatedFieldSets.set(segment, fieldSet)
       collection = synthetic
+      pathPrefix = nextPrefix
       continue
     }
 
     if (m2oCollection) {
       collection = m2oCollection
+      pathPrefix = nextPrefix
       continue
     }
 
@@ -642,28 +697,53 @@ function expandM2OFieldSet(
   }
 }
 
+function indexRelatedFetchFieldSets(
+  fetches: RelatedFetchPlan[],
+  relatedFieldSets: Map<string, Set<string>>,
+  prefix = '',
+): void {
+  for (const fetch of fetches) {
+    const key = prefix ? `${prefix}.${fetch.relationKey}` : fetch.relationKey
+    relatedFieldSets.set(key, new Set(fetch.fields))
+    indexRelatedFetchFieldSets(fetch.nestedFetches, relatedFieldSets, key)
+  }
+}
+
+function applyRelatedFetchFieldSets(
+  fetches: RelatedFetchPlan[],
+  relatedFieldSets: Map<string, Set<string>>,
+  prefix = '',
+): void {
+  for (const fetch of fetches) {
+    const key = prefix ? `${prefix}.${fetch.relationKey}` : fetch.relationKey
+    const fieldSet = relatedFieldSets.get(key)
+    if (fieldSet) {
+      fieldSet.add('id')
+      fieldSet.add(fetch.parentFkField)
+      fetch.fields = [...fieldSet]
+    }
+    applyRelatedFetchFieldSets(fetch.nestedFetches, relatedFieldSets, key)
+  }
+}
+
 async function enrichFetchPlanWithM2OFields(
   collection: string,
   plan: PayloadFetchPlan,
   payloadPaths: string[],
-  relatedRefs: ParentRelatedCollectionRef[],
 ): Promise<void> {
   const relations = await getCachedRelations()
-  const relatedByKey = new Map(
-    relatedRefs.map((entry) => [entry.relationKey, entry] as const),
-  )
+  const relatedRefCache: RelatedRefCache = new Map()
   const rootFieldSet = new Set(plan.rootFields)
-  const relatedFieldSets = new Map(
-    plan.relatedFetches.map((fetch) => [fetch.relationKey, new Set(fetch.fields)] as const),
-  )
+  const relatedFieldSets = new Map<string, Set<string>>()
+  indexRelatedFetchFieldSets(plan.relatedFetches, relatedFieldSets)
 
   for (const path of payloadPaths) {
     const segments = path.split('.').filter(Boolean)
-    const terminal = resolveTerminalM2OContext(
+    const terminal = await resolveTerminalM2OContext(
       collection,
       segments,
       relations,
-      relatedByKey,
+      relatedRefCache,
       rootFieldSet,
       relatedFieldSets,
     )
@@ -682,10 +762,7 @@ async function enrichFetchPlanWithM2OFields(
   }
 
   plan.rootFields = [...rootFieldSet]
-  for (const fetch of plan.relatedFetches) {
-    const fieldSet = relatedFieldSets.get(fetch.relationKey)
-    if (fieldSet) fetch.fields = [...fieldSet]
-  }
+  applyRelatedFetchFieldSets(plan.relatedFetches, relatedFieldSets)
 }
 
 async function renderM2ODisplayLabel(
@@ -1003,10 +1080,7 @@ async function applyM2ODisplayTemplates(
   payloadPaths: string[],
 ): Promise<{ payload: Record<string, unknown>; preservedObjectPaths: Set<string> }> {
   const relations = await getCachedRelations()
-  const relatedRefs = await listParentRelatedCollections(collection)
-  const relatedByKey = new Map(
-    relatedRefs.map((entry) => [entry.relationKey, entry] as const),
-  )
+  const relatedRefCache: RelatedRefCache = new Map()
   const rootFieldSet = new Set<string>()
   const relatedFieldSets = new Map<string, Set<string>>()
   const result = structuredClone(payload) as Record<string, unknown>
@@ -1020,11 +1094,11 @@ async function applyM2ODisplayTemplates(
 
   for (const path of sortedPaths) {
     const segments = path.split('.').filter(Boolean)
-    const terminal = resolveTerminalM2OContext(
+    const terminal = await resolveTerminalM2OContext(
       collection,
       segments,
       relations,
-      relatedByKey,
+      relatedRefCache,
       rootFieldSet,
       relatedFieldSets,
     )
@@ -1059,24 +1133,33 @@ async function applyM2ODisplayTemplates(
  * Walk relation / O2M segments to the collection that owns the terminal field.
  * Returns null when the path cannot be resolved against schema relations.
  */
-function resolveCollectionForFieldPath(
+async function resolveCollectionForFieldPath(
   rootCollection: string,
   parentSegments: string[],
   relations: RelationDefinition[],
-  relatedByKey: Map<string, ParentRelatedCollectionRef>,
-): string | null {
+  relatedRefCache: RelatedRefCache,
+): Promise<string | null> {
   let collection = rootCollection
+  let relatedHops = 0
 
   for (const segment of parentSegments) {
-    const related = relatedByKey.get(segment)
+    const related =
+      relatedHops < DOC_SOURCE_RELATED_CHILD_LEVELS
+        ? findRelatedRef(
+            await relatedRefsForCollection(collection, relatedRefCache),
+            segment,
+          )
+        : null
     if (related) {
       collection = related.relatedCollection
+      relatedHops += 1
       continue
     }
 
     const o2mChildCollection = findO2MChildCollection(collection, segment, relations)
     if (o2mChildCollection) {
       collection = o2mChildCollection
+      relatedHops += 1
       continue
     }
 
@@ -1170,10 +1253,7 @@ async function applyNumberDisplayFormats(
   payloadPaths: string[],
 ): Promise<Record<string, unknown>> {
   const relations = await getCachedRelations()
-  const relatedRefs = await listParentRelatedCollections(collection)
-  const relatedByKey = new Map(
-    relatedRefs.map((entry) => [entry.relationKey, entry] as const),
-  )
+  const relatedRefCache: RelatedRefCache = new Map()
   const result = structuredClone(payload) as Record<string, unknown>
   const optionsCache = new Map<string, NumberDisplayOptions | null>()
 
@@ -1183,11 +1263,11 @@ async function applyNumberDisplayFormats(
 
     const fieldName = segments[segments.length - 1]
     const parentSegments = segments.slice(0, -1)
-    const ownerCollection = resolveCollectionForFieldPath(
+    const ownerCollection = await resolveCollectionForFieldPath(
       collection,
       parentSegments,
       relations,
-      relatedByKey,
+      relatedRefCache,
     )
     if (!ownerCollection) continue
 
@@ -1220,10 +1300,7 @@ async function applyAddressDisplayFormats(
   payloadPaths: string[],
 ): Promise<Record<string, unknown>> {
   const relations = await getCachedRelations()
-  const relatedRefs = await listParentRelatedCollections(collection)
-  const relatedByKey = new Map(
-    relatedRefs.map((entry) => [entry.relationKey, entry] as const),
-  )
+  const relatedRefCache: RelatedRefCache = new Map()
   const result = structuredClone(payload) as Record<string, unknown>
   const addressFieldCache = new Map<string, boolean>()
 
@@ -1233,11 +1310,11 @@ async function applyAddressDisplayFormats(
 
     const fieldName = segments[segments.length - 1]
     const parentSegments = segments.slice(0, -1)
-    const ownerCollection = resolveCollectionForFieldPath(
+    const ownerCollection = await resolveCollectionForFieldPath(
       collection,
       parentSegments,
       relations,
-      relatedByKey,
+      relatedRefCache,
     )
     if (!ownerCollection) continue
     if (m2oRelatedCollection(relations, ownerCollection, fieldName)) continue
@@ -1258,57 +1335,169 @@ async function applyAddressDisplayFormats(
   return result
 }
 
-function buildPayloadFetchPlan(
+interface MutableRelatedFetch {
+  relationKey: string
+  relatedCollection: string
+  parentFkField: string
+  fieldSet: Set<string>
+  nested: Map<string, MutableRelatedFetch>
+}
+
+async function addPathToRelatedFetches(
+  collection: string,
+  segments: string[],
+  fieldSet: Set<string>,
+  nested: Map<string, MutableRelatedFetch>,
+  relatedRefCache: RelatedRefCache,
+  relatedHopsRemaining: number,
+): Promise<void> {
+  if (segments.length === 0) return
+
+  const related =
+    relatedHopsRemaining > 0
+      ? findRelatedRef(
+          await relatedRefsForCollection(collection, relatedRefCache),
+          segments[0],
+        )
+      : null
+
+  if (related) {
+    const parentFkField = resolveParentFkField(related.relation, collection)
+    if (!parentFkField) {
+      addNestedFieldPaths(fieldSet, segments)
+      return
+    }
+
+    let child = nested.get(related.relationKey)
+    if (!child) {
+      child = {
+        relationKey: related.relationKey,
+        relatedCollection: related.relatedCollection,
+        parentFkField,
+        fieldSet: new Set<string>(['id', parentFkField]),
+        nested: new Map(),
+      }
+      nested.set(related.relationKey, child)
+    }
+
+    if (segments.length > 1) {
+      await addPathToRelatedFetches(
+        related.relatedCollection,
+        segments.slice(1),
+        child.fieldSet,
+        child.nested,
+        relatedRefCache,
+        relatedHopsRemaining - 1,
+      )
+    }
+    return
+  }
+
+  addNestedFieldPaths(fieldSet, segments)
+}
+
+function materializeRelatedFetches(
+  nested: Map<string, MutableRelatedFetch>,
+): RelatedFetchPlan[] {
+  return [...nested.values()].map((entry) => ({
+    relationKey: entry.relationKey,
+    relatedCollection: entry.relatedCollection,
+    parentFkField: entry.parentFkField,
+    fields: [...entry.fieldSet],
+    nestedFetches: materializeRelatedFetches(entry.nested),
+  }))
+}
+
+async function buildPayloadFetchPlan(
   collection: string,
   payloadPaths: string[],
-  relatedRefs: ParentRelatedCollectionRef[],
-): PayloadFetchPlan {
-  const relatedByKey = new Map(
-    relatedRefs.map((entry) => [entry.relationKey, entry] as const),
-  )
+): Promise<PayloadFetchPlan> {
+  const relatedRefCache: RelatedRefCache = new Map()
   const rootFieldSet = new Set<string>(['id'])
-  const relatedFieldSets = new Map<string, Set<string>>()
+  const nested = new Map<string, MutableRelatedFetch>()
 
   for (const path of payloadPaths) {
     const segments = path.split('.').filter(Boolean)
     if (segments.length === 0) continue
-
-    const rootKey = segments[0]
-    const related = relatedByKey.get(rootKey)
-
-    if (related) {
-      const fieldSet = relatedFieldSets.get(rootKey) ?? new Set<string>(['id'])
-      if (segments.length > 1) {
-        addNestedFieldPaths(fieldSet, segments.slice(1))
-      }
-      relatedFieldSets.set(rootKey, fieldSet)
-      continue
-    }
-
-    addNestedFieldPaths(rootFieldSet, segments)
-  }
-
-  const relatedFetches: PayloadFetchPlan['relatedFetches'] = []
-
-  for (const [relationKey, fieldSet] of relatedFieldSets) {
-    const related = relatedByKey.get(relationKey)
-    if (!related) continue
-
-    const parentFkField = resolveParentFkField(related.relation, collection)
-    if (!parentFkField) continue
-
-    relatedFetches.push({
-      relationKey,
-      relatedCollection: related.relatedCollection,
-      parentFkField,
-      fields: [...fieldSet],
-    })
+    await addPathToRelatedFetches(
+      collection,
+      segments,
+      rootFieldSet,
+      nested,
+      relatedRefCache,
+      DOC_SOURCE_RELATED_CHILD_LEVELS,
+    )
   }
 
   return {
     rootFields: [...rootFieldSet],
-    relatedFetches,
+    relatedFetches: materializeRelatedFetches(nested),
   }
+}
+
+async function attachRelatedFetches(
+  parents: Record<string, unknown>[],
+  fetches: RelatedFetchPlan[],
+): Promise<void> {
+  if (!fetches.length || !parents.length) {
+    for (const parent of parents) {
+      for (const fetch of fetches) parent[fetch.relationKey] = []
+    }
+    return
+  }
+
+  const parentIds = [
+    ...new Set(
+      parents
+        .map((parent) => recordFkId(parent.id))
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ]
+
+  await Promise.all(
+    fetches.map(async (fetch) => {
+      let rows: Record<string, unknown>[] = []
+      if (parentIds.length > 0) {
+        try {
+          rows = await bridgeReadItems(fetch.relatedCollection, {
+            filter: {
+              [fetch.parentFkField]:
+                parentIds.length === 1
+                  ? { _eq: parentIds[0] }
+                  : { _in: parentIds },
+            },
+            fields: fetch.fields,
+            limit: -1,
+          })
+        } catch {
+          rows = []
+        }
+      }
+
+      if (fetch.nestedFetches.length > 0) {
+        await attachRelatedFetches(rows, fetch.nestedFetches)
+      }
+
+      const byParent = new Map<string, Record<string, unknown>[]>()
+      for (const row of rows) {
+        const parentId = recordFkId(row[fetch.parentFkField])
+        if (!parentId) continue
+        const list = byParent.get(parentId) ?? []
+        list.push(row)
+        byParent.set(parentId, list)
+      }
+
+      for (const parent of parents) {
+        const parentId = recordFkId(parent.id)
+        const grouped = parentId ? (byParent.get(parentId) ?? []) : []
+        // Single-parent reads can omit the FK from the field list; keep those rows.
+        parent[fetch.relationKey] =
+          grouped.length === 0 && parentIds.length === 1 && rows.length > 0
+            ? rows
+            : grouped
+      }
+    }),
+  )
 }
 
 async function resolveDocTreeLoadOptions(
@@ -1357,7 +1546,6 @@ export async function fetchDocMappingPayload(
 ): Promise<Record<string, unknown>> {
   const payloadPaths = options?.payloadPaths ?? extractPayloadPaths(mapping)
   const crmPaths = stripItemGroupPriceTreePayloadPaths(payloadPaths)
-  const relatedRefs = await listParentRelatedCollections(collection)
 
   let treeScopeField = ''
   if (mappingNeedsItemGroupPriceTree(payloadPaths)) {
@@ -1382,8 +1570,8 @@ export async function fetchDocMappingPayload(
     return record
   }
 
-  const plan = buildPayloadFetchPlan(collection, crmPaths, relatedRefs)
-  await enrichFetchPlanWithM2OFields(collection, plan, crmPaths, relatedRefs)
+  const plan = await buildPayloadFetchPlan(collection, crmPaths)
+  await enrichFetchPlanWithM2OFields(collection, plan, crmPaths)
 
   if (
     treeScopeField &&
@@ -1397,21 +1585,9 @@ export async function fetchDocMappingPayload(
   const record = await bridgeReadItem(collection, id, {
     fields: plan.rootFields,
   })
+  if (record.id == null) record.id = id
 
-  await Promise.all(
-    plan.relatedFetches.map(async (fetch) => {
-      try {
-        const rows = await bridgeReadItems(fetch.relatedCollection, {
-          filter: { [fetch.parentFkField]: { _eq: id } },
-          fields: fetch.fields,
-          limit: -1,
-        })
-        record[fetch.relationKey] = rows
-      } catch {
-        record[fetch.relationKey] = []
-      }
-    }),
-  )
+  await attachRelatedFetches([record], plan.relatedFetches)
 
   await attachItemGroupPriceTreeToPayload(collection, id, record, payloadPaths)
   return record
@@ -2867,8 +3043,7 @@ export async function buildDocMappingSamplePayload(
   if (payloadPaths.length === 0) return fullSample
 
   const crmPaths = stripItemGroupPriceTreePayloadPaths(payloadPaths)
-  const relatedRefs = await listParentRelatedCollections(collection)
-  const plan = buildPayloadFetchPlan(collection, crmPaths, relatedRefs)
+  const plan = await buildPayloadFetchPlan(collection, crmPaths)
   const sample: Record<string, unknown> = { id: fullSample.id ?? 1 }
 
   for (const field of plan.rootFields) {
@@ -2877,16 +3052,7 @@ export async function buildDocMappingSamplePayload(
     if (value !== undefined) setSamplePath(sample, field, value)
   }
 
-  for (const fetch of plan.relatedFetches) {
-    const arraySample = fullSample[fetch.relationKey]
-    if (Array.isArray(arraySample) && arraySample.length > 0) {
-      sample[fetch.relationKey] = arraySample.map((row) =>
-        pickSampleRow(row as Record<string, unknown>, fetch.fields),
-      )
-    } else {
-      sample[fetch.relationKey] = []
-    }
-  }
+  copyRelatedFetchSamples(sample, fullSample, plan.relatedFetches)
 
   if (mappingNeedsItemGroupPriceTree(payloadPaths)) {
     // Copied from fullSample (schema-shaped via Tree-resolved collections).
@@ -2948,4 +3114,32 @@ function pickSampleRow(
   }
 
   return sample
+}
+
+function copyRelatedFetchSamples(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+  fetches: RelatedFetchPlan[],
+): void {
+  for (const fetch of fetches) {
+    const arraySample = source[fetch.relationKey]
+    if (!Array.isArray(arraySample) || arraySample.length === 0) {
+      target[fetch.relationKey] = []
+      continue
+    }
+
+    target[fetch.relationKey] = arraySample.map((row) => {
+      const sampleRow = isMappingSampleRecord(row)
+        ? pickSampleRow(row, fetch.fields)
+        : { id: 1 }
+      if (isMappingSampleRecord(row)) {
+        copyRelatedFetchSamples(sampleRow, row, fetch.nestedFetches)
+      }
+      return sampleRow
+    })
+  }
+}
+
+function isMappingSampleRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }

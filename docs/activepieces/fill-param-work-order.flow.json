@@ -1,0 +1,353 @@
+{
+  "name": "CoreEngine — fill work order item param work order",
+  "description": "On Work order item param create/update: copy work_order_id from the related Work order item when it is empty. Writes go only through the BFF.",
+  "flows": [
+    {
+      "displayName": "CoreEngine — fill work order item param work order",
+      "schemaVersion": null,
+      "notes": [],
+      "trigger": {
+        "name": "trigger",
+        "type": "PIECE_TRIGGER",
+        "valid": true,
+        "displayName": "Catch Webhook",
+        "settings": {
+          "pieceName": "@activepieces/piece-webhook",
+          "pieceVersion": "~0.1.43",
+          "pieceType": "OFFICIAL",
+          "packageType": "REGISTRY",
+          "triggerName": "catch_webhook",
+          "input": {
+            "authType": "header",
+            "authFields": {
+              "headerName": "X-CRM-Flow-Secret",
+              "headerValue": "{{variables['ACTIVEPIECES_WEBHOOK_SECRET']}}"
+            }
+          },
+          "propertySettings": {},
+          "sampleData": {}
+        },
+        "nextAction": {
+          "name": "prepare_context",
+          "type": "CODE",
+          "valid": true,
+          "displayName": "Prepare context",
+          "skip": false,
+          "settings": {
+            "input": {
+              "payload": "{{ trigger }}"
+            },
+            "sourceCode": {
+              "code": "export const code = async (inputs) => {\n  const root = inputs.payload || {}\n  const body = root.body && typeof root.body === 'object' ? root.body : root\n  const record = body.record && typeof body.record === 'object' ? body.record : {}\n  const recordId = String(body.recordId || record.id || '').trim()\n  const collection = String(body.collection || '').trim()\n  return {\n    recordId,\n    collection,\n    shouldRun: Boolean(recordId) && (!collection || collection === 'work_order_item_param'),\n  }\n}\n",
+              "packageJson": "{}"
+            },
+            "errorHandlingOptions": {
+              "continueOnFailure": { "value": false },
+              "retryOnFailure": { "value": false }
+            }
+          },
+          "nextAction": {
+            "name": "bff_login",
+            "type": "PIECE",
+            "valid": true,
+            "displayName": "BFF Login",
+            "skip": false,
+            "settings": {
+              "pieceName": "@activepieces/piece-http",
+              "pieceVersion": "~0.13.3",
+              "pieceType": "OFFICIAL",
+              "packageType": "REGISTRY",
+              "actionName": "send_request",
+              "input": {
+                "url": "{{variables['BFF_URL']}}/auth/login",
+                "method": "POST",
+                "headers": { "Content-Type": "application/json" },
+                "queryParams": {},
+                "authType": "NONE",
+                "body_type": "json",
+                "body": {
+                  "data": {
+                    "email": "{{variables['CRM_N8N_EMAIL']}}",
+                    "password": "{{variables['CRM_N8N_PASSWORD']}}"
+                  }
+                },
+                "failsafe": false,
+                "timeout": 30
+              },
+              "propertySettings": {},
+              "sampleData": {},
+              "errorHandlingOptions": {
+                "continueOnFailure": { "value": false },
+                "retryOnFailure": { "value": false }
+              }
+            },
+            "nextAction": {
+              "name": "get_param",
+              "type": "PIECE",
+              "valid": true,
+              "displayName": "Get work order item param",
+              "skip": false,
+              "settings": {
+                "pieceName": "@activepieces/piece-http",
+                "pieceVersion": "~0.13.3",
+                "pieceType": "OFFICIAL",
+                "packageType": "REGISTRY",
+                "actionName": "send_request",
+                "input": {
+                  "url": "{{variables['BFF_URL']}}/api/v1/work_order_item_param/{{ prepare_context.recordId }}?fields=id%2Citem%2Cwork_order_id",
+                  "method": "GET",
+                  "headers": {
+                    "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                    "X-CRM-Automation": "activepieces",
+                    "Accept": "application/json"
+                  },
+                  "queryParams": {},
+                  "authType": "NONE",
+                  "body_type": "none",
+                  "failsafe": false,
+                  "timeout": 60
+                },
+                "propertySettings": {},
+                "sampleData": {},
+                "errorHandlingOptions": {
+                  "continueOnFailure": { "value": false },
+                  "retryOnFailure": { "value": false }
+                }
+              },
+              "nextAction": {
+                "name": "plan_fill",
+                "type": "CODE",
+                "valid": true,
+                "displayName": "Decide whether to fill Work Order",
+                "skip": false,
+                "settings": {
+                  "input": {
+                    "context": "{{ prepare_context }}",
+                    "param": "{{ get_param }}"
+                  },
+                  "sourceCode": {
+                    "code": "export const code = async (inputs) => {\n  const fkId = (value) => {\n    if (value == null || value === '') return ''\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const ctx = inputs.context || {}\n  const wrap = inputs.param && typeof inputs.param === 'object'\n    ? (inputs.param.body && typeof inputs.param.body === 'object' ? inputs.param.body : inputs.param)\n    : {}\n  const recordId = fkId(wrap.id) || String(ctx.recordId || '').trim()\n  const itemId = fkId(wrap.item)\n  const workOrderId = fkId(wrap.work_order_id)\n  const shouldFill = Boolean(ctx.shouldRun) && Boolean(recordId) && Boolean(itemId) && !workOrderId\n  return {\n    recordId,\n    itemId,\n    workOrderId,\n    shouldFill,\n    branch: shouldFill ? 'fill' : 'skip',\n  }\n}\n",
+                    "packageJson": "{}"
+                  },
+                  "errorHandlingOptions": {
+                    "continueOnFailure": { "value": false },
+                    "retryOnFailure": { "value": false }
+                  }
+                },
+                "nextAction": {
+                  "name": "route_fill",
+                  "type": "ROUTER",
+                  "valid": true,
+                  "displayName": "Fill Work Order or skip",
+                  "skip": false,
+                  "settings": {
+                    "branches": [
+                      {
+                        "branchType": "CONDITION",
+                        "branchName": "Fill",
+                        "conditions": [
+                          [
+                            {
+                              "operator": "TEXT_EXACTLY_MATCHES",
+                              "firstValue": "{{ plan_fill.branch }}",
+                              "secondValue": "fill",
+                              "caseSensitive": false
+                            }
+                          ]
+                        ]
+                      },
+                      {
+                        "branchType": "FALLBACK",
+                        "branchName": "Skip"
+                      }
+                    ],
+                    "executionType": "EXECUTE_FIRST_MATCH"
+                  },
+                  "children": [
+                    {
+                      "name": "get_item",
+                      "type": "PIECE",
+                      "valid": true,
+                      "displayName": "Get work order item",
+                      "skip": false,
+                      "settings": {
+                        "pieceName": "@activepieces/piece-http",
+                        "pieceVersion": "~0.13.3",
+                        "pieceType": "OFFICIAL",
+                        "packageType": "REGISTRY",
+                        "actionName": "send_request",
+                        "input": {
+                          "url": "{{variables['BFF_URL']}}/api/v1/work_order_item/{{ plan_fill.itemId }}?fields=id%2Cwork_order_id",
+                          "method": "GET",
+                          "headers": {
+                            "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                            "X-CRM-Automation": "activepieces",
+                            "Accept": "application/json"
+                          },
+                          "queryParams": {},
+                          "authType": "NONE",
+                          "body_type": "none",
+                          "failsafe": false,
+                          "timeout": 60
+                        },
+                        "propertySettings": {},
+                        "sampleData": {},
+                        "errorHandlingOptions": {
+                          "continueOnFailure": { "value": false },
+                          "retryOnFailure": { "value": false }
+                        }
+                      },
+                      "nextAction": {
+                        "name": "prepare_patch",
+                        "type": "CODE",
+                        "valid": true,
+                        "displayName": "Read Work Order from Item",
+                        "skip": false,
+                        "settings": {
+                          "input": {
+                            "plan": "{{ plan_fill }}",
+                            "item": "{{ get_item }}"
+                          },
+                          "sourceCode": {
+                            "code": "export const code = async (inputs) => {\n  const fkId = (value) => {\n    if (value == null || value === '') return ''\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const plan = inputs.plan && typeof inputs.plan === 'object' ? inputs.plan : {}\n  const wrap = inputs.item && typeof inputs.item === 'object'\n    ? (inputs.item.body && typeof inputs.item.body === 'object' ? inputs.item.body : inputs.item)\n    : {}\n  const workOrderId = fkId(wrap.work_order_id)\n  return {\n    recordId: String(plan.recordId || ''),\n    workOrderId,\n    patches: workOrderId ? [{ id: String(plan.recordId || ''), work_order_id: workOrderId }] : [],\n  }\n}\n",
+                            "packageJson": "{}"
+                          },
+                          "errorHandlingOptions": {
+                            "continueOnFailure": { "value": false },
+                            "retryOnFailure": { "value": false }
+                          }
+                        },
+                        "nextAction": {
+                          "name": "patch_params",
+                          "type": "LOOP_ON_ITEMS",
+                          "valid": true,
+                          "displayName": "Patch work order on param",
+                          "skip": false,
+                          "settings": {
+                            "items": "{{ prepare_patch.patches }}",
+                            "inputUiInfo": {}
+                          },
+                          "firstLoopAction": {
+                            "name": "patch_param",
+                            "type": "PIECE",
+                            "valid": true,
+                            "displayName": "PATCH work_order_item_param",
+                            "skip": false,
+                            "settings": {
+                              "pieceName": "@activepieces/piece-http",
+                              "pieceVersion": "~0.13.3",
+                              "pieceType": "OFFICIAL",
+                              "packageType": "REGISTRY",
+                              "actionName": "send_request",
+                              "input": {
+                                "url": "{{variables['BFF_URL']}}/api/v1/work_order_item_param/{{ patch_params.item.id }}",
+                                "method": "PATCH",
+                                "headers": {
+                                  "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                  "X-CRM-Automation": "activepieces",
+                                  "Content-Type": "application/json"
+                                },
+                                "queryParams": {},
+                                "authType": "NONE",
+                                "body_type": "json",
+                                "body": {
+                                  "data": {
+                                    "work_order_id": "{{ patch_params.item.work_order_id }}"
+                                  }
+                                },
+                                "failsafe": false,
+                                "timeout": 30
+                              },
+                              "propertySettings": {},
+                              "sampleData": {},
+                              "errorHandlingOptions": {
+                                "continueOnFailure": { "value": false },
+                                "retryOnFailure": { "value": false }
+                              }
+                            },
+                            "nextAction": null
+                          },
+                          "nextAction": {
+                            "name": "respond_filled",
+                            "type": "PIECE",
+                            "valid": true,
+                            "displayName": "Return fill summary",
+                            "skip": false,
+                            "settings": {
+                              "pieceName": "@activepieces/piece-webhook",
+                              "pieceVersion": "~0.1.43",
+                              "pieceType": "OFFICIAL",
+                              "packageType": "REGISTRY",
+                              "actionName": "return_response",
+                              "input": {
+                                "fields": {
+                                  "status": 200,
+                                  "headers": {},
+                                  "body": {
+                                    "ok": true,
+                                    "skipped": false,
+                                    "recordId": "{{ prepare_patch.recordId }}",
+                                    "workOrderId": "{{ prepare_patch.workOrderId }}"
+                                  }
+                                },
+                                "respond": "stop",
+                                "responseType": "json"
+                              },
+                              "propertySettings": {},
+                              "sampleData": {},
+                              "errorHandlingOptions": {
+                                "continueOnFailure": { "value": false },
+                                "retryOnFailure": { "value": false }
+                              }
+                            },
+                            "nextAction": null
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "name": "respond_skipped",
+                      "type": "PIECE",
+                      "valid": true,
+                      "displayName": "Return skip summary",
+                      "skip": false,
+                      "settings": {
+                        "pieceName": "@activepieces/piece-webhook",
+                        "pieceVersion": "~0.1.43",
+                        "pieceType": "OFFICIAL",
+                        "packageType": "REGISTRY",
+                        "actionName": "return_response",
+                        "input": {
+                          "fields": {
+                            "status": 200,
+                            "headers": {},
+                            "body": {
+                              "ok": true,
+                              "skipped": true,
+                              "recordId": "{{ plan_fill.recordId }}",
+                              "workOrderId": "{{ plan_fill.workOrderId }}"
+                            }
+                          },
+                          "respond": "stop",
+                          "responseType": "json"
+                        },
+                        "propertySettings": {},
+                        "sampleData": {},
+                        "errorHandlingOptions": {
+                          "continueOnFailure": { "value": false },
+                          "retryOnFailure": { "value": false }
+                        }
+                      },
+                      "nextAction": null
+                    }
+                  ],
+                  "nextAction": null
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

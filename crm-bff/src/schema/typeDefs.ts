@@ -715,6 +715,12 @@ export const typeDefs = /* GraphQL */ `
     valuesOverride: JSON
     """always_create | update_latest_draft (default always_create)"""
     upsertMode: String = "always_create"
+    """Keep only these related child ids, keyed by child collection api_name."""
+    relatedInclude: JSON
+    """Link the rendered file to the source record (default true)."""
+    attachToParent: Boolean = true
+    """Optional filename for the rendered file."""
+    outputFileName: String
   }
 
   type GenerateDocumentResult {

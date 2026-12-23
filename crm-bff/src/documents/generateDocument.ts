@@ -17,6 +17,11 @@ import {
   resolveFieldAccess,
   type FieldAccess,
 } from '../services/fieldSecurity.js'
+import {
+  buildMappedGenerateDocument,
+  parseRelatedInclude,
+  type RelatedIncludeMap,
+} from './docGenerateMapping.js'
 import { renderDocumentOutput } from './renderDocumentOutput.js'
 
 export const DOCUMENTS_GENERATE_STUB_CODE = 'DOCUMENTS_GENERATE_STUB'
@@ -46,6 +51,12 @@ export interface GenerateDocumentInput {
   renderOutput?: boolean | null
   valuesOverride?: Record<string, unknown> | null
   upsertMode?: string | null
+  /** Keep only these related child ids, keyed by child collection api_name. */
+  relatedInclude?: RelatedIncludeMap | Record<string, unknown> | string | null
+  /** When false, upload the rendered file without linking it to the source record. Default true. */
+  attachToParent?: boolean | null
+  /** Optional download filename for the rendered file. */
+  outputFileName?: string | null
 }
 
 export interface GenerateDocumentResult {
@@ -89,6 +100,9 @@ export function parseGenerateDocumentInput(
   renderOutput: boolean
   valuesOverride: Record<string, unknown>
   upsertMode: GenerateDocumentUpsertMode
+  relatedInclude: RelatedIncludeMap | null
+  attachToParent: boolean
+  outputFileName: string | null
 } {
   const collectionName = String(input.collectionName || '').trim()
   const recordId = String(input.recordId || '').trim()
@@ -114,6 +128,12 @@ export function parseGenerateDocumentInput(
     renderOutput: input.renderOutput !== false,
     valuesOverride,
     upsertMode: normalizeUpsertMode(input.upsertMode),
+    relatedInclude: parseRelatedInclude(input.relatedInclude),
+    attachToParent: input.attachToParent !== false,
+    outputFileName:
+      input.outputFileName == null
+        ? null
+        : String(input.outputFileName).trim() || null,
   }
 }
 
@@ -340,11 +360,19 @@ export async function generateDocument(
     template.field_mapping,
     fieldAccess,
   )
-  const values = buildGenerateDocumentValues(
-    record,
-    template.field_mapping,
-    safeOverride,
-  )
+  const mapped = await buildMappedGenerateDocument({
+    collectionName: parsed.collectionName,
+    recordId: parsed.recordId,
+    access,
+    fieldMapping: template.field_mapping,
+    templateBody: template.body,
+    relatedInclude: parsed.relatedInclude,
+  })
+  const values = {
+    ...(mapped?.values ??
+      buildGenerateDocumentValues(record, template.field_mapping, {})),
+    ...safeOverride,
+  }
   const templateSnapshotId = await resolveTemplateSnapshotId(parsed.templateId)
   const documentTitle =
     String(template.name || '').trim() ||
@@ -357,17 +385,18 @@ export async function generateDocument(
       const rendered = await renderDocumentOutput({
         templateBody: template.body,
         values,
+        fieldsExport: mapped?.fieldsExport ?? null,
         outputFormat: parsed.outputFormat,
         title: documentTitle,
       })
       const uploaded = await uploadFileBuffer({
-        filename: rendered.filename,
+        filename: parsed.outputFileName || rendered.filename,
         mimeType: rendered.mimeType,
         buffer: rendered.buffer,
         title: documentTitle,
         uploadedBy: me.id,
-        parentCollection: parsed.collectionName,
-        parentRecordId: parsed.recordId,
+        parentCollection: parsed.attachToParent ? parsed.collectionName : null,
+        parentRecordId: parsed.attachToParent ? parsed.recordId : null,
       })
       const id = uploaded.id
       if (id == null || String(id).trim() === '') {

@@ -1,0 +1,774 @@
+{
+  "name": "CoreEngine — generate test results",
+  "description": "On Work Order Generate report: generate missing PDFs for Verified tests grouped by test.report, attach them, then return one merged PDF of every Work Order PDF attachment.",
+  "flows": [
+    {
+      "displayName": "CoreEngine — generate test results",
+      "schemaVersion": null,
+      "notes": [],
+      "trigger": {
+        "name": "trigger",
+        "type": "PIECE_TRIGGER",
+        "valid": true,
+        "displayName": "Catch Webhook",
+        "settings": {
+          "pieceName": "@activepieces/piece-webhook",
+          "pieceVersion": "~0.1.43",
+          "pieceType": "OFFICIAL",
+          "packageType": "REGISTRY",
+          "triggerName": "catch_webhook",
+          "input": {
+            "authType": "header",
+            "authFields": {
+              "headerName": "X-CRM-Flow-Secret",
+              "headerValue": "{{variables['ACTIVEPIECES_WEBHOOK_SECRET']}}"
+            }
+          },
+          "propertySettings": {},
+          "sampleData": {}
+        },
+        "nextAction": {
+          "name": "prepare_context",
+          "type": "CODE",
+          "valid": true,
+          "displayName": "Prepare context",
+          "skip": false,
+          "settings": {
+            "input": {
+              "payload": "{{ trigger }}"
+            },
+            "sourceCode": {
+              "code": "export const code = async (inputs) => {\n  const root = inputs.payload || {}\n  const body = root.body && typeof root.body === 'object' ? root.body : root\n  const record = body.record && typeof body.record === 'object' ? body.record : {}\n  const recordId = String(body.recordId || record.id || '').trim()\n  const collection = String(body.collection || '').trim()\n  return {\n    recordId,\n    collection,\n    shouldRun: Boolean(recordId) && (!collection || collection === 'work_order'),\n    itemFilter: encodeURIComponent(JSON.stringify({ work_order_id: { _eq: recordId } })),\n    itemFields: encodeURIComponent('id,test_id,test_status_id,test_id.report,test_id.description,test_status_id.code'),\n    paramFilter: encodeURIComponent(JSON.stringify({ work_order_id: { _eq: recordId } })),\n    paramFields: encodeURIComponent('id,item,work_order_id'),\n  }\n}\n",
+              "packageJson": "{}"
+            },
+            "errorHandlingOptions": {
+              "continueOnFailure": {
+                "value": false
+              },
+              "retryOnFailure": {
+                "value": false
+              }
+            }
+          },
+          "nextAction": {
+            "name": "bff_login",
+            "type": "PIECE",
+            "valid": true,
+            "displayName": "BFF Login",
+            "skip": false,
+            "settings": {
+              "pieceName": "@activepieces/piece-http",
+              "pieceVersion": "~0.13.3",
+              "pieceType": "OFFICIAL",
+              "packageType": "REGISTRY",
+              "actionName": "send_request",
+              "input": {
+                "url": "{{variables['BFF_URL']}}/auth/login",
+                "method": "POST",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "queryParams": {},
+                "authType": "NONE",
+                "body_type": "json",
+                "body": {
+                  "data": {
+                    "email": "{{variables['CRM_N8N_EMAIL']}}",
+                    "password": "{{variables['CRM_N8N_PASSWORD']}}"
+                  }
+                },
+                "failsafe": false,
+                "timeout": 30
+              },
+              "propertySettings": {},
+              "sampleData": {},
+              "errorHandlingOptions": {
+                "continueOnFailure": {
+                  "value": false
+                },
+                "retryOnFailure": {
+                  "value": false
+                }
+              }
+            },
+            "nextAction": {
+              "name": "list_items",
+              "type": "PIECE",
+              "valid": true,
+              "displayName": "List work order items",
+              "skip": false,
+              "settings": {
+                "pieceName": "@activepieces/piece-http",
+                "pieceVersion": "~0.13.3",
+                "pieceType": "OFFICIAL",
+                "packageType": "REGISTRY",
+                "actionName": "send_request",
+                "input": {
+                  "url": "{{variables['BFF_URL']}}/api/v1/work_order_item?limit=500&filter={{ prepare_context.itemFilter }}&fields={{ prepare_context.itemFields }}",
+                  "method": "GET",
+                  "headers": {
+                    "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                    "X-CRM-Automation": "activepieces",
+                    "Accept": "application/json"
+                  },
+                  "queryParams": {},
+                  "authType": "NONE",
+                  "body_type": "none",
+                  "failsafe": false,
+                  "timeout": 60
+                },
+                "propertySettings": {},
+                "sampleData": {},
+                "errorHandlingOptions": {
+                  "continueOnFailure": {
+                    "value": false
+                  },
+                  "retryOnFailure": {
+                    "value": false
+                  }
+                }
+              },
+              "nextAction": {
+                "name": "get_work_order",
+                "type": "PIECE",
+                "valid": true,
+                "displayName": "Get work order files",
+                "skip": false,
+                "settings": {
+                  "pieceName": "@activepieces/piece-http",
+                  "pieceVersion": "~0.13.3",
+                  "pieceType": "OFFICIAL",
+                  "packageType": "REGISTRY",
+                  "actionName": "send_request",
+                  "input": {
+                    "url": "{{variables['BFF_URL']}}/api/v1/work_order/{{ prepare_context.recordId }}?expand=children",
+                    "method": "GET",
+                    "headers": {
+                      "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                      "X-CRM-Automation": "activepieces",
+                      "Accept": "application/json"
+                    },
+                    "queryParams": {},
+                    "authType": "NONE",
+                    "body_type": "none",
+                    "failsafe": false,
+                    "timeout": 60
+                  },
+                  "propertySettings": {},
+                  "sampleData": {},
+                  "errorHandlingOptions": {
+                    "continueOnFailure": {
+                      "value": false
+                    },
+                    "retryOnFailure": {
+                      "value": false
+                    }
+                  }
+                },
+                "nextAction": {
+                  "name": "list_params",
+                  "type": "PIECE",
+                  "valid": true,
+                  "displayName": "List work order item params",
+                  "skip": false,
+                  "settings": {
+                    "pieceName": "@activepieces/piece-http",
+                    "pieceVersion": "~0.13.3",
+                    "pieceType": "OFFICIAL",
+                    "packageType": "REGISTRY",
+                    "actionName": "send_request",
+                    "input": {
+                      "url": "{{variables['BFF_URL']}}/api/v1/work_order_item_param?limit=500&filter={{ prepare_context.paramFilter }}&fields={{ prepare_context.paramFields }}",
+                      "method": "GET",
+                      "headers": {
+                        "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                        "X-CRM-Automation": "activepieces",
+                        "Accept": "application/json"
+                      },
+                      "queryParams": {},
+                      "authType": "NONE",
+                      "body_type": "none",
+                      "failsafe": false,
+                      "timeout": 60
+                    },
+                    "propertySettings": {},
+                    "sampleData": {},
+                    "errorHandlingOptions": {
+                      "continueOnFailure": {
+                        "value": false
+                      },
+                      "retryOnFailure": {
+                        "value": false
+                      }
+                    }
+                  },
+                  "nextAction": {
+                    "name": "plan_reports",
+                    "type": "CODE",
+                    "valid": true,
+                    "displayName": "Group verified tests by template",
+                    "skip": false,
+                    "settings": {
+                      "input": {
+                        "shouldRun": "{{ prepare_context.shouldRun }}",
+                        "itemsBody": "{{ list_items.body }}",
+                        "workOrderBody": "{{ get_work_order.body }}",
+                        "paramsBody": "{{ list_params.body }}"
+                      },
+                      "sourceCode": {
+                        "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return ''\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const statusCode = (row) => {\n    const status = row && row.test_status_id\n    if (status && typeof status === 'object') return String(status.code || status.name || '').trim()\n    return ''\n  }\n  const reportId = (row) => {\n    const test = row && row.test_id\n    if (!test || typeof test !== 'object') return ''\n    return fkId(test.report)\n  }\n  const safePart = (value, fallback) => {\n    const text = String(value || '').replace(/[\\\\/:*?\"<>|]+/g, ' ').replace(/\\s+/g, ' ').trim()\n    return text || fallback\n  }\n  const itemsBody = inputs.itemsBody && typeof inputs.itemsBody === 'object' ? inputs.itemsBody : {}\n  const items = Array.isArray(itemsBody.nodes) ? itemsBody.nodes : (Array.isArray(itemsBody) ? itemsBody : [])\n  const params = asArray(inputs.paramsBody)\n  const workOrder = inputs.workOrderBody && typeof inputs.workOrderBody === 'object' ? inputs.workOrderBody : {}\n  const workOrderName = safePart(workOrder.name, 'Work Order')\n  const files = Array.isArray(workOrder._files) ? workOrder._files : []\n  const fileNameOf = (file) => String((file && (file.filename_download || file.filename)) || '').trim()\n  const fileTitleOf = (file) => String((file && file.title) || '').trim()\n  if (!inputs.shouldRun) {\n    return { ok: false, branch: 'fail', message: 'Work Order id is required.', missing: [], skippedNoTemplate: 0, groupCount: 0, workOrderName }\n  }\n  const paramIdsByItem = new Map()\n  for (const row of params) {\n    const itemId = fkId(row.item)\n    const paramId = fkId(row.id)\n    if (!itemId || !paramId) continue\n    const list = paramIdsByItem.get(itemId) || []\n    list.push(paramId)\n    paramIdsByItem.set(itemId, list)\n  }\n  const groups = new Map()\n  let skippedNoTemplate = 0\n  for (const item of items) {\n    if (statusCode(item).toLowerCase() !== 'verified') continue\n    const templateId = reportId(item)\n    if (!templateId) {\n      skippedNoTemplate += 1\n      continue\n    }\n    const itemId = fkId(item.id)\n    if (!itemId) continue\n    const group = groups.get(templateId) || { templateId, itemIds: [], paramIds: [] }\n    group.itemIds.push(itemId)\n    groups.set(templateId, group)\n  }\n  const allGroups = [...groups.values()]\n  for (const group of allGroups) {\n    const seen = new Set()\n    for (const itemId of group.itemIds) {\n      for (const paramId of paramIdsByItem.get(itemId) || []) {\n        if (seen.has(paramId)) continue\n        seen.add(paramId)\n        group.paramIds.push(paramId)\n      }\n    }\n  }\n  if (!allGroups.length) {\n    return {\n      ok: false,\n      branch: 'fail',\n      message: skippedNoTemplate\n        ? 'No Verified tests have a Report template.'\n        : 'No Verified tests are ready for a report.',\n      missing: [],\n      skippedNoTemplate,\n      groupCount: 0,\n      workOrderName,\n    }\n  }\n  const groupExists = (group) => files.some((file) => {\n    const name = fileNameOf(file).toLowerCase()\n    const title = fileTitleOf(file)\n    if (name === ('report-' + group.templateId + '.pdf').toLowerCase()) return true\n    if (allGroups.length === 1 && title && name === (safePart(title, 'Report') + ' ' + workOrderName + '.pdf').toLowerCase()) return true\n    return false\n  })\n  const missing = allGroups.filter((group) => !groupExists(group))\n  return {\n    ok: true,\n    branch: 'ready',\n    message: missing.length\n      ? 'Generating ' + missing.length + ' missing report(s).'\n      : 'All report PDFs are already attached.',\n    missing,\n    skippedNoTemplate,\n    groupCount: allGroups.length,\n    workOrderName,\n  }\n}\n",
+                        "packageJson": "{}"
+                      },
+                      "errorHandlingOptions": {
+                        "continueOnFailure": {
+                          "value": false
+                        },
+                        "retryOnFailure": {
+                          "value": false
+                        }
+                      }
+                    },
+                    "nextAction": {
+                      "name": "route_plan",
+                      "type": "ROUTER",
+                      "valid": true,
+                      "displayName": "Generate or fail",
+                      "skip": false,
+                      "settings": {
+                        "branches": [
+                          {
+                            "branchType": "CONDITION",
+                            "branchName": "Ready",
+                            "conditions": [
+                              [
+                                {
+                                  "operator": "TEXT_EXACTLY_MATCHES",
+                                  "firstValue": "{{ plan_reports.branch }}",
+                                  "secondValue": "ready",
+                                  "caseSensitive": false
+                                }
+                              ]
+                            ]
+                          },
+                          {
+                            "branchType": "FALLBACK",
+                            "branchName": "Nothing to generate"
+                          }
+                        ],
+                        "executionType": "EXECUTE_FIRST_MATCH"
+                      },
+                      "children": [
+                        {
+                          "name": "generate_missing",
+                          "type": "LOOP_ON_ITEMS",
+                          "valid": true,
+                          "displayName": "Generate missing reports",
+                          "skip": false,
+                          "settings": {
+                            "items": "{{ plan_reports.missing }}",
+                            "inputUiInfo": {}
+                          },
+                          "firstLoopAction": {
+                            "name": "prepare_generate",
+                            "type": "CODE",
+                            "valid": true,
+                            "displayName": "Prepare generate payload",
+                            "skip": false,
+                            "settings": {
+                              "input": {
+                                "item": "{{ generate_missing.item }}",
+                                "recordId": "{{ prepare_context.recordId }}",
+                                "workOrderName": "{{ plan_reports.workOrderName }}"
+                              },
+                              "sourceCode": {
+                                "code": "export const code = async (inputs) => {\n  const item = inputs.item && typeof inputs.item === 'object' ? inputs.item : {}\n  const itemIds = Array.isArray(item.itemIds) ? item.itemIds.map((id) => String(id)) : []\n  const paramIds = Array.isArray(item.paramIds) ? item.paramIds.map((id) => String(id)) : []\n  return {\n    collectionName: 'work_order',\n    recordId: String(inputs.recordId || ''),\n    templateId: String(item.templateId || ''),\n    workOrderName: String(inputs.workOrderName || ''),\n    itemIdsCsv: itemIds.join(','),\n    paramIdsCsv: paramIds.join(','),\n    relatedInclude: { work_order_item: itemIds, work_order_item_param: paramIds },\n  }\n}\n",
+                                "packageJson": "{}"
+                              },
+                              "errorHandlingOptions": {
+                                "continueOnFailure": {
+                                  "value": false
+                                },
+                                "retryOnFailure": {
+                                  "value": false
+                                }
+                              }
+                            },
+                            "nextAction": {
+                              "name": "probe_template_name",
+                              "type": "PIECE",
+                              "valid": true,
+                              "displayName": "Generate unbound PDF to read template name",
+                              "skip": false,
+                              "settings": {
+                                "pieceName": "@activepieces/piece-http",
+                                "pieceVersion": "~0.13.3",
+                                "pieceType": "OFFICIAL",
+                                "packageType": "REGISTRY",
+                                "actionName": "send_request",
+                                "input": {
+                                  "url": "{{variables['BFF_URL']}}/api/v1/documents/generate",
+                                  "method": "POST",
+                                  "headers": {
+                                    "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                    "X-CRM-Automation": "activepieces",
+                                    "Content-Type": "application/json"
+                                  },
+                                  "queryParams": {},
+                                  "authType": "NONE",
+                                  "body_type": "json",
+                                  "body": {
+                                    "data": {
+                                      "collectionName": "{{ prepare_generate.collectionName }}",
+                                      "recordId": "{{ prepare_generate.recordId }}",
+                                      "templateId": "{{ prepare_generate.templateId }}",
+                                      "outputFormat": "pdf",
+                                      "persist": false,
+                                      "renderOutput": true,
+                                      "attachToParent": false,
+                                      "relatedInclude": {
+                                        "work_order_item": "{{ prepare_generate.itemIdsCsv }}",
+                                        "work_order_item_param": "{{ prepare_generate.paramIdsCsv }}"
+                                      }
+                                    }
+                                  },
+                                  "failsafe": false,
+                                  "timeout": 120
+                                },
+                                "propertySettings": {},
+                                "sampleData": {},
+                                "errorHandlingOptions": {
+                                  "continueOnFailure": {
+                                    "value": false
+                                  },
+                                  "retryOnFailure": {
+                                    "value": false
+                                  }
+                                }
+                              },
+                              "nextAction": {
+                                "name": "read_probe_file",
+                                "type": "PIECE",
+                                "valid": true,
+                                "displayName": "Read generated template title",
+                                "skip": false,
+                                "settings": {
+                                  "pieceName": "@activepieces/piece-http",
+                                  "pieceVersion": "~0.13.3",
+                                  "pieceType": "OFFICIAL",
+                                  "packageType": "REGISTRY",
+                                  "actionName": "send_request",
+                                  "input": {
+                                    "url": "{{variables['BFF_URL']}}/graphql",
+                                    "method": "POST",
+                                    "headers": {
+                                      "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                      "X-CRM-Automation": "activepieces",
+                                      "Content-Type": "application/json"
+                                    },
+                                    "queryParams": {},
+                                    "authType": "NONE",
+                                    "body_type": "json",
+                                    "body": {
+                                      "data": {
+                                        "query": "query($id: ID!) { file(id: $id, fields: [\"id\",\"title\",\"filename_download\"]) }",
+                                        "variables": {
+                                          "id": "{{ probe_template_name.body.outputFileId }}"
+                                        }
+                                      }
+                                    },
+                                    "failsafe": false,
+                                    "timeout": 60
+                                  },
+                                  "propertySettings": {},
+                                  "sampleData": {},
+                                  "errorHandlingOptions": {
+                                    "continueOnFailure": {
+                                      "value": false
+                                    },
+                                    "retryOnFailure": {
+                                      "value": false
+                                    }
+                                  }
+                                },
+                                "nextAction": {
+                                  "name": "delete_probe_file",
+                                  "type": "PIECE",
+                                  "valid": true,
+                                  "displayName": "Delete template-name probe file",
+                                  "skip": false,
+                                  "settings": {
+                                    "pieceName": "@activepieces/piece-http",
+                                    "pieceVersion": "~0.13.3",
+                                    "pieceType": "OFFICIAL",
+                                    "packageType": "REGISTRY",
+                                    "actionName": "send_request",
+                                    "input": {
+                                      "url": "{{variables['BFF_URL']}}/files/{{ probe_template_name.body.outputFileId }}",
+                                      "method": "DELETE",
+                                      "headers": {
+                                        "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                        "X-CRM-Automation": "activepieces",
+                                        "Accept": "application/json"
+                                      },
+                                      "queryParams": {},
+                                      "authType": "NONE",
+                                      "body_type": "none",
+                                      "failsafe": false,
+                                      "timeout": 60
+                                    },
+                                    "propertySettings": {},
+                                    "sampleData": {},
+                                    "errorHandlingOptions": {
+                                      "continueOnFailure": {
+                                        "value": false
+                                      },
+                                      "retryOnFailure": {
+                                        "value": false
+                                      }
+                                    }
+                                  },
+                                  "nextAction": {
+                                    "name": "prepare_named_file",
+                                    "type": "CODE",
+                                    "valid": true,
+                                    "displayName": "Build report file name",
+                                    "skip": false,
+                                    "settings": {
+                                      "input": {
+                                        "probeFile": "{{ read_probe_file.body }}",
+                                        "workOrderName": "{{ prepare_generate.workOrderName }}"
+                                      },
+                                      "sourceCode": {
+                                        "code": "export const code = async (inputs) => {\n  const safePart = (value, fallback) => {\n    const text = String(value || '').replace(/[\\\\/:*?\"<>|]+/g, ' ').replace(/\\s+/g, ' ').trim()\n    return text || fallback\n  }\n  const probe = inputs.probeFile && typeof inputs.probeFile === 'object' ? inputs.probeFile : {}\n  const data = probe.data && typeof probe.data === 'object' ? probe.data : probe\n  const file = data.file && typeof data.file === 'object' ? data.file : data\n  const templateName = safePart(file.title, 'Report')\n  const workOrderName = safePart(inputs.workOrderName, 'Work Order')\n  return {\n    templateName,\n    outputFileName: templateName + ' ' + workOrderName + '.pdf',\n  }\n}\n",
+                                        "packageJson": "{}"
+                                      },
+                                      "errorHandlingOptions": {
+                                        "continueOnFailure": {
+                                          "value": false
+                                        },
+                                        "retryOnFailure": {
+                                          "value": false
+                                        }
+                                      }
+                                    },
+                                    "nextAction": {
+                                      "name": "check_named_file",
+                                      "type": "CODE",
+                                      "valid": true,
+                                      "displayName": "Check if named report exists",
+                                      "skip": false,
+                                      "settings": {
+                                        "input": {
+                                          "outputFileName": "{{ prepare_named_file.outputFileName }}",
+                                          "templateId": "{{ prepare_generate.templateId }}",
+                                          "workOrderBody": "{{ get_work_order.body }}"
+                                        },
+                                        "sourceCode": {
+                                          "code": "export const code = async (inputs) => {\n  const fileNameOf = (file) => String((file && (file.filename_download || file.filename)) || '').trim().toLowerCase()\n  const workOrder = inputs.workOrderBody && typeof inputs.workOrderBody === 'object' ? inputs.workOrderBody : {}\n  const files = Array.isArray(workOrder._files) ? workOrder._files : []\n  const wanted = String(inputs.outputFileName || '').trim().toLowerCase()\n  const legacy = ('report-' + String(inputs.templateId || '') + '.pdf').toLowerCase()\n  const exists = files.some((file) => {\n    const name = fileNameOf(file)\n    return Boolean(wanted) && (name === wanted || name === legacy)\n  })\n  return { exists, branch: exists ? 'exists' : 'missing' }\n}\n",
+                                          "packageJson": "{}"
+                                        },
+                                        "errorHandlingOptions": {
+                                          "continueOnFailure": {
+                                            "value": false
+                                          },
+                                          "retryOnFailure": {
+                                            "value": false
+                                          }
+                                        }
+                                      },
+                                      "nextAction": {
+                                        "name": "route_named_file",
+                                        "type": "ROUTER",
+                                        "valid": true,
+                                        "displayName": "Generate or reuse report",
+                                        "skip": false,
+                                        "settings": {
+                                          "branches": [
+                                            {
+                                              "branchType": "CONDITION",
+                                              "branchName": "Missing",
+                                              "conditions": [
+                                                [
+                                                  {
+                                                    "operator": "TEXT_EXACTLY_MATCHES",
+                                                    "firstValue": "{{ check_named_file.branch }}",
+                                                    "secondValue": "missing",
+                                                    "caseSensitive": false
+                                                  }
+                                                ]
+                                              ]
+                                            },
+                                            {
+                                              "branchType": "FALLBACK",
+                                              "branchName": "Already attached"
+                                            }
+                                          ],
+                                          "executionType": "EXECUTE_FIRST_MATCH"
+                                        },
+                                        "children": [
+                                          {
+                                            "name": "generate_group_pdf",
+                                            "type": "PIECE",
+                                            "valid": true,
+                                            "displayName": "Generate group PDF",
+                                            "skip": false,
+                                            "settings": {
+                                              "pieceName": "@activepieces/piece-http",
+                                              "pieceVersion": "~0.13.3",
+                                              "pieceType": "OFFICIAL",
+                                              "packageType": "REGISTRY",
+                                              "actionName": "send_request",
+                                              "input": {
+                                                "url": "{{variables['BFF_URL']}}/api/v1/documents/generate",
+                                                "method": "POST",
+                                                "headers": {
+                                                  "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                                  "X-CRM-Automation": "activepieces",
+                                                  "Content-Type": "application/json"
+                                                },
+                                                "queryParams": {},
+                                                "authType": "NONE",
+                                                "body_type": "json",
+                                                "body": {
+                                                  "data": {
+                                                    "collectionName": "{{ prepare_generate.collectionName }}",
+                                                    "recordId": "{{ prepare_generate.recordId }}",
+                                                    "templateId": "{{ prepare_generate.templateId }}",
+                                                    "outputFormat": "pdf",
+                                                    "persist": false,
+                                                    "renderOutput": true,
+                                                    "attachToParent": true,
+                                                    "outputFileName": "{{ prepare_named_file.outputFileName }}",
+                                                    "relatedInclude": {
+                                                      "work_order_item": "{{ prepare_generate.itemIdsCsv }}",
+                                                      "work_order_item_param": "{{ prepare_generate.paramIdsCsv }}"
+                                                    }
+                                                  }
+                                                },
+                                                "failsafe": false,
+                                                "timeout": 120
+                                              },
+                                              "propertySettings": {},
+                                              "sampleData": {},
+                                              "errorHandlingOptions": {
+                                                "continueOnFailure": {
+                                                  "value": false
+                                                },
+                                                "retryOnFailure": {
+                                                  "value": false
+                                                }
+                                              }
+                                            },
+                                            "nextAction": {
+                                              "name": "mark_report_file",
+                                              "type": "PIECE",
+                                              "valid": true,
+                                              "displayName": "Set report file title",
+                                              "skip": false,
+                                              "settings": {
+                                                "pieceName": "@activepieces/piece-http",
+                                                "pieceVersion": "~0.13.3",
+                                                "pieceType": "OFFICIAL",
+                                                "packageType": "REGISTRY",
+                                                "actionName": "send_request",
+                                                "input": {
+                                                  "url": "{{variables['BFF_URL']}}/files/{{ generate_group_pdf.body.outputFileId }}",
+                                                  "method": "PATCH",
+                                                  "headers": {
+                                                    "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                                    "X-CRM-Automation": "activepieces",
+                                                    "Content-Type": "application/json"
+                                                  },
+                                                  "queryParams": {},
+                                                  "authType": "NONE",
+                                                  "body_type": "json",
+                                                  "body": {
+                                                    "data": {
+                                                      "title": "{{ prepare_named_file.templateName }}"
+                                                    }
+                                                  },
+                                                  "failsafe": false,
+                                                  "timeout": 60
+                                                },
+                                                "propertySettings": {},
+                                                "sampleData": {},
+                                                "errorHandlingOptions": {
+                                                  "continueOnFailure": {
+                                                    "value": false
+                                                  },
+                                                  "retryOnFailure": {
+                                                    "value": false
+                                                  }
+                                                }
+                                              },
+                                              "nextAction": null
+                                            }
+                                          },
+                                          {
+                                            "name": "reuse_named_file",
+                                            "type": "CODE",
+                                            "valid": true,
+                                            "displayName": "Reuse attached report",
+                                            "skip": false,
+                                            "settings": {
+                                              "input": {
+                                                "outputFileName": "{{ prepare_named_file.outputFileName }}"
+                                              },
+                                              "sourceCode": {
+                                                "code": "export const code = async (inputs) => ({ reused: true, outputFileName: String(inputs.outputFileName || '') })\n",
+                                                "packageJson": "{}"
+                                              },
+                                              "errorHandlingOptions": {
+                                                "continueOnFailure": {
+                                                  "value": false
+                                                },
+                                                "retryOnFailure": {
+                                                  "value": false
+                                                }
+                                              }
+                                            },
+                                            "nextAction": null
+                                          }
+                                        ],
+                                        "nextAction": null
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "nextAction": {
+                            "name": "merge_pdfs",
+                            "type": "PIECE",
+                            "valid": true,
+                            "displayName": "Merge attached PDFs",
+                            "skip": false,
+                            "settings": {
+                              "pieceName": "@activepieces/piece-http",
+                              "pieceVersion": "~0.13.3",
+                              "pieceType": "OFFICIAL",
+                              "packageType": "REGISTRY",
+                              "actionName": "send_request",
+                              "input": {
+                                "url": "{{variables['BFF_URL']}}/api/v1/documents/merge-record-pdfs",
+                                "method": "POST",
+                                "headers": {
+                                  "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                  "X-CRM-Automation": "activepieces",
+                                  "Content-Type": "application/json"
+                                },
+                                "queryParams": {},
+                                "authType": "NONE",
+                                "body_type": "json",
+                                "body": {
+                                  "data": {
+                                    "collectionName": "work_order",
+                                    "recordId": "{{ prepare_context.recordId }}"
+                                  }
+                                },
+                                "failsafe": false,
+                                "timeout": 120
+                              },
+                              "propertySettings": {},
+                              "sampleData": {},
+                              "errorHandlingOptions": {
+                                "continueOnFailure": {
+                                  "value": false
+                                },
+                                "retryOnFailure": {
+                                  "value": false
+                                }
+                              }
+                            },
+                            "nextAction": {
+                              "name": "respond_ok",
+                              "type": "PIECE",
+                              "valid": true,
+                              "displayName": "Return merged PDF",
+                              "skip": false,
+                              "settings": {
+                                "pieceName": "@activepieces/piece-webhook",
+                                "pieceVersion": "~0.1.43",
+                                "pieceType": "OFFICIAL",
+                                "packageType": "REGISTRY",
+                                "actionName": "return_response",
+                                "input": {
+                                  "fields": {
+                                    "status": 200,
+                                    "headers": {},
+                                    "body": {
+                                      "Success": true,
+                                      "Message": "{{ plan_reports.message }}",
+                                      "FileName": "{{ merge_pdfs.body.FileName }}",
+                                      "Data": "{{ merge_pdfs.body.Data }}"
+                                    }
+                                  },
+                                  "respond": "stop",
+                                  "responseType": "json"
+                                },
+                                "propertySettings": {},
+                                "sampleData": {},
+                                "errorHandlingOptions": {
+                                  "continueOnFailure": {
+                                    "value": false
+                                  },
+                                  "retryOnFailure": {
+                                    "value": false
+                                  }
+                                }
+                              },
+                              "nextAction": null
+                            }
+                          }
+                        },
+                        {
+                          "name": "respond_fail",
+                          "type": "PIECE",
+                          "valid": true,
+                          "displayName": "Return failure",
+                          "skip": false,
+                          "settings": {
+                            "pieceName": "@activepieces/piece-webhook",
+                            "pieceVersion": "~0.1.43",
+                            "pieceType": "OFFICIAL",
+                            "packageType": "REGISTRY",
+                            "actionName": "return_response",
+                            "input": {
+                              "fields": {
+                                "status": 200,
+                                "headers": {},
+                                "body": {
+                                  "Success": false,
+                                  "Message": "{{ plan_reports.message }}"
+                                }
+                              },
+                              "respond": "stop",
+                              "responseType": "json"
+                            },
+                            "propertySettings": {},
+                            "sampleData": {},
+                            "errorHandlingOptions": {
+                              "continueOnFailure": {
+                                "value": false
+                              },
+                              "retryOnFailure": {
+                                "value": false
+                              }
+                            }
+                          },
+                          "nextAction": null
+                        }
+                      ],
+                      "nextAction": null
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

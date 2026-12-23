@@ -12,6 +12,7 @@ import {
   normalizeSensitivityNotes,
   normalizeSensitivityResults,
   normalizeSensitivityValue,
+  sortPharmacyNames,
   type SensitivityLists,
   type SensitivityNoteRow,
   type SensitivityRow,
@@ -76,7 +77,7 @@ const effectiveLists = computed((): SensitivityLists => {
   }
   return {
     patogen: Array.from(patogen),
-    pharmacy: Array.from(pharmacy),
+    pharmacy: sortPharmacyNames(Array.from(pharmacy)),
     resistance: Array.from(resistance),
   }
 })

@@ -53,6 +53,9 @@ Auth: same as other BFF GraphQL mutations — `Authorization: Bearer` (user JWT 
 | `renderOutput` | `Boolean` | no | Default `true` — build file + upload as `output_file` |
 | `valuesOverride` | `JSON` | no | Merge/override mapped field values before save |
 | `upsertMode` | `String` | no | `always_create` (default) \| `update_latest_draft` |
+| `relatedInclude` | `JSON` | no | Keep only these related child ids, keyed by child collection (`{ "work_order_item": ["…"], "work_order_item_param": ["…"] }`) |
+| `attachToParent` | `Boolean` | no | Default `true` — link the rendered file to the source record |
+| `outputFileName` | `String` | no | Optional filename for the rendered file |
 
 Naming matches automation / flow payloads (`collection` → `collectionName`, `recordId`). Internally `doc_value` still stores `parent_collection` / `parent_id`.
 
@@ -104,6 +107,19 @@ X-CRM-Automation: n8n
 Response JSON matches `GenerateDocumentResult`.  
 With defaults (`persist` + `renderOutput`), the response includes `docValueId`, `values`, `outputFileId`, and `downloadUrl` (`/assets/:id`, Bearer auth).
 
+## Merge attached PDFs
+
+`POST /api/v1/documents/merge-record-pdfs` concatenates every PDF currently attached to a record and returns the sync flow file contract:
+
+```json
+{
+  "collectionName": "work_order",
+  "recordId": "{{recordId}}"
+}
+```
+
+Response: `{ Success, Message, FileName, Data }` where `Data` is the merged PDF as base64. Used by External Flow `test_results` after missing group reports are generated and attached.
+
 ## n8n sketch (Opportunity doc)
 
 1. Webhook receives automation payload (`collection`, `recordId`, `record`).
@@ -139,13 +155,16 @@ POST {{$env.BFF_URL}}/api/v1/documents/generate
 ### Phase 1 — populate + persist `doc_value` (done)
 - Load template (+ latest snapshot id when present)
 - Assert source-record read/update + **owner RLS** via `findOneRecord({ me })`
-- Flatten record fields + simple `field_mapping` path overlays + `valuesOverride`
+- Load nested reverse-M2O children (2 levels), apply M2O display templates, and run DocEngine `applyFieldMapping` when the template has a mapping
+- Optional `relatedInclude` keeps only the listed child rows (and their nested children)
+- Flatten record fields + simple `field_mapping` path overlays + `valuesOverride` when no mapping can be applied
 - Create/update `doc_value` (system write after ACL) with `values`, `template_snapshot`, parent link
 - Return `docValueId` + `values`
 
 ### Phase 2 — render + upload (done)
 - Render HTML or PDF from `template.body` + mapped/`valuesOverride` via `@docengine/pdf-renderer`
 - Upload via existing files pipeline (`uploadFileBuffer`)
+- Link the file to the source record unless `attachToParent=false`
 - Set `doc_value.output_file` when persisting
 - Return `outputFileId` + `downloadUrl` (`/assets/:id`)
 - Uses `@docengine/pdf-renderer` from npm (`@docengine/*@0.0.107`, or `npm run docengine:use-local` against sibling `../docEngine`). **Default CoreEngine CI** (BFF job after `npm ci`): `crm-bff` `npm run test:docengine-render` with `DOCENGINE_REAL_RENDER=1` — asserts a non-stub `%PDF-` buffer from the lockfile pin. DocEngine’s own package CI may still run additional renderer tests. `ci/stubs/` only when `DOCENGINE_ALLOW_STUBS=true` / `workflow_dispatch` — that mode **skips** the real-PDF smoke; a missing pin fails the default job.

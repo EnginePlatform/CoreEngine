@@ -52,6 +52,51 @@ export function formatAutoNumber(
   })
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Reverse {@link formatAutoNumber} when `value` matches `displayFormat`.
+ * Date / `{LOC}` tokens are wildcards; the sequence token is captured.
+ */
+export function inferSequenceFromAutoNumber(
+  displayFormat: string,
+  value: string,
+): number | null {
+  const format = String(displayFormat || '{0}').trim() || '{0}'
+  const raw = String(value ?? '').trim()
+  if (!raw) return null
+
+  let pattern = '^'
+  let cursor = 0
+  let captured = false
+  const tokenRe = /\{(0+|YYYY|YY|MM|DD|LOC)\}/gi
+  let match: RegExpExecArray | null
+  while ((match = tokenRe.exec(format))) {
+    pattern += escapeRegex(format.slice(cursor, match.index))
+    const token = match[1] ?? ''
+    if (/^0+$/.test(token)) {
+      if (captured) return null
+      pattern += '(\\d+)'
+      captured = true
+    } else if (token.toUpperCase() === 'LOC') {
+      pattern += '.*?'
+    } else {
+      pattern += '\\d+'
+    }
+    cursor = match.index + match[0].length
+  }
+  pattern += `${escapeRegex(format.slice(cursor))}$`
+  if (!captured) return null
+
+  const parsed = new RegExp(pattern, 'i').exec(raw)
+  if (!parsed?.[1]) return null
+  const sequence = Number(parsed[1])
+  if (!Number.isFinite(sequence) || sequence < 0) return null
+  return Math.trunc(sequence)
+}
+
 export function readAutoNumberOptions(options: Record<string, unknown>): {
   enabled: boolean
   displayFormat: string

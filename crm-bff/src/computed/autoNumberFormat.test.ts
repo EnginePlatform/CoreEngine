@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { formatAutoNumber } from './autoNumberFormat.js'
+import {
+  formatAutoNumber,
+  inferSequenceFromAutoNumber,
+} from './autoNumberFormat.js'
 
 describe('formatAutoNumber', () => {
   const fixed = new Date('2026-03-15T12:00:00Z')
@@ -29,5 +32,24 @@ describe('formatAutoNumber', () => {
     expect(
       formatAutoNumber('{LOC}-{0000}', 1, fixed, { locationCode: '  ' }),
     ).toBe('-0001')
+  })
+})
+
+describe('inferSequenceFromAutoNumber', () => {
+  it('reads padded numeric names', () => {
+    expect(inferSequenceFromAutoNumber('{0000}', '0160')).toBe(160)
+    expect(inferSequenceFromAutoNumber('{0}', '42')).toBe(42)
+  })
+
+  it('reads sequences with location and date tokens', () => {
+    expect(inferSequenceFromAutoNumber('{LOC}-{00000}', 'ML-00007')).toBe(7)
+    expect(inferSequenceFromAutoNumber('{YYYY}{MM}{DD}-{000}', '20260315-003')).toBe(
+      3,
+    )
+  })
+
+  it('returns null when the value does not match the format', () => {
+    expect(inferSequenceFromAutoNumber('{0000}', 'CC-GLU')).toBeNull()
+    expect(inferSequenceFromAutoNumber('{0000}', '')).toBeNull()
   })
 })

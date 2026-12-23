@@ -262,10 +262,19 @@ function tSensitivityNoteCount(count: number): string {
   return count === 1 ? '1 note' : `${count} notes`
 }
 
+/** Case-insensitive pharmacy name order for result tables and edit rows. */
+export function comparePharmacyNames(left: string, right: string): number {
+  return left.localeCompare(right, undefined, { sensitivity: 'base', numeric: true })
+}
+
+export function sortPharmacyNames(names: readonly string[]): string[] {
+  return [...names].sort(comparePharmacyNames)
+}
+
 export interface SensitivityCrossTable {
   /** Column headers = pathogens (first-seen order). */
   pathogens: string[]
-  /** Row headers = pharmacies (first-seen order). */
+  /** Row headers = pharmacies (sorted by name). */
   pharmacies: string[]
   /** cellMap[pharmacy][patogen] = resistance */
   cellMap: Record<string, Record<string, string>>
@@ -273,7 +282,7 @@ export interface SensitivityCrossTable {
   notesByPatogen: Record<string, string>
 }
 
-/** Pivot results: columns = pathogen, rows = pharmacy, cell = resistance (last wins). */
+/** Pivot results: columns = pathogen, rows = pharmacy (A–Z), cell = resistance (last wins). */
 export function buildSensitivityCrossTable(value: unknown): SensitivityCrossTable {
   const payload = normalizeSensitivityValue(value)
   const pathogens: string[] = []
@@ -300,7 +309,7 @@ export function buildSensitivityCrossTable(value: unknown): SensitivityCrossTabl
     notesByPatogen[note.patogen] = note.note
   }
 
-  return { pathogens, pharmacies, cellMap, notesByPatogen }
+  return { pathogens, pharmacies: sortPharmacyNames(pharmacies), cellMap, notesByPatogen }
 }
 
 function readEmbeddedRelated(

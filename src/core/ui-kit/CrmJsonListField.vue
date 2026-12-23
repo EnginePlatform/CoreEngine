@@ -6,7 +6,8 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { VueDraggableNext } from 'vue-draggable-next'
 import {
   createEmptyJsonListRow,
   normalizeJsonListValue,
@@ -14,6 +15,11 @@ import {
   type JsonListRow,
 } from '@/core/jsonField'
 import { useTranslation } from '@/core/translation'
+
+interface EditableJsonListRow {
+  key: string
+  values: JsonListRow
+}
 
 const props = withDefaults(
   defineProps<{
@@ -42,15 +48,58 @@ const columns = computed(() =>
   (props.columns ?? []).filter((col) => Boolean(col?.name?.trim())),
 )
 
-const rows = computed(() =>
-  normalizeJsonListValue(props.modelValue, columns.value),
-)
-
 const locked = computed(() => props.disabled || props.readonly)
+
+/** Writable copy — computed lists break vue-draggable-next Sortable clone. */
+const localRows = ref<EditableJsonListRow[]>([])
+let nextRowKey = 1
+let lastColumnsSignature = ''
+
+function columnsSignature(cols: JsonListColumn[]): string {
+  return cols.map((col) => `${col.name}:${col.type}`).join('|')
+}
+
+function valuesSignature(rows: JsonListRow[]): string {
+  return JSON.stringify(rows)
+}
+
+function localValues(): JsonListRow[] {
+  return localRows.value.map((row) => ({ ...row.values }))
+}
+
+function createEditableRow(values: JsonListRow): EditableJsonListRow {
+  nextRowKey += 1
+  return { key: `json-list-row-${nextRowKey}`, values: { ...values } }
+}
+
+function syncLocalRows(): void {
+  const nextValues = normalizeJsonListValue(props.modelValue, columns.value)
+  const nextColumnsSignature = columnsSignature(columns.value)
+  if (
+    nextColumnsSignature === lastColumnsSignature &&
+    valuesSignature(nextValues) === valuesSignature(localValues())
+  ) {
+    return
+  }
+  lastColumnsSignature = nextColumnsSignature
+  localRows.value = nextValues.map((values) => createEditableRow(values))
+}
+
+watch(
+  [() => props.modelValue, columns],
+  () => {
+    syncLocalRows()
+  },
+  { immediate: true, deep: true },
+)
 
 function emitRows(next: JsonListRow[]): void {
   if (locked.value) return
   emit('update:modelValue', normalizeJsonListValue(next, columns.value))
+}
+
+function emitLocalRows(): void {
+  emitRows(localValues())
 }
 
 function updateCell(
@@ -59,20 +108,26 @@ function updateCell(
   value: unknown,
 ): void {
   if (locked.value) return
-  const next = rows.value.map((row, i) =>
-    i === rowIndex ? { ...row, [columnName]: value } : { ...row },
-  )
-  emitRows(next)
+  const row = localRows.value[rowIndex]
+  if (!row) return
+  row.values = { ...row.values, [columnName]: value }
+  emitLocalRows()
 }
 
 function addRow(): void {
   if (locked.value || columns.value.length === 0) return
-  emitRows([...rows.value, createEmptyJsonListRow(columns.value)])
+  localRows.value.push(createEditableRow(createEmptyJsonListRow(columns.value)))
+  emitLocalRows()
 }
 
 function removeRow(index: number): void {
   if (locked.value) return
-  emitRows(rows.value.filter((_, i) => i !== index))
+  localRows.value.splice(index, 1)
+  emitLocalRows()
+}
+
+function onReorderEnd(): void {
+  emitLocalRows()
 }
 </script>
 
@@ -96,6 +151,10 @@ function removeRow(index: number): void {
           <thead>
             <tr>
               <th
+                v-if="!locked"
+                class="w-10"
+              />
+              <th
                 v-for="col in columns"
                 :key="col.name"
                 class="text-left text-[0.8rem] text-surface-600 font-medium pb-1 pr-2"
@@ -105,11 +164,35 @@ function removeRow(index: number): void {
               <th class="w-10" />
             </tr>
           </thead>
-          <tbody>
+          <VueDraggableNext
+            :list="localRows"
+            tag="tbody"
+            handle=".crm-json-list-field__drag"
+            :disabled="locked"
+            :animation="150"
+            ghost-class="opacity-[0.45]"
+            @end="onReorderEnd"
+          >
             <tr
-              v-for="(row, rowIndex) in rows"
-              :key="rowIndex"
+              v-for="(row, rowIndex) in localRows"
+              :key="row.key"
             >
+              <td
+                v-if="!locked"
+                class="pb-2 align-middle w-10"
+              >
+                <button
+                  type="button"
+                  class="crm-json-list-field__drag cursor-grab border-0 bg-transparent text-muted-color px-1"
+                  :aria-label="t('jsonField.dragRow', 'Drag to reorder')"
+                  :title="t('jsonField.dragRow', 'Drag to reorder')"
+                >
+                  <i
+                    class="pi pi-bars"
+                    aria-hidden="true"
+                  />
+                </button>
+              </td>
               <td
                 v-for="col in columns"
                 :key="col.name"
@@ -118,8 +201,8 @@ function removeRow(index: number): void {
                 <InputNumber
                   v-if="col.type === 'number'"
                   :model-value="
-                    typeof row[col.name] === 'number'
-                      ? (row[col.name] as number)
+                    typeof row.values[col.name] === 'number'
+                      ? (row.values[col.name] as number)
                       : null
                   "
                   fluid
@@ -133,7 +216,7 @@ function removeRow(index: number): void {
                 />
                 <Checkbox
                   v-else-if="col.type === 'boolean'"
-                  :model-value="Boolean(row[col.name])"
+                  :model-value="Boolean(row.values[col.name])"
                   binary
                   :disabled="locked"
                   :input-id="
@@ -146,7 +229,7 @@ function removeRow(index: number): void {
                 <InputText
                   v-else
                   :model-value="
-                    row[col.name] == null ? '' : String(row[col.name])
+                    row.values[col.name] == null ? '' : String(row.values[col.name])
                   "
                   fluid
                   :disabled="locked"
@@ -172,7 +255,7 @@ function removeRow(index: number): void {
                 />
               </td>
             </tr>
-          </tbody>
+          </VueDraggableNext>
         </table>
       </div>
 

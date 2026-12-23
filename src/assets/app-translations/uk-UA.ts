@@ -2445,6 +2445,7 @@ const messages = {
   jsonField: {
     addRow: 'Додати рядок',
     removeRow: 'Видалити рядок',
+    dragRow: 'Перетягніть для зміни порядку',
     noColumns: 'Для цього JSON-списку не налаштовано колонки.',
     invalidJson: 'Невалідний JSON',
   },

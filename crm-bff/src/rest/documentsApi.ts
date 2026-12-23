@@ -13,6 +13,7 @@ import {
   generateDocument,
   type GenerateDocumentInput,
 } from '../documents/generateDocument.js'
+import { mergeRecordPdfs } from '../documents/mergeRecordPdfs.js'
 
 function authHeaderFromRequest(request: FastifyRequest): string | null {
   return typeof request.headers.authorization === 'string'
@@ -62,6 +63,14 @@ export async function registerDocumentsRestApi(
           ? (body.valuesOverride as Record<string, unknown>)
           : null,
       upsertMode: body.upsertMode == null ? null : String(body.upsertMode),
+      relatedInclude:
+        body.relatedInclude == null
+          ? null
+          : (body.relatedInclude as Record<string, unknown> | string),
+      attachToParent:
+        body.attachToParent == null ? null : Boolean(body.attachToParent),
+      outputFileName:
+        body.outputFileName == null ? null : String(body.outputFileName),
     }
 
     try {
@@ -91,6 +100,58 @@ export async function registerDocumentsRestApi(
         return reply.status(403).send({ error: message })
       }
       request.log.error({ err: error }, 'REST generateDocument failed')
+      return reply.status(502).send({ error: message })
+    }
+  })
+
+  app.post('/api/v1/documents/merge-record-pdfs', async (request, reply) => {
+    let me: MeUser
+    try {
+      me = await requireAuthenticatedUser({
+        authorization: authHeaderFromRequest(request),
+        rolePreview: readRolePreviewHeader(
+          request.headers as Record<string, unknown>,
+        ),
+      })
+    } catch {
+      return reply
+        .status(401)
+        .send({ error: 'Authorization Bearer token required' })
+    }
+
+    const body = asObject(request.body)
+    try {
+      const result = await mergeRecordPdfs(me, {
+        collectionName: String(body.collectionName ?? '').trim(),
+        recordId: String(body.recordId ?? '').trim(),
+      })
+      return reply.send({
+        Success: true,
+        Message: `Merged ${result.fileCount} PDF file(s).`,
+        FileName: result.filename,
+        Data: result.dataBase64,
+        fileCount: result.fileCount,
+      })
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'PDF merge failed'
+      if (/required/i.test(message)) {
+        return reply.status(400).send({ error: message })
+      }
+      if (/not found/i.test(message)) {
+        return reply.status(404).send({ error: message })
+      }
+      if (/permission denied|authentication|unauthorized/i.test(message)) {
+        return reply.status(403).send({ error: message })
+      }
+      if (/no pdf/i.test(message)) {
+        return reply.status(404).send({
+          Success: false,
+          Message: message,
+          error: message,
+        })
+      }
+      request.log.error({ err: error }, 'REST mergeRecordPdfs failed')
       return reply.status(502).send({ error: message })
     }
   })

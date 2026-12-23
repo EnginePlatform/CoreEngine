@@ -2536,6 +2536,7 @@ const messages = {
   jsonField: {
     addRow: 'Add row',
     removeRow: 'Remove row',
+    dragRow: 'Drag to reorder',
     noColumns: 'No columns configured for this JSON List field.',
     invalidJson: 'Invalid JSON',
   },

@@ -68,6 +68,25 @@ describe('presentExternalFlowResponse', () => {
     expect(run.opened()?.name).toBe('note.txt')
   })
 
+  it('previews one merged PDF when the work order report flow returns Data', async () => {
+    const run = harness()
+    const outcome = await run.present(
+      {
+        sync: true,
+        Success: true,
+        Message: 'All report PDFs are already attached.',
+        FileName: 'work_order-wo-1-reports.pdf',
+        Data: 'JVBERi0xLjQK',
+      },
+      { previewFile: true },
+    )
+    expect(outcome).toBe('success')
+    expect(run.toasts).toEqual([])
+    expect(run.opened()?.name).toBe('work_order-wo-1-reports.pdf')
+    expect(run.opened()?.type).toBe('application/pdf')
+    expect(run.refreshed()).toBe(true)
+  })
+
   it('opens the file without a toast when the sync response is shown', async () => {
     const run = harness()
     const outcome = await run.present(

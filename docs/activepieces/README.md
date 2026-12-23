@@ -88,7 +88,7 @@ npm run registry:seed-n8n-automation-user   # Integration user for BFF login pie
 npm run registry:seed-activepieces-flows    # or --sign-up on a fresh instance; --dry-run; --only=sync_promo_prices
 ```
 
-Imports `docs/activepieces/*.flow.json`, publishes them, and upserts Setup → External Flows (`sync_promo_prices`, `dispatch_outbound_message`, `generate_worklist_items`, `snapshot_parameter_reference`) with `target=activepieces` + `flowId`. Also upserts Activepieces **project variables** (encrypted): `CRM_N8N_EMAIL`, `CRM_N8N_PASSWORD`, `BFF_URL`, `ACTIVEPIECES_WEBHOOK_SECRET` — flows use `{{variables['…']}}` (no secrets baked into steps). Idempotent via `externalId=ce-{connectionKey}`. Does not need the Developers → API Keys screen.
+Imports `docs/activepieces/*.flow.json`, publishes them, and upserts Setup → External Flows (`sync_promo_prices`, `dispatch_outbound_message`, `generate_worklist_items`, `snapshot_parameter_reference`, `fill_param_work_order`, `test_results`) with `target=activepieces` + `flowId`. Also upserts Activepieces **project variables** (encrypted): `CRM_N8N_EMAIL`, `CRM_N8N_PASSWORD`, `BFF_URL`, `ACTIVEPIECES_WEBHOOK_SECRET` — flows use `{{variables['…']}}` (no secrets baked into steps). Idempotent via `externalId=ce-{connectionKey}`. Does not need the Developers → API Keys screen.
 
 ## Setup → External Flows (manual)
 
@@ -131,7 +131,7 @@ Worklist create no longer uses a BFF hook. Setup → Object Manager → **Workli
 
 1. `npm run registry:seed-activepieces-flows -- --only=generate_worklist_items`
 2. Keep the Worklist automation enabled. The flow is fire-and-forget (`sync=false`); refresh the Worklist page after create.
-3. The flow logs in as the Integration user, lists Equipment Test / Work order item / Worklist Item / Test status / Reference / Reference version rows, POSTs `worklist_item` records only for Work order items whose Test Status is **Specimen is drawn**, PATCHes those Work order items to **Processing**, then POSTs `work_order_item_param` rows with live `reference` and frozen `reference_version`. Matching uses Equipment set + Parameter + Work order item Option and prefers `is_active`. Existing Worklist Item + Parameter params are skipped; leftover params with an empty Worklist are patched onto the new item. Writes go only through the BFF.
+3. The flow logs in as the Integration user, lists Equipment Test / Work order item / Worklist Item / Test status / Reference / Reference version rows, POSTs `worklist_item` records only for Work order items whose Test Status is **Specimen is drawn**, PATCHes those Work order items to **Processing**, then POSTs `work_order_item_param` rows with `work_order_id`, live `reference`, and frozen `reference_version`. Matching uses Equipment set + Parameter + Work order item Option and prefers `is_active`. Existing Worklist Item + Parameter params are skipped; leftover params with an empty Worklist are patched onto the new item, including `work_order_id`. Writes go only through the BFF.
 
 Importable template: [`generate-worklist-items.flow.json`](./generate-worklist-items.flow.json).
 
@@ -144,6 +144,29 @@ Reference create/update no longer relies on Activity history for result ranges. 
 3. The flow logs in as the Integration user, reads the live Reference, lists versions for that `source_reference`, and POSTs a new `test_parameter_reference_version` only when a clinical field differs from the latest snapshot. Writes go only through the BFF.
 
 Importable template: [`snapshot-parameter-reference.flow.json`](./snapshot-parameter-reference.flow.json).
+
+## Fill Work Order on item param (record automation)
+
+Work order item param create no longer uses a Setup set-fields rule for `work_order_id`. Setup → Object Manager → **Work order item param** → Automations → **Fill Work Order from Item** (On create and On update, `work_order_id` is empty) calls External Flow **`fill_param_work_order`**.
+
+1. `npm run registry:seed-activepieces-flows -- --only=fill_param_work_order`
+2. Keep the param automation enabled. The flow is fire-and-forget (`sync=false`).
+3. The flow logs in as the Integration user, reads the param, and when `work_order_id` is empty copies `item.work_order_id` from the related Work order item. Writes go only through the BFF.
+
+Importable template: [`fill-param-work-order.flow.json`](./fill-param-work-order.flow.json).
+
+## Generate Work Order test results (record action)
+
+Work Order **Generate report** calls External Flow **`test_results`**.
+
+1. `npm run registry:seed-activepieces-flows -- --only=test_results`
+2. On the Work Order layout action, set External Flow `test_results`, enable **Wait for response (/sync)**, **Preview response file**, and leave **Save response file** off (each group PDF is already attached).
+3. Point each printable Test **Report** at a DocEngine template whose collection is `work_order`.
+4. The flow keeps Work Order items whose Test Status is **Verified**, skips tests with no Report template, and groups the rest by template. For each group it lists `work_order_item_param` rows for that Work Order and passes `relatedInclude` with the group's item ids and param ids. Activepieces reads the template name from a short unbound generate, saves `{template name} {Work Order name}.pdf` with the template name as the file title, skips groups whose PDF is already attached, then returns one merged PDF of every PDF attached to the Work Order. Bacterial Culture uses template **Bac test result**, whose Pivot Table reads `result_json.results`.
+
+If nothing can be generated, the flow returns `Success: false` and the UI toasts the message.
+
+Importable template: [`generate-test-results.flow.json`](./generate-test-results.flow.json).
 
 ## Hardening
 

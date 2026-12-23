@@ -1,10 +1,16 @@
 import { query } from '../db/pool.js'
 import {
+  quoteIdent,
+  quoteLiteral,
+  resolveRecordRelation,
+} from '../schema/crmStorage.js'
+import {
   entityHasLocationField,
   entityIsLocationScoped,
 } from '../services/rowLevelSecurity.js'
 import {
   formatAutoNumber,
+  inferSequenceFromAutoNumber,
   readAutoNumberOptions,
 } from './autoNumberFormat.js'
 import {
@@ -71,6 +77,140 @@ export async function ensureAutoNumberCounter(
   )
 }
 
+/**
+ * Shared objects use the global (`location_id` NULL) counter, but earlier
+ * creates may have advanced per-location counters. Unique `name` is global
+ * when Share between locations is on, so the global sequence must sit at
+ * the high-water mark of every bucket.
+ */
+async function raiseGlobalCounterFromSiblingBuckets(
+  fieldId: string,
+): Promise<void> {
+  await query(
+    `UPDATE public.field_auto_number_counters
+     SET next_value = GREATEST(
+           next_value,
+           COALESCE((
+             SELECT MAX(c.next_value)
+             FROM public.field_auto_number_counters c
+             WHERE c.field_id = $1::uuid
+           ), next_value)
+         ),
+         updated_at = now()
+     WHERE field_id = $1::uuid
+       AND location_id IS NULL`,
+    [fieldId],
+  )
+}
+
+async function raiseCounterToAtLeast(
+  fieldId: string,
+  nextValue: number,
+  locationId?: string | null,
+): Promise<void> {
+  const loc = normalizeCounterLocationId(locationId)
+  const minNext = Math.max(0, Math.trunc(nextValue))
+  await query(
+    `INSERT INTO public.field_auto_number_counters (field_id, location_id, next_value)
+     VALUES ($1::uuid, $2::uuid, $3)
+     ON CONFLICT (field_id, location_id) DO UPDATE SET
+       next_value = GREATEST(
+         public.field_auto_number_counters.next_value,
+         EXCLUDED.next_value
+       ),
+       updated_at = now()`,
+    [fieldId, loc, minNext],
+  )
+}
+
+function autoNumberValueSql(
+  fieldApiName: string,
+  promoted: boolean,
+  storage: 'typed' | 'jsonb',
+): string {
+  if (storage === 'typed' && promoted) {
+    return `${quoteIdent(fieldApiName)}::text`
+  }
+  if (storage === 'jsonb' && fieldApiName === 'name') {
+    return `COALESCE(name, data->>'name')`
+  }
+  return `data->>${quoteLiteral(fieldApiName)}`
+}
+
+async function loadExistingAutoNumberValues(
+  entityApiName: string,
+  fieldApiName: string,
+  locationId: string | null,
+): Promise<string[]> {
+  const relation = await resolveRecordRelation(entityApiName)
+  const promoted = relation.promoted.some((field) => field.apiName === fieldApiName)
+  const valueSql = autoNumberValueSql(fieldApiName, promoted, relation.storage)
+  const where: string[] = [
+    `${valueSql} IS NOT NULL`,
+    `btrim(${valueSql}) <> ''`,
+  ]
+  const params: unknown[] = []
+  if (relation.needsEntityFilter) {
+    params.push(entityApiName)
+    where.push(`entity_api_name = $${params.length}`)
+  }
+  if (relation.hasDeleted) where.push('is_deleted IS NOT TRUE')
+  if (relation.hasArchived) where.push('is_archived IS NOT TRUE')
+  if (locationId && (await entityHasLocationField(entityApiName))) {
+    params.push(locationId)
+    where.push(`location_id = $${params.length}::uuid`)
+  }
+  const rows = await query<{ value: string | null }>(
+    `SELECT ${valueSql} AS value
+     FROM ${relation.relationSql}
+     WHERE ${where.join(' AND ')}`,
+    params,
+  )
+  return rows
+    .map((row) => String(row.value ?? '').trim())
+    .filter(Boolean)
+}
+
+/**
+ * After restore / Share-flag changes, counters can lag behind stored names.
+ * Jump the active bucket to max(parsed sequence) + 1 so the next create
+ * does not collide with `uq_*_field_name`.
+ */
+export async function resyncAutoNumberCountersFromRecords(
+  entityApiName: string,
+  options?: { locationId?: string | null },
+): Promise<void> {
+  const fields = await loadAutoNumberFields(entityApiName)
+  if (!fields.length) return
+
+  const locationScoped = await entityIsLocationScoped(entityApiName)
+  const stampedLocationId = normalizeCounterLocationId(options?.locationId)
+  const counterLocationId = locationScoped ? stampedLocationId : null
+  const scanLocationId = locationScoped ? stampedLocationId : null
+
+  for (const field of fields) {
+    const values = await loadExistingAutoNumberValues(
+      entityApiName,
+      field.apiName,
+      scanLocationId,
+    )
+    let maxSequence = field.startingNumber - 1
+    for (const value of values) {
+      const inferred = inferSequenceFromAutoNumber(field.displayFormat, value)
+      if (inferred == null) continue
+      if (inferred > maxSequence) maxSequence = inferred
+    }
+    await raiseCounterToAtLeast(
+      field.fieldId,
+      maxSequence + 1,
+      counterLocationId,
+    )
+    if (!locationScoped) {
+      await raiseGlobalCounterFromSiblingBuckets(field.fieldId)
+    }
+  }
+}
+
 async function allocateNextNumber(
   fieldId: string,
   startingNumber: number,
@@ -78,6 +218,9 @@ async function allocateNextNumber(
 ): Promise<number> {
   const loc = normalizeCounterLocationId(locationId)
   await ensureAutoNumberCounter(fieldId, startingNumber, loc)
+  if (!loc) {
+    await raiseGlobalCounterFromSiblingBuckets(fieldId)
+  }
   const rows = await query<{ allocated: string }>(
     `UPDATE public.field_auto_number_counters
      SET next_value = next_value + 1,

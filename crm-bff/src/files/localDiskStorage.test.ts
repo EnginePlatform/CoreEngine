@@ -29,6 +29,30 @@ describe('local file storage', () => {
     })
     expect(isStorageUnreachable(error)).toBe(true)
     expect(isStorageUnreachable(new Error('Storage upload failed (401): denied'))).toBe(false)
+    expect(
+      isStorageUnreachable(
+        new Error(
+          'Create storage bucket failed (503): upstream connect error or disconnect/reset before headers',
+        ),
+      ),
+    ).toBe(true)
+  })
+
+  it('writes the file locally when the storage gateway returns 503', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'ce-files-'))
+    process.env.FILES_LOCAL_DIR = dir
+    process.env.SUPABASE_URL = 'http://127.0.0.1:8000'
+    process.env.SERVICE_ROLE_KEY = 'test-key'
+    vi.stubGlobal('fetch', async () => new Response('upstream connect error', { status: 503 }))
+
+    const stored = await storageUpload({
+      path: 'abc/report.pdf',
+      buffer: Buffer.from('%PDF'),
+      mimeType: 'application/pdf',
+    })
+
+    expect(stored.location).toBe('local')
+    expect((await localDiskRead('abc/report.pdf'))?.toString()).toBe('%PDF')
   })
 
   it('writes the file locally when Supabase Storage refuses the connection', async () => {

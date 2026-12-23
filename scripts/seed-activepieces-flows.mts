@@ -11,6 +11,8 @@
  *   npm run registry:seed-activepieces-flows -- --only=sync_promo_prices
  *   npm run registry:seed-activepieces-flows -- --only=generate_worklist_items
  *   npm run registry:seed-activepieces-flows -- --only=snapshot_parameter_reference
+ *   npm run registry:seed-activepieces-flows -- --only=fill_param_work_order
+ *   npm run registry:seed-activepieces-flows -- --only=test_results
  *
  * Env:
  *   AP_EMAIL / AP_PASSWORD (or ACTIVEPIECES_EMAIL / ACTIVEPIECES_PASSWORD)
@@ -90,6 +92,20 @@ const SEED_FLOWS: SeedFlow[] = [
     sync: false,
     description:
       'On Test parameter reference create/update: publish an immutable reference version. Seeded by registry:seed-activepieces-flows.',
+  },
+  {
+    connectionKey: 'fill_param_work_order',
+    file: 'fill-param-work-order.flow.json',
+    sync: false,
+    description:
+      'On Work order item param create/update: copy work_order_id from the related item. Seeded by registry:seed-activepieces-flows.',
+  },
+  {
+    connectionKey: 'test_results',
+    file: 'generate-test-results.flow.json',
+    sync: true,
+    description:
+      'Work Order Generate report: attach missing Verified-test PDFs and return one merged preview. Seeded by registry:seed-activepieces-flows.',
   },
 ]
 

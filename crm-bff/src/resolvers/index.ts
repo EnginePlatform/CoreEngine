@@ -2885,6 +2885,9 @@ export const resolvers = {
           renderOutput?: boolean | null
           valuesOverride?: Record<string, unknown> | null
           upsertMode?: string | null
+          relatedInclude?: Record<string, unknown> | null
+          attachToParent?: boolean | null
+          outputFileName?: string | null
         }
       },
       ctx: GraphQlAuthContext,

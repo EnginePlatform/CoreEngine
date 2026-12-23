@@ -109,8 +109,13 @@ function collectErrorText(error: unknown, seen = new Set<unknown>()): string {
 
 /** True when the storage HTTP API cannot be reached (nothing is listening). */
 export function isStorageUnreachable(error: unknown): boolean {
-  return /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH/i.test(
-    collectErrorText(error),
+  const text = collectErrorText(error)
+  if (/fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH/i.test(text)) {
+    return true
+  }
+  // Envoy/Kong can answer while the storage container is down (502/503/504).
+  return /(?:Create storage bucket failed|Storage upload failed|Storage download failed) \((?:502|503|504)\)/i.test(
+    text,
   )
 }
 

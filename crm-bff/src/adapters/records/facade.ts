@@ -54,6 +54,7 @@ import { assertListOffsetAllowed } from '../../rest/listQueryPolicy.js'
 import {
   applyAutoNumbersOnCreate,
   loadAutoNumberFields,
+  resyncAutoNumberCountersFromRecords,
   stripAutoNumberWrites,
 } from '../../computed/applyAutoNumber.js'
 import { applyFieldDefaultsOnCreate } from '../../computed/applyFieldDefaults.js'
@@ -1383,6 +1384,11 @@ export async function createRecord(
         !isAutoNumberNameUniqueViolation(err)
       ) {
         throw err
+      }
+      if (attempt === 0) {
+        await resyncAutoNumberCountersFromRecords(apiName, {
+          locationId: stampRegionId,
+        })
       }
       console.warn(
         `[createRecord] ${apiName}: auto-number name collision (attempt ${attempt + 1}/${maxAttempts}), retrying`,

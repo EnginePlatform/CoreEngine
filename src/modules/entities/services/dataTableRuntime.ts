@@ -30,7 +30,7 @@ import type {
   RelationDefinition,
 } from '@/interfaces'
 import { keysEqual } from '@/core/relationHelpers'
-import { translateCollection, translateField } from '@/core/translation'
+import { resolveLayoutFieldLabel, translateCollection, translateField } from '@/core/translation'
 import { resolveRecordKey } from '@/core/utils/object'
 import { findRelationForField, normalizeSpecial } from '../utils/fieldMapper'
 import {
@@ -818,7 +818,7 @@ export async function resolveDataTableColumns(
 
     columns.push({
       field: resolved.path,
-      header: await translatedFieldLabel(
+      header: await resolveLayoutFieldLabel(
         labelDefinition,
         column.header ||
           (headerSource === 'note'

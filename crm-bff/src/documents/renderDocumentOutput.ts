@@ -14,6 +14,8 @@ export type RenderDocumentOutputFormat = 'pdf' | 'html'
 export interface RenderDocumentOutputInput {
   templateBody: unknown
   values: Record<string, unknown>
+  /** Full DocEngine FieldsExport (sections/tables). Falls back to flat values. */
+  fieldsExport?: Record<string, unknown> | null
   outputFormat: RenderDocumentOutputFormat
   title?: string | null
 }
@@ -65,7 +67,10 @@ export async function renderDocumentOutput(
 ): Promise<RenderDocumentOutputResult> {
   return withRenderSlot(async () => {
     const template = normalizeTemplateExport(input.templateBody)
-    const document = buildFieldsExportFromValues(input.values)
+    const document =
+      input.fieldsExport && typeof input.fieldsExport === 'object'
+        ? input.fieldsExport
+        : buildFieldsExportFromValues(input.values)
     const rendered = await renderDocumentInWorker({
       template,
       document,

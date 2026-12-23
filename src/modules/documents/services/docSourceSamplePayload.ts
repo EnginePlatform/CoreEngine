@@ -38,6 +38,13 @@ import { normalizeSpecial } from '@/modules/entities/utils/fieldMapper'
 /** Default relation depth for Doc Designer field-mapping source samples. */
 export const DOC_SOURCE_SAMPLE_MAX_DEPTH = 5
 
+/**
+ * Child-collection levels included in source payloads.
+ * Level 1 = children of the source object; level 2 = children of those rows
+ * (e.g. work_order → work_order_item → work_order_item_param).
+ */
+export const DOC_SOURCE_RELATED_CHILD_LEVELS = 2
+
 const SKIP_FIELDS = new Set([
   'user_created',
   'user_updated',
@@ -334,24 +341,56 @@ async function buildCollectionSample(
   return payload
 }
 
+function isSampleRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
 async function appendRelatedCollectionSamples(
   collection: string,
   payload: Record<string, unknown>,
   options: BuildCollectionSampleOptions,
+  childLevels: number = DOC_SOURCE_RELATED_CHILD_LEVELS,
 ): Promise<void> {
+  if (childLevels <= 0) return
+
   const related = await listParentRelatedCollections(collection)
 
   for (const entry of related) {
-    if (Object.prototype.hasOwnProperty.call(payload, entry.relationKey)) continue
-
-    if (options.maxDepth > 0) {
-      const childSample = await buildCollectionSample(
+    if (
+      isExcludedRelatedCollection(
         entry.relatedCollection,
-        childSampleOptions(options, collection),
+        options.excludeRelatedCollections,
       )
-      payload[entry.relationKey] = [childSample]
-    } else {
-      payload[entry.relationKey] = []
+    ) {
+      continue
+    }
+
+    if (!Object.prototype.hasOwnProperty.call(payload, entry.relationKey)) {
+      if (options.maxDepth > 0) {
+        const childSample = await buildCollectionSample(
+          entry.relatedCollection,
+          childSampleOptions(options, collection),
+        )
+        payload[entry.relationKey] = [childSample]
+      } else {
+        payload[entry.relationKey] = []
+      }
+    }
+
+    if (childLevels <= 1 || options.maxDepth <= 0) continue
+
+    const rows = payload[entry.relationKey]
+    if (!Array.isArray(rows)) continue
+
+    const nestedOptions = childSampleOptions(options, collection)
+    for (const row of rows) {
+      if (!isSampleRecord(row)) continue
+      await appendRelatedCollectionSamples(
+        entry.relatedCollection,
+        row,
+        nestedOptions,
+        childLevels - 1,
+      )
     }
   }
 }

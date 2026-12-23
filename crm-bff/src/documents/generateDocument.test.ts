@@ -27,6 +27,17 @@ vi.mock('../adapters/filesAdapter.js', () => ({
 vi.mock('./renderDocumentOutput.js', () => ({
   renderDocumentOutput: (...args: unknown[]) => renderDocumentOutput(...args),
 }))
+const buildMappedGenerateDocument = vi.fn()
+vi.mock('./docGenerateMapping.js', async () => {
+  const actual = await vi.importActual<typeof import('./docGenerateMapping.js')>(
+    './docGenerateMapping.js',
+  )
+  return {
+    ...actual,
+    buildMappedGenerateDocument: (...args: unknown[]) =>
+      buildMappedGenerateDocument(...args),
+  }
+})
 
 import {
   buildGenerateDocumentValues,
@@ -62,6 +73,8 @@ describe('parseGenerateDocumentInput', () => {
     expect(parsed.persist).toBe(true)
     expect(parsed.renderOutput).toBe(true)
     expect(parsed.documentStatus).toBe('completed')
+    expect(parsed.attachToParent).toBe(true)
+    expect(parsed.relatedInclude).toBeNull()
   })
 })
 
@@ -128,6 +141,8 @@ describe('generateDocument (Phase 1 + Phase 2)', () => {
     updateRecord.mockReset()
     uploadFileBuffer.mockReset()
     renderDocumentOutput.mockReset()
+    buildMappedGenerateDocument.mockReset()
+    buildMappedGenerateDocument.mockResolvedValue(null)
     assertMeEntityPermission.mockResolvedValue(me)
     resolveFieldAccess.mockResolvedValue(null)
     findOneRecord.mockImplementation(async (collection: string) => {
@@ -255,6 +270,49 @@ describe('generateDocument (Phase 1 + Phase 2)', () => {
     })
     await expect(generateDocument(me, input)).rejects.toThrow(
       /Permission denied or record not found/,
+    )
+  })
+
+  it('uploads without a parent link when attachToParent=false', async () => {
+    await generateDocument(me, { ...input, persist: false, attachToParent: false })
+    expect(uploadFileBuffer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parentCollection: null,
+        parentRecordId: null,
+      }),
+    )
+  })
+
+  it('passes relatedInclude into nested mapping', async () => {
+    buildMappedGenerateDocument.mockResolvedValue({
+      values: { Name: 'WO-1' },
+      fieldsExport: { kind: 'field', sections: { Untitled: { Name: 'WO-1' } } },
+    })
+    const result = await generateDocument(me, {
+      ...input,
+      persist: false,
+      renderOutput: false,
+      relatedInclude: { work_order_item: ['item-1'] },
+    })
+    expect(buildMappedGenerateDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        relatedInclude: { work_order_item: ['item-1'] },
+      }),
+    )
+    expect(result.values).toMatchObject({ Name: 'WO-1' })
+  })
+
+  it('uses outputFileName for the download name and the template name as title', async () => {
+    await generateDocument(me, {
+      ...input,
+      persist: false,
+      outputFileName: 'Test result 0011.pdf',
+    })
+    expect(uploadFileBuffer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filename: 'Test result 0011.pdf',
+        title: 'Quote',
+      }),
     )
   })
 
