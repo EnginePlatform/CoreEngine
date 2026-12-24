@@ -13,6 +13,7 @@
  *   npm run registry:seed-activepieces-flows -- --only=snapshot_parameter_reference
  *   npm run registry:seed-activepieces-flows -- --only=fill_param_work_order
  *   npm run registry:seed-activepieces-flows -- --only=test_results
+ *   npm run registry:seed-activepieces-flows -- --only=generate_transfer_deliveries
  *
  * Env:
  *   AP_EMAIL / AP_PASSWORD (or ACTIVEPIECES_EMAIL / ACTIVEPIECES_PASSWORD)
@@ -106,6 +107,13 @@ const SEED_FLOWS: SeedFlow[] = [
     sync: true,
     description:
       'Work Order Generate report: attach missing Verified-test PDFs and return one merged preview. Seeded by registry:seed-activepieces-flows.',
+  },
+  {
+    connectionKey: 'generate_transfer_deliveries',
+    file: 'generate-transfer-deliveries.flow.json',
+    sync: false,
+    description:
+      'On Transfer Completed: create one Delivery per Transfer Item and mark Work order items Delivered at the destination. Seeded by registry:seed-activepieces-flows.',
   },
 ]
 

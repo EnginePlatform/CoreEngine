@@ -88,7 +88,7 @@ npm run registry:seed-n8n-automation-user   # Integration user for BFF login pie
 npm run registry:seed-activepieces-flows    # or --sign-up on a fresh instance; --dry-run; --only=sync_promo_prices
 ```
 
-Imports `docs/activepieces/*.flow.json`, publishes them, and upserts Setup → External Flows (`sync_promo_prices`, `dispatch_outbound_message`, `generate_worklist_items`, `snapshot_parameter_reference`, `fill_param_work_order`, `test_results`) with `target=activepieces` + `flowId`. Also upserts Activepieces **project variables** (encrypted): `CRM_N8N_EMAIL`, `CRM_N8N_PASSWORD`, `BFF_URL`, `ACTIVEPIECES_WEBHOOK_SECRET` — flows use `{{variables['…']}}` (no secrets baked into steps). Idempotent via `externalId=ce-{connectionKey}`. Does not need the Developers → API Keys screen.
+Imports `docs/activepieces/*.flow.json`, publishes them, and upserts Setup → External Flows (`sync_promo_prices`, `dispatch_outbound_message`, `generate_worklist_items`, `snapshot_parameter_reference`, `fill_param_work_order`, `test_results`, `generate_transfer_deliveries`) with `target=activepieces` + `flowId`. Also upserts Activepieces **project variables** (encrypted): `CRM_N8N_EMAIL`, `CRM_N8N_PASSWORD`, `BFF_URL`, `ACTIVEPIECES_WEBHOOK_SECRET` — flows use `{{variables['…']}}` (no secrets baked into steps). Idempotent via `externalId=ce-{connectionKey}`. Does not need the Developers → API Keys screen.
 
 ## Setup → External Flows (manual)
 
@@ -167,6 +167,17 @@ Work Order **Generate report** calls External Flow **`test_results`**.
 If nothing can be generated, the flow returns `Success: false` and the UI toasts the message.
 
 Importable template: [`generate-test-results.flow.json`](./generate-test-results.flow.json).
+
+## Generate Transfer deliveries (record automation)
+
+Transfer **Completed** no longer needs a BFF hook. Setup → Object Manager → **Transfer** → Automations → **Generate Deliveries** (On create and On update, `status` equals `completed`, require `status` changed) calls External Flow **`generate_transfer_deliveries`**.
+
+1. `npm run registry:seed-activepieces-flows -- --only=generate_transfer_deliveries`
+2. Restore Delivery **Destination** (`location_id`) if Setup dropped it, then keep the Transfer automation enabled. From repo root: `npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./crm-bff/scripts/ensure-transfer-deliveries-flow.mts`
+3. The flow is fire-and-forget (`sync=false`); refresh Delivery and Work order item lists after completing a Transfer.
+4. The flow logs in as the Integration user, reads the Transfer, lists Transfer Items, and POSTs one `delivery` per Work order item (`item`, `source` = Transfer Source, `location_id` = Transfer Destination, `is_delivered` false). Existing Deliveries for the same item are skipped. It then PATCHes those Work order items to Test Status **Delivered** and Location = Transfer Destination. Writes go only through the BFF.
+
+Importable template: [`generate-transfer-deliveries.flow.json`](./generate-transfer-deliveries.flow.json).
 
 ## Hardening
 
