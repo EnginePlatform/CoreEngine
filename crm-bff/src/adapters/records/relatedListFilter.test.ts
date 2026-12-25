@@ -1,25 +1,37 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { pool } from '../../db/pool.js'
-import { postgresFindMany } from './backends/supabase/records.js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { offlineListQuery } from './offlineListQuery.js'
 
 const capturedSql: string[] = []
-const originalQuery = pool.query.bind(pool)
 
-function captureSql(): void {
-  capturedSql.length = 0
-  pool.query = ((...args: unknown[]) => {
-    capturedSql.push(String(args[0] ?? ''))
-    return (originalQuery as (...inner: unknown[]) => unknown)(...args)
-  }) as typeof pool.query
-}
+vi.mock('../../db/pool.js', () => ({
+  query: async (sql: string, params?: unknown[]) => {
+    capturedSql.push(String(sql ?? ''))
+    return offlineListQuery(sql, params)
+  },
+  pool: {
+    query: async () => ({ rows: [] }),
+  },
+}))
 
-afterEach(() => {
-  pool.query = originalQuery
-})
+vi.mock('../../services/cacheEpoch.js', () => ({
+  readCacheEpoch: async () => 1,
+  bumpCacheEpoch: async () => 1,
+}))
+
+import { clearCrmStorageCache } from '../../schema/crmStorage.js'
+import { clearRecordRelationsCache } from './relations.js'
+import { clearRowLevelSecurityCache } from '../../services/rowLevelSecurity.js'
+import { postgresFindMany } from './backends/supabase/records.js'
 
 describe('related-list existence filters', () => {
+  beforeEach(() => {
+    capturedSql.length = 0
+    clearCrmStorageCache()
+    clearRecordRelationsCache()
+    clearRowLevelSecurityCache()
+  })
+
   it('compiles match none as NOT EXISTS', async () => {
-    captureSql()
     await postgresFindMany('work_order_item', {
       limit: 1,
       filter: {
@@ -44,7 +56,6 @@ describe('related-list existence filters', () => {
   })
 
   it('applies Equipment Test location visibility for a scoped caller', async () => {
-    captureSql()
     await postgresFindMany('work_order_item', {
       limit: 1,
       access: {
@@ -82,7 +93,6 @@ describe('related-list existence filters', () => {
   })
 
   it('keeps field-based related-list filters as EXISTS', async () => {
-    captureSql()
     await postgresFindMany('work_order_item', {
       limit: 1,
       filter: {
