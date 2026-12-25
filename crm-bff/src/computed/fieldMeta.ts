@@ -169,6 +169,7 @@ export function resolveComputeMode(
 /**
  * System Name Auto Number is always read-only. String Name respects the
  * stored Setup flag (admins can lock or unlock edit).
+ * System Location (`location_id`) is always editable — never read-only.
  */
 export function resolveFieldReadonly(
   apiName: string,
@@ -177,6 +178,7 @@ export function resolveFieldReadonly(
   iface: string,
   storedReadonly: boolean,
 ): boolean {
+  if (apiName === 'location_id') return false
   if (
     isSystem &&
     apiName === 'name' &&

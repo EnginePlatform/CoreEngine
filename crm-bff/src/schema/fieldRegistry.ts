@@ -774,7 +774,7 @@ export async function createRegistryField(
       JSON.stringify(fieldOptions),
       JSON.stringify(asObject(input.displayOptions)),
       Boolean(input.required),
-      Boolean(input.readonly),
+      apiName === 'location_id' ? false : Boolean(input.readonly),
       Boolean(input.hidden),
       sort,
       Boolean(input.isUnique),
@@ -993,9 +993,12 @@ export async function updateRegistryField(
   }
 
   // System Name Auto Number stays read-only; String keeps Setup choice.
+  // Location stays editable on every object.
   let nextReadonly: boolean | null =
     input.readonly !== undefined ? Boolean(input.readonly) : null
-  if (current.is_system && current.api_name === 'name') {
+  if (current.api_name === 'location_id') {
+    nextReadonly = false
+  } else if (current.is_system && current.api_name === 'name') {
     const effectiveOptions =
       nextOptionsJson != null
         ? asObject(JSON.parse(nextOptionsJson) as unknown)

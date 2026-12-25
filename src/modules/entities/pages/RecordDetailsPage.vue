@@ -50,7 +50,11 @@ import {
   useTranslation,
   useTranslatedCollection,
 } from '@/core/translation'
-import { canCreateEntity, useEntityPermissions } from '@/core/entityPermissions'
+import {
+  canAttachFilesFromAction,
+  canCreateEntity,
+  useEntityPermissions,
+} from '@/core/entityPermissions'
 import { useRecordEditAccess } from '@/core/useRecordEditAccess'
 import { currentUserId, peekCachedCurrentUserId } from '@/core/currentUser'
 import { extractRelationFieldId } from '../utils/recordDisplay'
@@ -117,6 +121,7 @@ const {
   canDelete: canDeleteRecord,
   canRead: canReadRecord,
   canModifyAll: canModifyAllRecords,
+  canUploadFiles,
   ready: permissionsReady,
 } = useEntityPermissions(() => detailCollectionName.value)
 const changeOwnerVisible = ref(false)
@@ -312,8 +317,12 @@ const createTargetCollection = ref('')
 const createInitialValues = ref<Record<string, unknown>>({})
 const createOpenAfterCreate = ref(true)
 
-const visibleDetailActions = computed(() =>
-  detailActions.value.filter((action) => {
+const visibleDetailActions = computed(() => {
+  void canUploadFiles.value
+  return detailActions.value.filter((action) => {
+    if (!canAttachFilesFromAction(detailCollectionName.value, action)) {
+      return false
+    }
     if (action.behavior === 'createRecord') {
       return isCreateRecordActionVisible(action, {
         canCreateTarget: canCreateEntity,
@@ -321,8 +330,8 @@ const visibleDetailActions = computed(() =>
       })
     }
     return true
-  }),
-)
+  })
+})
 
 async function openCreateRecordAction(action: EntityAction): Promise<void> {
   const settings = action.createRecord

@@ -330,6 +330,10 @@ export interface RolePermissionDto {
   canModifyAll: boolean
   /** Bypass location filter for reads (still needs canRead). */
   canViewAllLocations: boolean
+  canSeeFiles: boolean
+  canUploadFiles: boolean
+  canChangeFiles: boolean
+  canDeleteFiles: boolean
   /** Highest field sensitivity tier readable (0 none, 1 restricted, 2 confidential). */
   maxReadSensitivity: number
   /** Highest field sensitivity tier editable; never above read. */
@@ -355,6 +359,10 @@ const ROLE_PERMISSIONS_QUERY = /* GraphQL */ `
       canViewAll
       canModifyAll
       canViewAllLocations
+      canSeeFiles
+      canUploadFiles
+      canChangeFiles
+      canDeleteFiles
       maxReadSensitivity
       maxEditSensitivity
     }
@@ -387,6 +395,10 @@ const REPLACE_ROLE_PERMISSIONS = /* GraphQL */ `
       canViewAll
       canModifyAll
       canViewAllLocations
+      canSeeFiles
+      canUploadFiles
+      canChangeFiles
+      canDeleteFiles
       maxReadSensitivity
       maxEditSensitivity
     }

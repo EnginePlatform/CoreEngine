@@ -107,6 +107,9 @@ export default defineConfig({
   },
   optimizeDeps: {
     exclude: ['@docengine/editor', '@docengine/engine'],
+    // First PDF preview dynamically imports pdfmake; prebundle so Vite does not
+    // discover it mid-click and reload the page.
+    include: ['pdfmake/build/pdfmake.js', 'pdfmake/build/vfs_fonts.js'],
   },
   server: {
     fs: {

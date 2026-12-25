@@ -1023,7 +1023,7 @@ const messages = {
     },
     roles: {
       title: 'Roles',
-      hint: 'User groups with object CRUD, Import / Export, field sensitivity, optional View All / Modify All for owner row security, and All locations for cross-site read.',
+      hint: 'User groups with object CRUD, Import / Export, file See / Upload / Change / Delete, field sensitivity, optional View All / Modify All for owner row security, and All locations for cross-site read.',
       new: 'New role',
       edit: 'Edit role',
       loading: 'Loading roles...',
@@ -1060,6 +1060,18 @@ const messages = {
       canViewAllLocations: 'All locations',
       canViewAllLocationsHint:
         'Read rows from every location on this object (not only home location). Still needs Read. Does not allow create/update/delete outside home location. Independent of View all and Access all locations.',
+      canSeeFiles: 'See files',
+      canSeeFilesHint:
+        'List, preview, and download files on records of this object. Still needs Read.',
+      canUploadFiles: 'Upload files',
+      canUploadFilesHint:
+        'Upload or link files onto records of this object. Still needs See files. Independent of Update.',
+      canChangeFiles: 'Change files',
+      canChangeFilesHint:
+        'Edit file title, description, and other metadata. Still needs See files. Independent of Update.',
+      canDeleteFiles: 'Delete files',
+      canDeleteFilesHint:
+        'Remove files from records of this object. Still needs See files. Independent of Delete.',
       sensitiveRead: 'Sensitive read',
       sensitiveReadHint:
         'Highest field sensitivity this role can see on the object. Fields above it are never returned by the API.',
@@ -2269,6 +2281,10 @@ const messages = {
     itemField: 'Item field',
     hideInSelected: 'Hide',
     hideInSelectedHint: 'Hide this field in the Selected table (still written on submit).',
+    sourceColumnLabels: 'Source column labels',
+    sourceColumnLabelsHint:
+      'Column headers and order shown in the Batch insert source table. Drag a row to reorder. Leave a label unchanged to keep the default field name.',
+    sourceColumnLabel: 'Label',
   },
   filter: {
     adjustValues: 'Filter values',
@@ -2296,6 +2312,9 @@ const messages = {
     hint: 'Drag fields into conditions, save them, then choose one for this list.',
     isEmpty: 'Is empty',
     isNotEmpty: 'Is not empty',
+    hasRecords: 'Has records',
+    noRecords: 'No records',
+    relatedRecords: 'Records',
     lessOrEqual: 'Less or equal',
     lessThan: 'Less than',
     listFilters: 'List filters',
@@ -2328,6 +2347,12 @@ const messages = {
       relativeDate: 'Relative date',
       today: 'Today',
       yesterday: 'Yesterday',
+      fixedLocation: 'Fixed location',
+      sessionLocation: 'Session location',
+      sessionLocationToken: '$CURRENT_LOCATION',
+      fixedUser: 'Fixed user',
+      sessionUser: 'Session user',
+      sessionUserToken: '$CURRENT_USER',
     },
     enterName: 'Enter view name before saving.',
     hint: 'Drag fields into conditions, save them as a view, then choose one for this list.',
@@ -2774,6 +2799,9 @@ const messages = {
     hideConfiguration: 'Hide configuration',
     isEmpty: 'Is empty',
     isNotEmpty: 'Is not empty',
+    hasRecords: 'Has records',
+    noRecords: 'No records',
+    relatedRecords: 'Records',
     lessOrEqual: 'Less or equal',
     lessThan: 'Less than',
     limit: 'Limit',
@@ -2816,6 +2844,10 @@ const messages = {
     selectColumnFields: 'Select column fields',
     selectField: 'Select field',
     selectRelatedRecord: 'Select related record',
+    sessionLocation: 'Session location ($CURRENT_LOCATION)',
+    fixedLocation: 'Fixed location',
+    sessionUser: 'Session user ($CURRENT_USER)',
+    fixedUser: 'Fixed user',
     selectRowField: 'Select row field',
     selectRowFields: 'Select row fields',
     selectValueField: 'Select value field',

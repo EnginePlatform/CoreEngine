@@ -30,6 +30,7 @@ defineProps<{
   isNumericSourceField: (field: string) => boolean
   sourceValue: (row: Record<string, unknown> | undefined, field: string) => string | number | null
   isSelectedSourceGroup: (node: TreeNode) => boolean
+  columnWidthStorageKey?: string
 }>()
 
 const emit = defineEmits<{
@@ -114,6 +115,7 @@ const emit = defineEmits<{
               :source-display-value="sourceDisplayValue"
               :is-numeric-source-field="isNumericSourceField"
               :source-value="sourceValue"
+              :column-width-storage-key="columnWidthStorageKey"
               @sort="emit('sort', $event)"
               @add="emit('add', $event)"
             />
@@ -138,6 +140,7 @@ const emit = defineEmits<{
         :source-display-value="sourceDisplayValue"
         :is-numeric-source-field="isNumericSourceField"
         :source-value="sourceValue"
+        :column-width-storage-key="columnWidthStorageKey"
         @sort="emit('sort', $event)"
         @add="emit('add', $event)"
       />

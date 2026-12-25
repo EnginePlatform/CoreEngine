@@ -1610,6 +1610,7 @@ function cloneRelatedTransferSettings(settings: RelatedTransferSettings): Relate
       itemPrimaryKey: settings.source.itemPrimaryKey,
       itemGroupField: settings.source.itemGroupField,
       itemLabelFields: [...(settings.source.itemLabelFields ?? [])],
+      itemLabelFieldHeaders: { ...(settings.source.itemLabelFieldHeaders ?? {}) },
       fields: [...(settings.source.fields ?? [])],
       filter: cloneJsonRecord(settings.source.filter),
     },

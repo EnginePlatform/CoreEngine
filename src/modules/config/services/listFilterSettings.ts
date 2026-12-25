@@ -49,6 +49,10 @@ const EXCLUDED_FILTER_FIELDS_BY_COLLECTION: Record<string, string[]> = {
 
 /** Reserved filter key compiled by the BFF as reverse-child EXISTS. */
 export const RELATED_LIST_FILTER_KEY = '_related_list'
+/** Related-list existence field: Has records / No records, no child value. */
+export const RELATED_LIST_RECORDS_FIELD = '_records'
+export const RELATED_LIST_OPERATOR_SOME = '_some'
+export const RELATED_LIST_OPERATOR_NONE = '_none'
 
 export type FilterLogic = 'and' | 'or'
 
@@ -583,8 +587,14 @@ export function resolveListFilterConditionDefaultLabel(
   },
   fieldLabel?: string,
 ): string {
-  const base = (fieldLabel ?? '').trim() || condition.field
   const relatedLabel = condition.relatedList?.label?.trim()
+  if (
+    relatedLabel
+    && condition.field === RELATED_LIST_RECORDS_FIELD
+  ) {
+    return relatedLabel
+  }
+  const base = (fieldLabel ?? '').trim() || condition.field
   return relatedLabel ? `${relatedLabel} / ${base}` : base
 }
 

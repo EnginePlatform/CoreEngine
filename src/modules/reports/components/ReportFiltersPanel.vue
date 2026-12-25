@@ -16,6 +16,15 @@ import {
 } from '@/core/listFilterUtils'
 import { useTranslation } from '@/core/translation'
 import {
+  DYNAMIC_FILTER_TOKEN_CURRENT_LOCATION,
+  DYNAMIC_FILTER_TOKEN_CURRENT_USER,
+  isCurrentLocationFilterValue,
+  isCurrentUserFilterValue,
+  isDynamicFilterValue,
+  isLocationLookupFilterField,
+  isUserLookupFilterField,
+} from '@/core/dynamicFilterValues'
+import {
   fetchFieldRuntimeMetadata,
   fetchRelatedCollectionOptionById,
 } from '@/modules/entities/services/collectionSchema'
@@ -264,6 +273,74 @@ function isM2OCondition(condition: ReportFilterCondition): boolean {
   return Boolean(field?.relatedCollection) || field?.component === 'AutoComplete'
 }
 
+function isLocationCondition(condition: ReportFilterCondition): boolean {
+  const field = conditionField(condition)
+  return isLocationLookupFilterField({
+    field: condition.field,
+    relatedCollection: field?.relatedCollection,
+  })
+}
+
+function isUserCondition(condition: ReportFilterCondition): boolean {
+  const field = conditionField(condition)
+  return isUserLookupFilterField({
+    field: condition.field,
+    relatedCollection: field?.relatedCollection,
+  })
+}
+
+const locationValueModeOptions = computed(() => [
+  { label: t('reports.fixedLocation', 'Fixed location'), value: 'fixed' as const },
+  {
+    label: t('reports.sessionLocation', 'Session location ($CURRENT_LOCATION)'),
+    value: 'session' as const,
+  },
+])
+
+function locationValueMode(condition: ReportFilterCondition): 'fixed' | 'session' {
+  return isCurrentLocationFilterValue(condition.value) ? 'session' : 'fixed'
+}
+
+function setLocationValueMode(
+  condition: ReportFilterCondition,
+  mode: 'fixed' | 'session',
+): void {
+  if (mode === 'session') {
+    autoCompleteSelections[condition.id] = null
+    updateCondition(condition, { value: DYNAMIC_FILTER_TOKEN_CURRENT_LOCATION })
+    return
+  }
+  if (isCurrentLocationFilterValue(condition.value)) {
+    updateCondition(condition, { value: null })
+  }
+}
+
+const userValueModeOptions = computed(() => [
+  { label: t('reports.fixedUser', 'Fixed user'), value: 'fixed' as const },
+  {
+    label: t('reports.sessionUser', 'Session user ($CURRENT_USER)'),
+    value: 'session' as const,
+  },
+])
+
+function userValueMode(condition: ReportFilterCondition): 'fixed' | 'session' {
+  return isCurrentUserFilterValue(condition.value) ? 'session' : 'fixed'
+}
+
+function setUserValueMode(
+  condition: ReportFilterCondition,
+  mode: 'fixed' | 'session',
+): void {
+  if (mode === 'session') {
+    autoCompleteSelections[condition.id] = null
+    updateCondition(condition, { value: DYNAMIC_FILTER_TOKEN_CURRENT_USER })
+    return
+  }
+  if (isCurrentUserFilterValue(condition.value)) {
+    updateCondition(condition, { value: null })
+  }
+}
+
 function isSelectCondition(condition: ReportFilterCondition): boolean {
   const field = conditionField(condition)
   if (!field) return false
@@ -401,6 +478,7 @@ async function syncAutoCompleteSelection(
   const value = condition.value
   if (
     !related ||
+    isDynamicFilterValue(value) ||
     (typeof value !== 'string' && typeof value !== 'number')
   ) {
     autoCompleteSelections[condition.id] = null
@@ -531,6 +609,66 @@ async function syncAutoCompleteSelection(
                 :placeholder="t('reports.dateToDatePlaceholder', 'Select date range')"
                 @update:model-value="updateConditionDate(item, $event as Date[] | null)"
               />
+              <div
+                v-else-if="isLocationCondition(item)"
+                class="flex min-w-0 flex-col gap-1"
+              >
+                <Select
+                  :model-value="locationValueMode(item)"
+                  :options="locationValueModeOptions"
+                  option-label="label"
+                  option-value="value"
+                  size="small"
+                  class="w-full"
+                  @update:model-value="setLocationValueMode(item, $event as 'fixed' | 'session')"
+                />
+                <InputText
+                  v-if="locationValueMode(item) === 'session'"
+                  :model-value="t('reports.sessionLocation', 'Session location ($CURRENT_LOCATION)')"
+                  disabled
+                  size="small"
+                  class="w-full"
+                />
+                <CrmAutoComplete
+                  v-else
+                  :model-value="autoCompleteSelections[item.id] ?? null"
+                  :collection="conditionField(item)?.relatedCollection"
+                  :template="autoCompleteTemplates[item.field]"
+                  :allow-create="false"
+                  :placeholder="t('reports.selectRelatedRecord', 'Select related record')"
+                  @update:model-value="updateConditionAutoComplete(item, $event)"
+                />
+              </div>
+              <div
+                v-else-if="isUserCondition(item)"
+                class="flex min-w-0 flex-col gap-1"
+              >
+                <Select
+                  :model-value="userValueMode(item)"
+                  :options="userValueModeOptions"
+                  option-label="label"
+                  option-value="value"
+                  size="small"
+                  class="w-full"
+                  @update:model-value="setUserValueMode(item, $event as 'fixed' | 'session')"
+                />
+                <InputText
+                  v-if="userValueMode(item) === 'session'"
+                  :model-value="t('reports.sessionUser', 'Session user ($CURRENT_USER)')"
+                  disabled
+                  size="small"
+                  class="w-full"
+                />
+                <CrmAutoComplete
+                  v-else
+                  :model-value="autoCompleteSelections[item.id] ?? null"
+                  :collection="conditionField(item)?.relatedCollection"
+                  :template="autoCompleteTemplates[item.field]"
+                  :allow-create="false"
+                  :placeholder="t('reports.selectRelatedRecord', 'Select related record')"
+                  @update:model-value="updateConditionAutoComplete(item, $event)"
+                />
+              </div>
               <CrmAutoComplete
                 v-else-if="isM2OCondition(item)"
                 :model-value="autoCompleteSelections[item.id] ?? null"

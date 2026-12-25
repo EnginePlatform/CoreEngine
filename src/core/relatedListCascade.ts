@@ -64,7 +64,13 @@ export async function resolveRelatedListCascadeAllowedIds(options: {
   const targetField = options.targetField.trim().split('.')[0] ?? ''
   if (!siblingCollection || !targetField) return null
 
-  const applicable = options.siblingConditions.filter(isApplicableFilterCondition)
+  const applicable = options.siblingConditions.filter(
+    (condition) =>
+      isApplicableFilterCondition(condition)
+      && condition.operator !== '_some'
+      && condition.operator !== '_none'
+      && condition.field !== '_records',
+  )
   if (!applicable.length) return null
 
   const filter = buildListFilter(applicable, 'and')

@@ -199,7 +199,7 @@ const SYSTEM_FIELDS: SystemFieldSeed[] = [
     label: 'Location',
     fieldType: 'UUID',
     interface: 'select-dropdown-m2o',
-    readonly: true,
+    readonly: false,
     hidden: false,
     sort: 36,
     isIndexed: true,
@@ -807,7 +807,9 @@ export async function syncEntityLocationFieldForShareFlag(
            '{}'::jsonb, '{}'::jsonb, false, $6, $7, $8,
            true, false, $9
          )
-         ON CONFLICT (entity_id, api_name) DO NOTHING`,
+         ON CONFLICT (entity_id, api_name) DO UPDATE SET
+           readonly = false,
+           updated_at = now()`,
         [
           entity.id,
           regionField.apiName,

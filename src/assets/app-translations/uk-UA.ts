@@ -974,7 +974,7 @@ const messages = {
     },
     roles: {
       title: 'Ролі',
-      hint: 'Групи користувачів з CRUD, Import / Export, чутливістю полів, опційними View All / Modify All для owner row security і All locations для міжлокаційного читання.',
+      hint: 'Групи користувачів з CRUD, Import / Export, правами See / Upload / Change / Delete files, чутливістю полів, опційними View All / Modify All для owner row security і All locations для міжлокаційного читання.',
       new: 'Нова роль',
       edit: 'Редагувати роль',
       loading: 'Завантаження ролей...',
@@ -1011,6 +1011,18 @@ const messages = {
       canViewAllLocations: 'All locations',
       canViewAllLocationsHint:
         'Читати рядки з усіх локацій на цьому об’єкті (не лише домашня). Потрібен Read. Не дозволяє create/update/delete поза домашньою локацією. Незалежно від View all і Access all locations.',
+      canSeeFiles: 'See files',
+      canSeeFilesHint:
+        'Переглядати, відкривати та завантажувати файли на записах цього об’єкта. Потрібен Read.',
+      canUploadFiles: 'Upload files',
+      canUploadFilesHint:
+        'Завантажувати або прив’язувати файли до записів цього об’єкта. Потрібен See files. Незалежно від Update.',
+      canChangeFiles: 'Change files',
+      canChangeFilesHint:
+        'Змінювати назву, опис та інші метадані файлу. Потрібен See files. Незалежно від Update.',
+      canDeleteFiles: 'Delete files',
+      canDeleteFilesHint:
+        'Прибирати файли із записів цього об’єкта. Потрібен See files. Незалежно від Delete.',
       sensitiveRead: 'Читання чутливих',
       sensitiveReadHint:
         'Найвищий рівень чутливості полів, який ця роль бачить в об’єкті. Поля вище цього рівня API ніколи не повертає.',
@@ -2178,6 +2190,10 @@ const messages = {
     itemField: 'Поле елемента',
     hideInSelected: 'Приховати',
     hideInSelectedHint: 'Приховати це поле в таблиці Selected (все одно записується під час збереження).',
+    sourceColumnLabels: 'Підписи колонок джерела',
+    sourceColumnLabelsHint:
+      'Заголовки та порядок колонок у таблиці джерела пакетного додавання. Перетягніть рядок, щоб змінити порядок. Залиште підпис без змін, щоб зберегти типову назву поля.',
+    sourceColumnLabel: 'Підпис',
   },
   filter: {
     adjustValues: 'Значення фільтра',
@@ -2205,6 +2221,9 @@ const messages = {
     hint: 'Перетягніть поля в умови, збережіть їх, а потім виберіть фільтр для цього списку.',
     isEmpty: 'Порожнє',
     isNotEmpty: 'Не порожнє',
+    hasRecords: 'Є записи',
+    noRecords: 'Немає записів',
+    relatedRecords: 'Записи',
     lessOrEqual: 'Менше або дорівнює',
     lessThan: 'Менше ніж',
     listFilters: 'Фільтри списку',
@@ -2237,6 +2256,12 @@ const messages = {
       relativeDate: 'Відносна дата',
       today: 'Сьогодні',
       yesterday: 'Вчора',
+      fixedLocation: 'Фіксована локація',
+      sessionLocation: 'Локація сесії',
+      sessionLocationToken: '$CURRENT_LOCATION',
+      fixedUser: 'Фіксований користувач',
+      sessionUser: 'Користувач сесії',
+      sessionUserToken: '$CURRENT_USER',
     },
     enterName: 'Введіть назву подання перед збереженням.',
     hint: 'Перетягніть поля в умови, збережіть їх як подання, потім виберіть одне для цього списку.',
@@ -2684,6 +2709,9 @@ const messages = {
     hideConfiguration: 'Сховати налаштування',
     isEmpty: 'Порожнє',
     isNotEmpty: 'Не порожнє',
+    hasRecords: 'Є записи',
+    noRecords: 'Немає записів',
+    relatedRecords: 'Записи',
     lessOrEqual: 'Менше або дорівнює',
     lessThan: 'Менше ніж',
     limit: 'Ліміт',
@@ -2726,6 +2754,10 @@ const messages = {
     selectColumnFields: 'Виберіть поля колонок',
     selectField: 'Виберіть поле',
     selectRelatedRecord: 'Виберіть пов’язаний запис',
+    sessionLocation: 'Локація сесії ($CURRENT_LOCATION)',
+    fixedLocation: 'Фіксована локація',
+    sessionUser: 'Користувач сесії ($CURRENT_USER)',
+    fixedUser: 'Фіксований користувач',
     selectRowField: 'Виберіть поле рядка',
     selectRowFields: 'Виберіть поля рядків',
     selectValueField: 'Виберіть поле значення',

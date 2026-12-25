@@ -6,7 +6,10 @@ import { findFile } from '../adapters/filesAdapter.js'
 import { listFileParentLinks } from '../adapters/postgresFiles.js'
 import { findOneRecord } from '../adapters/records/facade.js'
 import { resolveRecordsStore } from '../adapters/records/registry.js'
-import { assertMeEntityPermission } from '../services/rolePermissions.js'
+import {
+  assertMeEntityPermission,
+  type FilePermissionAction,
+} from '../services/rolePermissions.js'
 import {
   ROW_OWNER_FIELD,
   ROW_LOCATION_FIELD,
@@ -57,7 +60,7 @@ async function parentRefsForFile(
 }
 
 /**
- * Caller may read the file if they can read any linked parent entity,
+ * Caller may read the file if they can see files on any linked parent entity,
  * or (orphan) they are admin / the uploader.
  */
 export async function assertFileReadable(
@@ -84,7 +87,7 @@ export async function assertFileReadable(
 
   for (const parent of parents) {
     try {
-      await assertMeEntityPermission(me, parent.collection, 'read')
+      await assertMeEntityPermission(me, parent.collection, 'seeFiles')
       // Entity ACL is not enough when the parent is owner/region-secured.
       if (parent.recordId) {
         await findOneRecord(parent.collection, parent.recordId, ['id'], { me })
@@ -119,13 +122,11 @@ export async function assertFilesReadable(
     .filter((row): row is Record<string, unknown> => Boolean(row))
 }
 
-/**
- * Caller may change / delete the file if they can update any linked parent
- * entity, or (orphan) they are admin / the uploader. Read access is not enough.
- */
-export async function assertFileWritable(
+async function assertFileParentAction(
   me: MeUser,
   fileId: string,
+  action: Exclude<FilePermissionAction, 'seeFiles'>,
+  denied: string,
 ): Promise<Record<string, unknown>> {
   const id = String(fileId || '').trim()
   if (!id) throw new Error('File not found')
@@ -137,21 +138,55 @@ export async function assertFileWritable(
     if (me.adminAccess || me.roleAdminAccess) return row
     const uploader = uploadedById(row)
     if (uploader && uploader === String(me.id)) return row
-    throw new Error('Permission denied: update on files')
+    throw new Error(denied)
   }
 
   for (const parent of parents) {
     try {
-      await assertParentRecordWritable(me, parent.collection, parent.recordId)
+      await assertParentRecordFileAction(
+        me,
+        parent.collection,
+        parent.recordId,
+        action,
+      )
       return row
     } catch {
       // try next parent
     }
   }
-  throw new Error('Permission denied: update on files')
+  throw new Error(denied)
 }
 
-/** Upload/link to a parent requires update + owner Modify-all / ownership on that record. */
+/**
+ * Caller may edit file metadata if they can change files on any linked parent
+ * entity, or (orphan) they are admin / the uploader.
+ */
+export async function assertFileWritable(
+  me: MeUser,
+  fileId: string,
+): Promise<Record<string, unknown>> {
+  return assertFileParentAction(
+    me,
+    fileId,
+    'changeFiles',
+    'Permission denied: update on files',
+  )
+}
+
+/** Caller may unlink / delete the file when they have Delete files on a parent. */
+export async function assertFileDeletable(
+  me: MeUser,
+  fileId: string,
+): Promise<Record<string, unknown>> {
+  return assertFileParentAction(
+    me,
+    fileId,
+    'deleteFiles',
+    'Permission denied: delete on files',
+  )
+}
+
+/** Upload/link to a parent requires Upload files + owner / location write on that record. */
 export async function assertFileParentWritable(
   me: MeUser,
   parentCollection: string | null | undefined,
@@ -159,15 +194,37 @@ export async function assertFileParentWritable(
 ): Promise<void> {
   const collection = String(parentCollection || '').trim()
   if (!collection) return
-  await assertParentRecordWritable(me, collection, parentRecordId)
+  await assertParentRecordFileAction(
+    me,
+    collection,
+    parentRecordId,
+    'uploadFiles',
+  )
 }
 
-async function assertParentRecordWritable(
+/** Unlink from a parent requires Delete files + owner / location write on that record. */
+export async function assertFileParentDeletable(
+  me: MeUser,
+  parentCollection: string | null | undefined,
+  parentRecordId?: string | null,
+): Promise<void> {
+  const collection = String(parentCollection || '').trim()
+  if (!collection) return
+  await assertParentRecordFileAction(
+    me,
+    collection,
+    parentRecordId,
+    'deleteFiles',
+  )
+}
+
+async function assertParentRecordFileAction(
   me: MeUser,
   collection: string,
   recordId: string | null | undefined,
+  action: Exclude<FilePermissionAction, 'seeFiles'>,
 ): Promise<void> {
-  await assertMeEntityPermission(me, collection, 'update', {
+  await assertMeEntityPermission(me, collection, action, {
     recordId,
   })
   const id = String(recordId || '').trim()

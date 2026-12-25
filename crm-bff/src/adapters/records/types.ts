@@ -33,6 +33,8 @@ export interface RecordsListParams {
   offset?: number
   search?: string | null
   includeDeleted?: boolean
+  /** When true, list/aggregate include `is_active` false/null rows. Default is active-only. */
+  includeInactive?: boolean
   /**
    * Required on facade list/read helpers (`findManyRecords`, …).
    * Optional only inside store backends; missing means system for store search.
@@ -57,6 +59,8 @@ export interface RecordsAggregateOptions {
   groupBy?: string[] | null
   filter?: Record<string, unknown> | null
   limit?: number
+  /** When true, aggregate includes `is_active` false/null rows. Default is active-only. */
+  includeInactive?: boolean
   /**
    * Caller identity for backends that enforce owner RLS / related-owner hops
    * inside aggregate (e.g. Directus fail-closed).

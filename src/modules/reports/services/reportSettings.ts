@@ -1,4 +1,9 @@
 import { currentUserRole } from '@/core/currentUser'
+import {
+  ensureDynamicFilterContext,
+  isDynamicFilterValue,
+  resolveDynamicFilterValueForField,
+} from '@/core/dynamicFilterValues'
 import { getEffectiveSetupAccess } from '@/core/setupAccess'
 import { formatLocalDate, toDate } from '@/core/dateFormatting'
 import { canReadEntity, ensureEntityPermissions } from '@/core/entityPermissions'
@@ -615,6 +620,7 @@ export async function executeReport(
   if (!config.collection) return []
 
   const request = await reportQueryRequest(config)
+  await ensureDynamicFilterContext()
   const filter = buildReportFilter(config)
   const sort = tabularSortSpec(config)
 
@@ -1130,14 +1136,21 @@ export function buildReportFilter(
 ): Record<string, unknown> | null {
   const conditions = report.conditions
     .filter((condition) => condition.field && condition.operator)
-    .map((condition) =>
-      buildFieldFilter(
+    .map((condition) => {
+      const value = normalizeConditionValue(condition)
+      if (
+        isDynamicFilterValue(condition.value) &&
+        (value === null || value === undefined || value === '')
+      ) {
+        return null
+      }
+      return buildFieldFilter(
         condition.field,
         condition.operator,
-        normalizeConditionValue(condition),
+        value,
         condition,
-      ),
-    )
+      )
+    })
     .filter((filter): filter is Record<string, unknown> => filter != null)
 
   if (conditions.length === 0) return null
@@ -1537,7 +1550,10 @@ function normalizeConditionValue(condition: ReportFilterCondition): unknown {
   if (condition.operator === '_between') {
     return normalizeBetweenBounds(condition.value)
   }
-  return normalizeScalarFilterValue(condition.value)
+  const value = isDynamicFilterValue(condition.value)
+    ? resolveDynamicFilterValueForField(condition.value)
+    : condition.value
+  return normalizeScalarFilterValue(value)
 }
 
 function normalizeScalarFilterValue(value: unknown): unknown {

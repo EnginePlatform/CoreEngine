@@ -13,6 +13,10 @@ import {
 import { assertGqlName, graphqlLiteral, hasuraRequest } from './client.js'
 import { resolveCanonicalEntityApiName } from '../../entityName.js'
 import { expandDottedFilterKeys } from '../../expandDottedFilterKeys.js'
+import {
+  rewriteInactiveActiveFilter,
+  shouldApplyDefaultActiveFilter,
+} from '../../activeListFilter.js'
 import { filterM2OSearchLabelFields } from '../../m2oSearchAccess.js'
 import type { MeUser } from '../../../usersAdapter.js'
 import type { RecordsListParams, RecordsListResult } from '../../types.js'
@@ -409,9 +413,15 @@ function compileWhere(
   searchFields: string[],
   types: Record<string, string> = {},
   extraSearchOr: Record<string, unknown>[] = [],
+  includeInactive?: boolean,
 ): Record<string, unknown> | null {
   const parts: Record<string, unknown>[] = []
-  const expanded = expandDottedFilterKeys(filter ?? null)
+  const rewritten = rewriteInactiveActiveFilter(filter ?? null)
+  const expanded = expandDottedFilterKeys(
+    rewritten && typeof rewritten === 'object' && !Array.isArray(rewritten)
+      ? (rewritten as Record<string, unknown>)
+      : filter ?? null,
+  )
   const compiled = compileWhereNode(
     config,
     expanded && typeof expanded === 'object' && !Array.isArray(expanded)
@@ -433,6 +443,15 @@ function compileWhere(
   }
   if ('is_archived' in types) {
     parts.push({ is_archived: { _eq: false } })
+  }
+  if (
+    shouldApplyDefaultActiveFilter({
+      hasActive: 'is_active' in types,
+      includeInactive,
+      filter,
+    })
+  ) {
+    parts.push({ is_active: { _eq: true } })
   }
 
   const q = search?.trim()
@@ -898,6 +917,7 @@ export async function hasuraFindMany(
     searchFields,
     types,
     m2oSearchOr,
+    params.includeInactive,
   )
   const orderBy = compileOrderBy(config, params.sort, types)
   const HARD_MAX_LIMIT = 10_000
@@ -1132,6 +1152,7 @@ async function hasuraScanRows(
     filter?: Record<string, unknown> | null
     fields: string[]
     me?: MeUser | null
+    includeInactive?: boolean
   },
 ): Promise<Record<string, unknown>[]> {
   const config = await resolveHasuraConfig(collection)
@@ -1149,6 +1170,8 @@ async function hasuraScanRows(
     null,
     scalarFields,
     types,
+    [],
+    params.includeInactive,
   )
   const root = config.root
   const select = await selectionSet(config, params.fields, scalarFields)
@@ -1231,6 +1254,7 @@ export async function hasuraAggregate(
     groupBy?: string[] | null
     filter?: Record<string, unknown> | null
     limit?: number
+    includeInactive?: boolean
     access?: { me?: MeUser | null } | null
   },
 ): Promise<Record<string, unknown>[]> {
@@ -1253,6 +1277,7 @@ export async function hasuraAggregate(
       filter: securedFilter,
       fields: aggregateSelectFields(groupFields, options.aggregate),
       me,
+      includeInactive: options.includeInactive,
     })
     return groupAggregateRows(
       nodes,
@@ -1279,6 +1304,7 @@ export async function hasuraAggregate(
       filter: securedFilter,
       fields: aggregateSelectFields([], options.aggregate),
       me,
+      includeInactive: options.includeInactive,
     })
     return [flatAggregateRows(nodes, options.aggregate)]
   }
@@ -1290,6 +1316,8 @@ export async function hasuraAggregate(
     null,
     scalarFields,
     types,
+    [],
+    options.includeInactive,
   )
 
   const aggFields: string[] = []

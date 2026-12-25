@@ -26,6 +26,7 @@ const AGGREGATE_RECORDS_QUERY = /* GraphQL */ `
     $groupBy: [String!]
     $filter: JSON
     $limit: Int
+    $includeInactive: Boolean
   ) {
     aggregateRecords(
       entity: $entity
@@ -33,6 +34,7 @@ const AGGREGATE_RECORDS_QUERY = /* GraphQL */ `
       groupBy: $groupBy
       filter: $filter
       limit: $limit
+      includeInactive: $includeInactive
     )
   }
 `
@@ -124,6 +126,7 @@ export async function fetchAggregateRecordsFromGraphQL(options: {
   groupBy?: string[]
   filter?: Record<string, unknown> | null
   limit?: number
+  includeInactive?: boolean
 }): Promise<Record<string, unknown>[]> {
   const data = await graphqlRequest<{ aggregateRecords: Record<string, unknown>[] }>(
     AGGREGATE_RECORDS_QUERY,
@@ -133,6 +136,7 @@ export async function fetchAggregateRecordsFromGraphQL(options: {
       groupBy: options.groupBy ?? null,
       filter: options.filter ?? null,
       limit: options.limit ?? -1,
+      includeInactive: options.includeInactive ?? false,
     },
   )
   return Array.isArray(data.aggregateRecords) ? data.aggregateRecords : []
@@ -214,6 +218,7 @@ export async function readAggregateRecordsBridge(options: {
   groupBy?: string[]
   filter?: Record<string, unknown> | null
   limit?: number
+  includeInactive?: boolean
 }): Promise<Record<string, unknown>[]> {
   if (!canUseAggregateGraphQL()) {
     refuseLegacyFallback('readAggregateRecordsBridge')

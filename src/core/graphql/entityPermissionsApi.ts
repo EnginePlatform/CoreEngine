@@ -11,6 +11,10 @@ export interface EntityPermissionDto {
   canViewAll: boolean
   canModifyAll: boolean
   canViewAllLocations: boolean
+  canSeeFiles: boolean
+  canUploadFiles: boolean
+  canChangeFiles: boolean
+  canDeleteFiles: boolean
 }
 
 const MY_ROLE_PERMISSIONS_QUERY = /* GraphQL */ `
@@ -26,6 +30,10 @@ const MY_ROLE_PERMISSIONS_QUERY = /* GraphQL */ `
       canViewAll
       canModifyAll
       canViewAllLocations
+      canSeeFiles
+      canUploadFiles
+      canChangeFiles
+      canDeleteFiles
     }
   }
 `

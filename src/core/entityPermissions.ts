@@ -15,6 +15,10 @@ export interface EntityPermissionFlags {
   canViewAll: boolean
   canModifyAll: boolean
   canViewAllLocations: boolean
+  canSeeFiles: boolean
+  canUploadFiles: boolean
+  canChangeFiles: boolean
+  canDeleteFiles: boolean
 }
 
 /**
@@ -44,6 +48,10 @@ const READ_ONLY_ACCESS: EntityPermissionFlags = {
   canViewAll: false,
   canModifyAll: false,
   canViewAllLocations: false,
+  canSeeFiles: true,
+  canUploadFiles: false,
+  canChangeFiles: false,
+  canDeleteFiles: false,
 }
 
 const FULL_ACCESS: EntityPermissionFlags = {
@@ -56,6 +64,10 @@ const FULL_ACCESS: EntityPermissionFlags = {
   canViewAll: true,
   canModifyAll: true,
   canViewAllLocations: true,
+  canSeeFiles: true,
+  canUploadFiles: true,
+  canChangeFiles: true,
+  canDeleteFiles: true,
 }
 
 const NO_ACCESS: EntityPermissionFlags = {
@@ -68,6 +80,10 @@ const NO_ACCESS: EntityPermissionFlags = {
   canViewAll: false,
   canModifyAll: false,
   canViewAllLocations: false,
+  canSeeFiles: false,
+  canUploadFiles: false,
+  canChangeFiles: false,
+  canDeleteFiles: false,
 }
 
 let cache: Map<string, EntityPermissionFlags> | null = null
@@ -98,6 +114,20 @@ function applyPermissionRows(rows: EntityPermissionDto[]): void {
       canViewAll: Boolean(row.canViewAll),
       canModifyAll: Boolean(row.canModifyAll),
       canViewAllLocations: Boolean(row.canViewAllLocations),
+      canSeeFiles:
+        row.canSeeFiles == null ? Boolean(row.canRead) : Boolean(row.canSeeFiles),
+      canUploadFiles:
+        row.canUploadFiles == null
+          ? Boolean(row.canUpdate)
+          : Boolean(row.canUploadFiles),
+      canChangeFiles:
+        row.canChangeFiles == null
+          ? Boolean(row.canUpdate)
+          : Boolean(row.canChangeFiles),
+      canDeleteFiles:
+        row.canDeleteFiles == null
+          ? Boolean(row.canUpdate)
+          : Boolean(row.canDeleteFiles),
     })
   }
   cache = next
@@ -268,6 +298,56 @@ export function canViewAllLocationsEntity(
   return getEntityPermission(collection).canViewAllLocations
 }
 
+export function canSeeFilesEntity(collection: string | null | undefined): boolean {
+  const flags = getEntityPermission(collection)
+  return flags.canRead && flags.canSeeFiles
+}
+
+export function canUploadFilesEntity(
+  collection: string | null | undefined,
+): boolean {
+  return canSeeFilesEntity(collection) && getEntityPermission(collection).canUploadFiles
+}
+
+export function canChangeFilesEntity(
+  collection: string | null | undefined,
+): boolean {
+  return canSeeFilesEntity(collection) && getEntityPermission(collection).canChangeFiles
+}
+
+export function canDeleteFilesEntity(
+  collection: string | null | undefined,
+): boolean {
+  return canSeeFilesEntity(collection) && getEntityPermission(collection).canDeleteFiles
+}
+
+/** Files / Image related fields follow the parent object's See files flag. */
+export function canShowRelatedFilesField(
+  parentCollection: string | null | undefined,
+  field: { component?: string | null },
+): boolean {
+  if (String(field.component || '') !== 'Files') return true
+  return canSeeFilesEntity(parentCollection)
+}
+
+/** Hide document/flow actions that attach files when Upload files is denied. */
+export function canAttachFilesFromAction(
+  collection: string | null | undefined,
+  action: {
+    behavior?: string
+    displayType?: string
+    document?: { attachFile?: boolean } | null
+    flow?: { attachResponseFile?: boolean } | null
+  },
+): boolean {
+  const attaches =
+    ((action.behavior === 'openDocument' || action.displayType === 'document') &&
+      action.document?.attachFile === true) ||
+    action.flow?.attachResponseFile === true
+  if (!attaches) return true
+  return canUploadFilesEntity(collection)
+}
+
 /**
  * Reactive CRUD flags for a collection. Loads the role matrix once and refreshes
  * when the collection changes or the permission cache is cleared.
@@ -315,6 +395,25 @@ export function useEntityPermissions(
     canViewAll: computed(() => flags.value.canViewAll),
     canModifyAll: computed(() => flags.value.canModifyAll),
     canViewAllLocations: computed(() => flags.value.canViewAllLocations),
+    canSeeFiles: computed(() => flags.value.canRead && flags.value.canSeeFiles),
+    canUploadFiles: computed(
+      () =>
+        flags.value.canRead &&
+        flags.value.canSeeFiles &&
+        flags.value.canUploadFiles,
+    ),
+    canChangeFiles: computed(
+      () =>
+        flags.value.canRead &&
+        flags.value.canSeeFiles &&
+        flags.value.canChangeFiles,
+    ),
+    canDeleteFiles: computed(
+      () =>
+        flags.value.canRead &&
+        flags.value.canSeeFiles &&
+        flags.value.canDeleteFiles,
+    ),
     refresh,
   }
 }

@@ -32,6 +32,7 @@ export type McpQueryRecordsArgs = {
   offset?: number
   fields?: string[]
   search?: string
+  includeInactive?: boolean
 }
 
 /** Exported for FLS / field-leak tests — same path as the MCP tool. */
@@ -68,6 +69,7 @@ export async function runMcpQueryRecords(
       offset: Math.max(Number(args.offset) || 0, 0),
       fields: args.fields ?? null,
       search: args.search ?? null,
+      includeInactive: args.includeInactive === true,
       access: { me },
     })
     const nodes = []
@@ -210,6 +212,10 @@ export function registerRecordTools(
         offset: z.number().int().min(0).optional(),
         fields: z.array(z.string()).optional(),
         search: z.string().optional(),
+        includeInactive: z
+          .boolean()
+          .optional()
+          .describe('When true, include is_active false/null rows. Default is active-only.'),
       },
     },
     async (args) => runMcpQueryRecords(ctx, args),

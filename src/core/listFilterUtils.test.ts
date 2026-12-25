@@ -153,6 +153,82 @@ describe('related-list list filters', () => {
     })
   })
 
+  it('emits related-list match none without a child field predicate', () => {
+    expect(
+      isApplicableFilterCondition({
+        field: '_records',
+        operator: '_none',
+        value: null,
+        relatedList: {
+          collection: 'equipment_test',
+          parentField: 'test_id',
+          relatedField: 'test',
+          linkKind: 'shared',
+          hubCollection: 'test',
+          label: 'Equipment Test (via Test)',
+        },
+      }),
+    ).toBe(true)
+    expect(
+      buildListFilter(
+        [
+          {
+            field: '_records',
+            operator: '_none',
+            value: null,
+            relatedList: {
+              collection: 'equipment_test',
+              parentField: 'test_id',
+              relatedField: 'test',
+              linkKind: 'shared',
+              hubCollection: 'test',
+              label: 'Equipment Test (via Test)',
+            },
+          },
+        ],
+        'and',
+      ),
+    ).toEqual({
+      [RELATED_LIST_FILTER_KEY]: {
+        collection: 'equipment_test',
+        parentField: 'test_id',
+        linkKind: 'shared',
+        relatedField: 'test',
+        hubCollection: 'test',
+        match: 'none',
+      },
+    })
+  })
+
+  it('emits related-list match some for Has records', () => {
+    expect(
+      buildListFilter(
+        [
+          {
+            field: '_records',
+            operator: '_some',
+            value: true,
+            relatedList: {
+              collection: 'equipment_test',
+              parentField: 'test_id',
+              relatedField: 'test',
+              linkKind: 'shared',
+            },
+          },
+        ],
+        'and',
+      ),
+    ).toEqual({
+      [RELATED_LIST_FILTER_KEY]: {
+        collection: 'equipment_test',
+        parentField: 'test_id',
+        linkKind: 'shared',
+        relatedField: 'test',
+        match: 'some',
+      },
+    })
+  })
+
   it('nests M2O attributes under shared related-list filter', () => {
     expect(
       buildListFilter(

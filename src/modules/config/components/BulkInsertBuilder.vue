@@ -49,6 +49,12 @@ import {
   nestedFieldOptions,
   type FieldOption,
 } from '@/core/fieldOptions'
+import {
+  defaultRelatedTransferSourceColumnHeader,
+  normalizeRelatedTransferSourceColumnHeaders,
+  pruneRelatedTransferSourceColumnHeaders,
+  relatedTransferSourceColumnHeader,
+} from '@/core/relatedTransferSourceColumns'
 
 type DestinationMappingMode = 'source' | 'fixed'
 
@@ -122,7 +128,17 @@ const groupParentFieldOptions = computed(() => [
     ),
   ),
 ])
-const sourceColumnOptions = computed(() => sourceNestedFieldOptions.value)
+const sourceColumnOptions = computed(() =>
+  sourceNestedFieldOptions.value.map((option) => ({
+    ...option,
+    label: relatedTransferSourceColumnHeader(
+      option.value,
+      settings.value.source.itemLabelFieldHeaders,
+      option.label,
+    ),
+  })),
+)
+const sourceColumnDragList = ref<Array<{ field: string }>>([])
 const sourceCollectionOptions = computed(() => {
   const targetCollection = settings.value.target.collection
   if (!targetCollection) return []
@@ -178,6 +194,24 @@ const sourceColumnValues = computed(() =>
     ...(settings.value.source.itemLabelFields ?? []),
     ...(settings.value.source.fields ?? []),
   ]),
+)
+watch(
+  sourceColumnValues,
+  (fields) => {
+    const current = sourceColumnDragList.value.map((row) => row.field)
+    if (
+      current.length === fields.length
+      && current.every((field, index) => field === fields[index])
+    ) {
+      return
+    }
+    sourceColumnDragList.value.splice(
+      0,
+      sourceColumnDragList.value.length,
+      ...fields.map((field) => ({ field })),
+    )
+  },
+  { immediate: true },
 )
 const destinationColumnValues = computed(() =>
   settings.value.target.columns.map((column) => column.field),
@@ -533,16 +567,62 @@ function updateSourceCollection(collection: string): void {
     itemCollection: collection,
     itemLabelFields: [],
     fields: [],
+    itemLabelFieldHeaders: {},
     itemGroupField: '',
   })
 }
 
+function orderedSourceColumnSelection(selected: string[]): string[] {
+  const kept = sourceColumnValues.value.filter((field) =>
+    selected.some((item) => keysEqual(item, field)),
+  )
+  const added = selected.filter(
+    (field) => !kept.some((item) => keysEqual(item, field)),
+  )
+  return uniqueFields([...kept, ...added])
+}
+
 function updateSourceColumns(fields: unknown): void {
-  const selected = stringArray(fields)
+  const selected = orderedSourceColumnSelection(stringArray(fields))
+  updateSource({
+    itemLabelFields: selected,
+    fields: selected,
+    itemLabelFieldHeaders: pruneRelatedTransferSourceColumnHeaders(
+      settings.value.source.itemLabelFieldHeaders,
+      selected,
+    ),
+  })
+}
+
+function reorderSourceColumns(): void {
+  const selected = uniqueFields(sourceColumnDragList.value.map((row) => row.field))
   updateSource({
     itemLabelFields: selected,
     fields: selected,
   })
+}
+
+function sourceColumnHeaderDraft(field: string): string {
+  const headers = settings.value.source.itemLabelFieldHeaders ?? {}
+  if (Object.prototype.hasOwnProperty.call(headers, field)) return headers[field] ?? ''
+  const match = Object.entries(headers).find(
+    ([key]) => key.toLowerCase() === field.toLowerCase(),
+  )
+  if (match) return match[1]
+  return defaultRelatedTransferSourceColumnHeader(field)
+}
+
+function updateSourceColumnHeader(field: string, header: string): void {
+  updateSource({
+    itemLabelFieldHeaders: {
+      ...(settings.value.source.itemLabelFieldHeaders ?? {}),
+      [field]: header,
+    },
+  })
+}
+
+function hintTooltip(value: string) {
+  return { value, class: 'bulk-insert-hint-tooltip' }
 }
 
 function matchingSourceFieldName(targetField: string): string | undefined {
@@ -843,6 +923,9 @@ function normalizeSettings(
       itemPrimaryKey: 'id',
       itemGroupField: source.itemGroupField ?? '',
       itemLabelFields: source.itemLabelFields ?? [],
+      itemLabelFieldHeaders: normalizeRelatedTransferSourceColumnHeaders(
+        source.itemLabelFieldHeaders,
+      ),
       fields: source.fields ?? [],
       filter: source.filter ?? null,
     },
@@ -1055,6 +1138,58 @@ function uniqueFields(fields: string[]): string[] {
               />
             </label>
           </div>
+
+          <section
+            v-if="sourceColumnDragList.length > 0"
+            class="grid gap-2"
+          >
+            <label class="inline-flex items-center gap-1 bulk-insert-subpanel__title">
+              {{ t('bulkInsertBuilder.sourceColumnLabels', 'Source column labels') }}
+              <button
+                type="button"
+                class="bulk-insert-hint-btn"
+                v-tooltip.bottom="hintTooltip(t('bulkInsertBuilder.sourceColumnLabelsHint', 'Column headers and order shown in the Batch insert source table. Drag a row to reorder. Leave a label unchanged to keep the default field name.'))"
+                :aria-label="t('common.moreInfo', 'More information')"
+              >
+                i
+              </button>
+            </label>
+            <div class="bulk-insert-mapping-header grid grid-cols-[auto_minmax(140px,1fr)_minmax(120px,0.8fr)] gap-2 px-2">
+              <span aria-hidden="true"></span>
+              <span>{{ t('bulkInsertBuilder.sourceColumnLabel', 'Label') }}</span>
+              <span>{{ t('common.field', 'Field') }}</span>
+            </div>
+            <VueDraggableNext
+              :list="sourceColumnDragList"
+              item-key="field"
+              handle=".bulk-insert-source-drag"
+              tag="div"
+              class="grid gap-2"
+              ghost-class="opacity-50"
+              @change="reorderSourceColumns"
+            >
+              <div
+                v-for="row in sourceColumnDragList"
+                :key="row.field"
+                class="bulk-insert-card grid items-center gap-2 grid-cols-[auto_minmax(140px,1fr)_minmax(120px,0.8fr)]"
+              >
+                <button
+                  type="button"
+                  class="bulk-insert-source-drag inline-flex items-center justify-center border-0 bg-transparent px-0.5 py-0.5 text-surface-300 cursor-grab select-none tracking-[-0.15em] leading-none active:cursor-grabbing"
+                  :aria-label="t('bulkInsertBuilder.reorderColumn', 'Drag to reorder')"
+                >
+                  <span aria-hidden="true">⠿</span>
+                </button>
+                <InputText
+                  :model-value="sourceColumnHeaderDraft(row.field)"
+                  class="w-full"
+                  :placeholder="defaultRelatedTransferSourceColumnHeader(row.field)"
+                  @update:model-value="updateSourceColumnHeader(row.field, String($event ?? ''))"
+                />
+                <span class="bulk-insert-hint truncate">{{ row.field }}</span>
+              </div>
+            </VueDraggableNext>
+          </section>
 
           <section
             v-if="sourceMode === 'tree'"
@@ -1431,5 +1566,24 @@ function uniqueFields(fields: string[]): string[] {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.7rem;
   color: var(--bulk-ink);
+}
+
+.bulk-insert-hint-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--bulk-line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--bulk-ink-muted);
+  font-size: 0.58rem;
+  font-style: italic;
+  font-weight: 600;
+  line-height: 1;
+  cursor: help;
 }
 </style>

@@ -64,10 +64,11 @@ export interface UseAttachedFileOpsOptions {
   t: TranslateFn
   confirm: ConfirmHandle
   toggleMenu: (event: Event) => void
+  canDelete?: () => boolean
 }
 
 export function useAttachedFileOps(options: UseAttachedFileOpsOptions) {
-  const { field, files, parentName, parentId, filesStore, t, confirm, toggleMenu } = options
+  const { field, files, parentName, parentId, filesStore, t, confirm, toggleMenu, canDelete } = options
   const toast = useToast()
 
   // ── Loading state ─────────────────────────────────────────────────────────
@@ -565,13 +566,17 @@ export function useAttachedFileOps(options: UseAttachedFileOpsOptions) {
             .catch(() => undefined)
         },
       },
-      { separator: true },
-      {
-        label: t('common.delete', 'Delete'),
-        icon: 'pi pi-trash',
-        class: 'text-red-500',
-        command: () => promptDeleteFile(item),
-      },
+      ...(canDelete?.() === false
+        ? []
+        : [
+            { separator: true },
+            {
+              label: t('common.delete', 'Delete'),
+              icon: 'pi pi-trash',
+              class: 'text-red-500',
+              command: () => promptDeleteFile(item),
+            },
+          ]),
     ]
     toggleMenu(event)
   }

@@ -104,6 +104,7 @@ async function countActiveChildren(
     fields: ['id'],
     limit: 1,
     offset: 0,
+    includeInactive: true,
   })
   return result.totalCount
 }
@@ -135,6 +136,7 @@ async function listChildIds(
       limit: pageSize,
       offset,
       includeDeleted: options.includeDeleted === true || options.archivedOnly === true,
+      includeInactive: true,
     })
     for (const node of result.nodes) {
       const id = node.id

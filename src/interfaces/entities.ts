@@ -499,6 +499,11 @@ export interface RelatedTransferSourceSettings {
    */
   itemGroupField?: string
   itemLabelFields?: string[]
+  /**
+   * Optional Batch-insert source column headers keyed by field path
+   * (`item.name` → `Code`). Blank values fall back to the default header.
+   */
+  itemLabelFieldHeaders?: Record<string, string>
   /** Extra fields to request from source items for mapping/default display. */
   fields?: string[]
   /** List filter. Supports tokens such as $parent.facility. */

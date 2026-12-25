@@ -5,7 +5,7 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { generateDocumentPdfBlob } from '@docengine/editor'
 import '@docengine/editor/styles.css'
 import '@docengine/editor/themes/bridge.css'
@@ -28,6 +28,10 @@ import {
 import { loadDocTemplateByIdForCurrentUser } from '@/modules/documents/services/docTemplateService'
 import { signDocumentAssetUrls } from '@/core/graphql/filesProxy'
 import { canAccessDocTemplate } from '@/modules/documents/services/docTemplateRole'
+import {
+  preloadDocumentPdfRenderer,
+  scheduleDocumentPdfWarmup,
+} from '@/modules/documents/services/docPdfWarmup'
 
 const props = withDefaults(
   defineProps<{
@@ -101,6 +105,7 @@ async function renderHtmlPreview(doc: Record<string, unknown>): Promise<void> {
 
 async function renderPdfPreview(doc: Record<string, unknown>): Promise<void> {
   clearPreview()
+  await preloadDocumentPdfRenderer()
   // Do not pass template name as `title` — DocEngine injects pageSetup.title into the PDF body.
   const blob = await generateDocumentPdfBlob(doc as never, {
     download: false,
@@ -120,6 +125,9 @@ async function loadReport(): Promise<void> {
   error.value = null
   populatedDoc.value = null
   clearPreview()
+  if (mode.value === 'pdf') {
+    void preloadDocumentPdfRenderer()
+  }
 
   try {
     const templateRecord = await loadDocTemplateByIdForCurrentUser(props.templateId)
@@ -268,6 +276,10 @@ watch(
     void loadReport()
   },
 )
+
+onMounted(() => {
+  scheduleDocumentPdfWarmup()
+})
 
 onBeforeUnmount(() => {
   clearPreview()

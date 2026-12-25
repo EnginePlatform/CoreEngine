@@ -15,6 +15,13 @@ import {
 } from '@/core/listFilterUtils'
 import { useTranslation } from '@/core/translation'
 import {
+  ensureDynamicFilterContext,
+  isCurrentLocationFilterValue,
+  isCurrentUserFilterValue,
+  isDynamicFilterValue,
+  resolveDynamicFilterValue,
+} from '@/core/dynamicFilterValues'
+import {
   fetchFieldRuntimeMetadata,
   fetchRelatedCollectionOptionById,
   getCachedRelations,
@@ -87,7 +94,9 @@ watch(
     const next: Record<string, unknown> = { ...valuesByConditionId.value }
     for (const condition of conditions) {
       if (!(condition.id in next)) {
-        next[condition.id] = condition.value
+        next[condition.id] = isDynamicFilterValue(condition.value)
+          ? resolveDynamicFilterValue(condition.value)
+          : condition.value
       }
     }
     for (const key of Object.keys(next)) {
@@ -97,9 +106,32 @@ watch(
     }
     valuesByConditionId.value = next
     void syncConditionEditors(conditions)
+    void resolveRuntimeDynamicValues()
   },
   { immediate: true, deep: true },
 )
+
+async function resolveRuntimeDynamicValues(): Promise<void> {
+  await ensureDynamicFilterContext()
+  const next: Record<string, unknown> = { ...valuesByConditionId.value }
+  let changed = false
+  for (const condition of visibleConditions.value) {
+    if (!isDynamicFilterValue(condition.value)) continue
+    const current = next[condition.id]
+    if (
+      current != null &&
+      current !== '' &&
+      !isDynamicFilterValue(current)
+    ) {
+      continue
+    }
+    next[condition.id] = resolveDynamicFilterValue(condition.value)
+    changed = true
+  }
+  if (!changed) return
+  valuesByConditionId.value = next
+  void syncConditionEditors(visibleConditions.value)
+}
 
 async function loadFields(collection: string): Promise<void> {
   if (!collection) {
@@ -320,6 +352,7 @@ async function syncAutoCompleteSelection(
   const value = conditionValue(condition)
   if (
     !related ||
+    isDynamicFilterValue(value) ||
     (typeof value !== 'string' && typeof value !== 'number')
   ) {
     autoCompleteSelections[condition.id] = null
@@ -336,7 +369,9 @@ async function syncAutoCompleteSelection(
 function resetToDefaults(): void {
   const next: Record<string, unknown> = {}
   for (const condition of visibleConditions.value) {
-    next[condition.id] = condition.value
+    next[condition.id] = isDynamicFilterValue(condition.value)
+      ? resolveDynamicFilterValue(condition.value)
+      : condition.value
   }
   valuesByConditionId.value = next
   void syncConditionEditors(visibleConditions.value)
@@ -378,6 +413,18 @@ function resetToDefaults(): void {
         v-bind="datePickerPropsFor(condition)"
         :placeholder="t('reports.dateToDatePlaceholder', 'Select date range')"
         @update:model-value="updateConditionDate(condition, $event as Date[] | null)"
+      />
+      <InputText
+        v-else-if="isCurrentLocationFilterValue(conditionValue(condition))"
+        :model-value="t('reports.sessionLocation', 'Session location ($CURRENT_LOCATION)')"
+        disabled
+        class="w-full"
+      />
+      <InputText
+        v-else-if="isCurrentUserFilterValue(conditionValue(condition))"
+        :model-value="t('reports.sessionUser', 'Session user ($CURRENT_USER)')"
+        disabled
+        class="w-full"
       />
       <CrmAutoComplete
         v-else-if="isM2OCondition(condition)"

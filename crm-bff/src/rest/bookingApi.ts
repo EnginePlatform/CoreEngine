@@ -679,6 +679,7 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
       },
       fields: ['id', 'practitioner_id', 'starts_at', 'ends_at', 'status'],
       limit: AVAILABILITY_ROW_LIMIT,
+      includeInactive: true,
       access: { me },
     })
 
@@ -845,6 +846,7 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
         'region_id',
       ],
       limit: 1,
+      includeInactive: true,
       access: { me },
     })
     if (existingByKey.nodes[0]) {
@@ -907,6 +909,7 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
         },
         fields: ['id', 'starts_at', 'ends_at'],
         limit: 20,
+        includeInactive: true,
         access: { me },
       })
       const hit = conflicts.nodes.some((n) =>
@@ -997,6 +1000,7 @@ export async function registerBookingRestApi(app: FastifyInstance): Promise<void
               'region_id',
             ],
             limit: 1,
+            includeInactive: true,
             access: { me },
           })
           if (again.nodes[0]) {

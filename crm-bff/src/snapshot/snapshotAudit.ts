@@ -240,6 +240,10 @@ export async function readSnapshotConfigSummary(): Promise<SnapshotConfigSummary
               rp.can_create, rp.can_read, rp.can_update, rp.can_delete,
               rp.can_import, rp.can_export, rp.can_view_all, rp.can_modify_all,
               COALESCE(rp.can_view_all_locations, false) AS can_view_all_locations,
+              COALESCE(rp.can_see_files, false) AS can_see_files,
+              COALESCE(rp.can_upload_files, false) AS can_upload_files,
+              COALESCE(rp.can_change_files, false) AS can_change_files,
+              COALESCE(rp.can_delete_files, false) AS can_delete_files,
               rp.max_read_sensitivity, rp.max_edit_sensitivity
        FROM public.role_permissions rp
        JOIN public.app_roles r ON r.id = rp.role_id

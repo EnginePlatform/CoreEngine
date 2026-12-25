@@ -1226,6 +1226,13 @@ export async function expandRecordWithChildren(
     try {
       // Parent record is already ACL-checked; attach by parent link — do not
       // require blanket `files` entity read (that would re-open metadata browse).
+      if (
+        !isSystemRecordAccess(access) &&
+        access.me &&
+        !(access.me.adminAccess || access.me.roleAdminAccess)
+      ) {
+        await assertMeEntityPermission(access.me, apiName, 'seeFiles')
+      }
       out._files = await listRecordFiles(apiName, recordId, null)
     } catch {
       out._files = []
@@ -1909,6 +1916,7 @@ export async function aggregateRecords(
     groupBy?: string[] | null
     filter?: Record<string, unknown> | null
     limit?: number
+    includeInactive?: boolean
   },
   access: RecordAccess,
 ): Promise<Record<string, unknown>[]> {

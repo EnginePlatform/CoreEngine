@@ -69,6 +69,10 @@ async function exportRoles(): Promise<ConfigSnapshot['roles']> {
     can_view_all: boolean
     can_modify_all: boolean
     can_view_all_locations: boolean
+    can_see_files: boolean
+    can_upload_files: boolean
+    can_change_files: boolean
+    can_delete_files: boolean
     max_read_sensitivity: number | null
     max_edit_sensitivity: number | null
   }>(
@@ -76,6 +80,10 @@ async function exportRoles(): Promise<ConfigSnapshot['roles']> {
             can_create, can_read, can_update, can_delete,
             can_import, can_export, can_view_all, can_modify_all,
             COALESCE(can_view_all_locations, false) AS can_view_all_locations,
+            COALESCE(can_see_files, false) AS can_see_files,
+            COALESCE(can_upload_files, false) AS can_upload_files,
+            COALESCE(can_change_files, false) AS can_change_files,
+            COALESCE(can_delete_files, false) AS can_delete_files,
             max_read_sensitivity, max_edit_sensitivity
      FROM public.role_permissions
      ORDER BY entity_api_name`,
@@ -96,6 +104,10 @@ async function exportRoles(): Promise<ConfigSnapshot['roles']> {
       canViewAll: canModifyAll || Boolean(row.can_view_all),
       canModifyAll,
       canViewAllLocations,
+      canSeeFiles: Boolean(row.can_see_files),
+      canUploadFiles: Boolean(row.can_upload_files),
+      canChangeFiles: Boolean(row.can_change_files),
+      canDeleteFiles: Boolean(row.can_delete_files),
       maxReadSensitivity: Number(row.max_read_sensitivity ?? 0),
       maxEditSensitivity: Number(row.max_edit_sensitivity ?? 0),
     })

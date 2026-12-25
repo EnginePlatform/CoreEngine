@@ -99,6 +99,7 @@ async function hardDeleteWithAudit(entity: string, id: string): Promise<void> {
       fields: null,
       limit: 1,
       includeDeleted: true,
+      includeInactive: true,
       access: SYSTEM_RECORD_ACCESS,
     })
     before = listed.nodes[0] ?? null
@@ -195,6 +196,7 @@ export async function purgeArchivedRecords(
         limit: limitPerEntity,
         offset: 0,
         includeDeleted: true,
+        includeInactive: true,
         access: SYSTEM_RECORD_ACCESS,
       })
       entityStats.candidates = page.nodes.length

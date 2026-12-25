@@ -5,7 +5,9 @@ export default {
 </script>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { RelatedTransferSettings } from '@/interfaces'
+import { relatedTransferSourceColumnWidthStorageKey } from '@/core/relatedTransferSourceColumnWidths'
 import { useTranslation } from '@/core/translation'
 import { useRelatedTransfer } from '@/modules/entities/composables/useRelatedTransfer'
 import RelatedTransferHeader from '@/modules/entities/components/related-transfer/RelatedTransferHeader.vue'
@@ -39,6 +41,13 @@ const transfer = useRelatedTransfer({
   t,
   emitSubmitted: (collection) => emit('submitted', collection),
 })
+
+const sourceColumnWidthStorageKey = computed(() =>
+  relatedTransferSourceColumnWidthStorageKey(
+    transfer.sourceCollection.value,
+    transfer.targetCollection.value,
+  ),
+)
 </script>
 
 <template>
@@ -111,6 +120,7 @@ const transfer = useRelatedTransfer({
         :is-numeric-source-field="transfer.isNumericSourceField"
         :source-value="transfer.sourceValue"
         :is-selected-source-group="transfer.isSelectedSourceGroup"
+        :column-width-storage-key="sourceColumnWidthStorageKey"
         @update:source-search-query="transfer.sourceSearchQuery.value = $event"
         @select-group="transfer.selectSourceGroup"
         @sort="transfer.onSourceSort"

@@ -34,6 +34,11 @@ import {
   sameRelatedListScope,
 } from '@/core/relatedListCascade'
 import { resolvePrimeVueComponent } from '@/core/primevue'
+import {
+  isCurrentLocationFilterValue,
+  isCurrentUserFilterValue,
+  isDynamicFilterValue,
+} from '@/core/dynamicFilterValues'
 import { useTranslation } from '@/core/translation'
 import type { PrimeVueComponentType } from '@/interfaces'
 
@@ -294,7 +299,12 @@ function conditionComponentProps(
 }
 
 function isNoValueOperator(condition: ValueConditionDraft): boolean {
-  return condition.operator === '_null' || condition.operator === '_nnull'
+  return (
+    condition.operator === '_null'
+    || condition.operator === '_nnull'
+    || condition.operator === '_some'
+    || condition.operator === '_none'
+  )
 }
 
 function isAutoCompleteCondition(condition: ValueConditionDraft): boolean {
@@ -309,6 +319,27 @@ function conditionStringValue(condition: ValueConditionDraft): string {
   )
   if (value === null || value === undefined) return ''
   return String(value)
+}
+
+function isSessionTokenCondition(condition: ValueConditionDraft): boolean {
+  const value = resolveFilterConditionValue(
+    modelValue.value,
+    condition.id,
+    condition.value,
+  )
+  return isCurrentUserFilterValue(value) || isCurrentLocationFilterValue(value)
+}
+
+function sessionTokenLabel(condition: ValueConditionDraft): string {
+  const value = resolveFilterConditionValue(
+    modelValue.value,
+    condition.id,
+    condition.value,
+  )
+  if (isCurrentUserFilterValue(value)) {
+    return t('view.dynamicValue.sessionUserToken', '$CURRENT_USER')
+  }
+  return t('view.dynamicValue.sessionLocationToken', '$CURRENT_LOCATION')
 }
 
 function operatorLabel(operator: string): string {
@@ -326,6 +357,8 @@ function operatorKey(operator: string): string {
     _lte: 'lessOrEqual',
     _null: 'isEmpty',
     _nnull: 'isNotEmpty',
+    _some: 'hasRecords',
+    _none: 'noRecords',
   }
   return map[operator] ?? operator
 }
@@ -459,6 +492,7 @@ async function syncAutoCompleteSelections(
     )
     if (
       !condition.relatedCollection ||
+      isDynamicFilterValue(value) ||
       (typeof value !== 'string' && typeof value !== 'number')
     ) {
       autoCompleteSelections[condition.id] = null
@@ -502,6 +536,13 @@ async function syncAutoCompleteSelections(
           size="small"
           class="w-full"
           :placeholder="operatorLabel(condition.operator)"
+        />
+        <InputText
+          v-else-if="isSessionTokenCondition(condition)"
+          :model-value="sessionTokenLabel(condition)"
+          disabled
+          size="small"
+          class="w-full"
         />
         <component
           :is="conditionComponent(condition)"

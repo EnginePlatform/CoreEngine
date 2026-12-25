@@ -280,6 +280,9 @@ export async function assertGenerateDocumentAllowed(
   if (parsed.persist) {
     await assertMeEntityPermission(me, parsed.collectionName, 'update')
   }
+  if (parsed.renderOutput && parsed.attachToParent) {
+    await assertMeEntityPermission(me, parsed.collectionName, 'uploadFiles')
+  }
 
   try {
     await findOneRecord(
@@ -452,6 +455,7 @@ export async function generateDocument(
         fields: ['id'],
         sort: ['-date_created', '-id'],
         limit: 1,
+        includeInactive: true,
         access: SYSTEM_RECORD_ACCESS,
       })
       const existingId = existing.nodes[0]?.id

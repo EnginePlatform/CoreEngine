@@ -18,6 +18,7 @@ export interface ItemsBridgeListParams {
   limit?: number
   offset?: number
   includeDeleted?: boolean
+  includeInactive?: boolean
 }
 
 export interface ItemsBridgePage {
@@ -54,6 +55,8 @@ function listParamsFromUnknown(params: Record<string, unknown>): ItemsBridgeList
     offset: typeof params.offset === 'number' ? params.offset : 0,
     includeDeleted:
       typeof params.includeDeleted === 'boolean' ? params.includeDeleted : undefined,
+    includeInactive:
+      typeof params.includeInactive === 'boolean' ? params.includeInactive : undefined,
   }
 }
 
@@ -96,6 +99,7 @@ export async function bridgeReadItemsPage(
     limit: graphqlLimit(normalized.limit),
     offset: normalized.offset ?? 0,
     includeDeleted: normalized.includeDeleted,
+    includeInactive: normalized.includeInactive,
     skipRolePreview: options.skipRolePreview === true,
   })
   return {

@@ -81,6 +81,8 @@ const numberMinFractionDigits = ref(0)
 const numberMaxFractionDigits = ref(5)
 const numberPrefix = ref<string | undefined>(undefined)
 const numberSuffix = ref<string | undefined>(undefined)
+const numberMin = ref<number | undefined>(undefined)
+const numberMax = ref<number | undefined>(undefined)
 let blurTimer: number | null = null
 
 const effectiveKind = computed<InlineCellEditorKind>(() => {
@@ -128,6 +130,16 @@ function asFiniteInt(value: unknown, fallback: number): number {
   return Math.min(6, Math.max(0, Math.trunc(n)))
 }
 
+function asOptionalFiniteNumber(value: unknown): number | undefined {
+  const n =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim()
+        ? Number(value)
+        : NaN
+  return Number.isFinite(n) ? n : undefined
+}
+
 async function loadFieldMetadata(): Promise<void> {
   if (!props.collection || !props.field) return
 
@@ -136,6 +148,8 @@ async function loadFieldMetadata(): Promise<void> {
     numberMaxFractionDigits.value = 5
     numberPrefix.value = undefined
     numberSuffix.value = undefined
+    numberMin.value = undefined
+    numberMax.value = undefined
     try {
       const metadata = await fetchFieldRuntimeMetadata(
         props.collection,
@@ -156,6 +170,8 @@ async function loadFieldMetadata(): Promise<void> {
       if (typeof metadata.props.suffix === 'string' && metadata.props.suffix) {
         numberSuffix.value = metadata.props.suffix
       }
+      numberMin.value = asOptionalFiniteNumber(metadata.props.min)
+      numberMax.value = asOptionalFiniteNumber(metadata.props.max)
     } catch {
       numberMinFractionDigits.value = 0
       numberMaxFractionDigits.value = 5
@@ -338,10 +354,14 @@ function clearBlurTimer(): void {
       :max-fraction-digits="numberMaxFractionDigits"
       :prefix="numberPrefix"
       :suffix="numberSuffix"
+      :min="numberMin"
+      :max="numberMax"
+      show-buttons
+      button-layout="stacked"
       fluid
       size="small"
       :disabled="saving"
-      class="w-full"
+      class="w-full crm-inline-cell-editor__number"
       @update:model-value="updateValue"
     />
     <CrmDynamicPicklist
@@ -467,5 +487,26 @@ function clearBlurTimer(): void {
   max-width: 100%;
   min-width: 0 !important;
   width: 100%;
+}
+
+/* Stacked spinner sits on the input end; keep theme padding so digits stay visible. */
+.crm-inline-cell-editor :deep(.crm-inline-cell-editor__number),
+.crm-inline-cell-editor :deep(.p-inputnumber-stacked) {
+  height: 100%;
+}
+
+.crm-inline-cell-editor :deep(.p-inputnumber-stacked .p-inputnumber-button-group) {
+  height: 100%;
+  width: 1.35rem;
+}
+
+.crm-inline-cell-editor :deep(.p-inputnumber-stacked .p-inputnumber-button) {
+  width: 1.35rem;
+}
+
+.crm-inline-cell-editor :deep(.p-inputnumber-stacked .p-inputnumber-input) {
+  padding-inline-end: 1.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 </style>

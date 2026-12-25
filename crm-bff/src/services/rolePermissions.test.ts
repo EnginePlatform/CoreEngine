@@ -274,3 +274,70 @@ describe('assertMeEntityPermission junction via parent', () => {
     ).rejects.toThrow('Permission denied: read on doc_template')
   })
 })
+
+describe('assertMeEntityPermission file flags', () => {
+  beforeEach(() => {
+    query.mockReset()
+  })
+
+  function mockFlags(row: Record<string, boolean>): void {
+    query.mockImplementation(async (sql: string) => {
+      if (String(sql).includes('p.entity_api_name = $2')) return [row]
+      return []
+    })
+  }
+
+  it('allows seeFiles when Read and See files are granted', async () => {
+    mockFlags({
+      can_create: false,
+      can_read: true,
+      can_update: false,
+      can_delete: false,
+      can_import: false,
+      can_export: false,
+      can_see_files: true,
+      can_upload_files: false,
+      can_change_files: false,
+      can_delete_files: false,
+    })
+    await expect(
+      assertMeEntityPermission(nonAdminMe as never, 'work_order', 'seeFiles'),
+    ).resolves.toMatchObject({ id: 'user-1' })
+  })
+
+  it('denies seeFiles when the role can read but cannot see files', async () => {
+    mockFlags({
+      can_create: false,
+      can_read: true,
+      can_update: true,
+      can_delete: true,
+      can_import: false,
+      can_export: false,
+      can_see_files: false,
+      can_upload_files: false,
+      can_change_files: false,
+      can_delete_files: false,
+    })
+    await expect(
+      assertMeEntityPermission(nonAdminMe as never, 'work_order', 'seeFiles'),
+    ).rejects.toThrow('Permission denied: seeFiles on work_order')
+  })
+
+  it('denies uploadFiles when See files is off even if Upload files is on', async () => {
+    mockFlags({
+      can_create: false,
+      can_read: true,
+      can_update: false,
+      can_delete: false,
+      can_import: false,
+      can_export: false,
+      can_see_files: false,
+      can_upload_files: true,
+      can_change_files: false,
+      can_delete_files: false,
+    })
+    await expect(
+      assertMeEntityPermission(nonAdminMe as never, 'work_order', 'uploadFiles'),
+    ).rejects.toThrow('Permission denied: uploadFiles on work_order')
+  })
+})

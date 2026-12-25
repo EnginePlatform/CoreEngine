@@ -766,6 +766,7 @@ export const resolvers = {
         limit?: number
         offset?: number
         includeDeleted?: boolean
+        includeInactive?: boolean
       },
       ctx: GraphQlAuthContext,
     ) => {
@@ -786,6 +787,7 @@ export const resolvers = {
         limit,
         offset: args.offset,
         includeDeleted,
+        includeInactive: Boolean(args.includeInactive),
         access: { me },
       })
     },
@@ -861,7 +863,7 @@ export const resolvers = {
       args: { collection: string; recordId: string; fields?: string[] | null },
       ctx: GraphQlAuthContext,
     ) => {
-      const me = await assertEntityPermission(ctx, args.collection, 'read')
+      const me = await assertEntityPermission(ctx, args.collection, 'seeFiles')
       // Parent row must be readable under owner RLS before listing linked files.
       await findOneRecord(args.collection, String(args.recordId), ['id'], { me })
       return listRecordFiles(String(args.collection), String(args.recordId), args.fields)
@@ -1218,6 +1220,7 @@ export const resolvers = {
         groupBy?: string[] | null
         filter?: Record<string, unknown> | null
         limit?: number | null
+        includeInactive?: boolean
       },
       ctx: GraphQlAuthContext,
     ) => {
@@ -1229,6 +1232,7 @@ export const resolvers = {
           groupBy: args.groupBy ?? null,
           filter: args.filter ?? null,
           limit: args.limit ?? -1,
+          includeInactive: Boolean(args.includeInactive),
         },
         { me },
       )
@@ -2537,6 +2541,10 @@ export const resolvers = {
           canViewAll?: boolean | null
           canModifyAll?: boolean | null
           canViewAllLocations?: boolean | null
+          canSeeFiles?: boolean | null
+          canUploadFiles?: boolean | null
+          canChangeFiles?: boolean | null
+          canDeleteFiles?: boolean | null
           maxReadSensitivity?: number | null
           maxEditSensitivity?: number | null
         }>

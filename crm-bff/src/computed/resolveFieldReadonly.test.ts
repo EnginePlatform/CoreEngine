@@ -31,4 +31,19 @@ describe('resolveFieldReadonly', () => {
       resolveFieldReadonly('name', true, { computeMode: 'none' }, 'input', false),
     ).toBe(false)
   })
+
+  it('keeps location_id editable even when stored readonly is true', () => {
+    expect(
+      resolveFieldReadonly('location_id', true, {}, 'select-dropdown-m2o', true),
+    ).toBe(false)
+    expect(
+      resolveFieldReadonly(
+        'location_id',
+        false,
+        {},
+        'select-dropdown-m2o',
+        true,
+      ),
+    ).toBe(false)
+  })
 })

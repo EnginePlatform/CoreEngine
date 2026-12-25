@@ -9,6 +9,7 @@ import type {
   RelatedTransferSettings,
 } from '@/interfaces'
 import { keysEqual, relatedCollectionForCollectionField } from '@/core/relationHelpers'
+import { relatedTransferSourceColumnHeader } from '@/core/relatedTransferSourceColumns'
 import { resolveRelatedTransferValue } from '@/core/relatedTransferResolver'
 import { resolveRecordKey } from '@/core/utils/object'
 import { loadChildLookupFieldSettings } from '@/modules/config/services/layoutSettings'
@@ -201,9 +202,11 @@ export function useRelatedTransfer(options: UseRelatedTransferOptions) {
 
     return tableFields.map((field) => ({
       field,
-      header: isLookupSourceColumn(field)
-        ? lookupSourceColumnHeader(field)
-        : field.split('.').filter(Boolean).map((part) => humanizeFieldName(part)).join(' / '),
+      header: relatedTransferSourceColumnHeader(
+        field,
+        source.value?.itemLabelFieldHeaders,
+        isLookupSourceColumn(field) ? lookupSourceColumnHeader(field) : undefined,
+      ),
     }))
   })
 
@@ -1028,6 +1031,7 @@ export function useRelatedTransfer(options: UseRelatedTransferOptions) {
     updatePendingDraft,
     sourceValue,
     targetCollection: computed(() => target.value?.collection ?? ''),
+    sourceCollection: computed(() => source.value?.itemCollection ?? ''),
     parentCollection: computed(() => options.parentCollection() ?? ''),
     parentName: computed(() => resolvedTargetParentField.value),
     parentId: computed(() => options.parentId()),

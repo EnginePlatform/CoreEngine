@@ -48,9 +48,14 @@ import {
   seedRuntimeFilterValues,
   type ListFilterMetaBlock,
 } from '@/core/listFilterUtils'
+import {
+  DYNAMIC_FILTER_TOKEN_CURRENT_LOCATION,
+  DYNAMIC_FILTER_TOKEN_CURRENT_USER,
+  resolveDynamicFilterValue,
+} from '@/core/dynamicFilterValues'
 import { isTreeUnassignedGroupKey } from '@/core/hierarchyTree'
 import { recordLabel } from '@/modules/entities/utils/recordDisplay'
-import { currentUserRole } from '@/core/currentUser'
+import { currentUser, currentUserRole } from '@/core/currentUser'
 import {
   fetchObjectRecordsByIds,
   fetchObjectRecords,
@@ -1091,11 +1096,49 @@ function objectRecordListToRuntime(list: ObjectRecordList): DataTableRuntime {
   }
 }
 
+function reseedResolvedSessionLocationFilters(): void {
+  const filter = selectedListFilter.value
+  if (!filter) return
+
+  let changed = false
+  const nextDraft = { ...draftFilterValues.value }
+  const nextApplied = { ...appliedFilterValues.value }
+
+  for (const condition of filter.conditions) {
+    const token = condition.value
+    if (
+      token !== DYNAMIC_FILTER_TOKEN_CURRENT_LOCATION &&
+      token !== DYNAMIC_FILTER_TOKEN_CURRENT_USER
+    ) {
+      continue
+    }
+    if (!isUserVisibleCondition(condition)) continue
+    const current = nextDraft[condition.id]
+    if (current != null && current !== '' && current !== token) {
+      continue
+    }
+    const resolved = resolveDynamicFilterValue(condition.value)
+    if (current === resolved && nextApplied[condition.id] === resolved) {
+      continue
+    }
+    nextDraft[condition.id] = resolved
+    nextApplied[condition.id] = resolved
+    changed = true
+  }
+
+  if (!changed) return
+  draftFilterValues.value = nextDraft
+  appliedFilterValues.value = nextApplied
+}
+
 async function fetchListRecords(
   collection: string,
   settings: DataTableSettings,
   options: { limit: number; offset: number },
 ): Promise<ObjectRecordList> {
+  await currentUser()
+  reseedResolvedSessionLocationFilters()
+
   // Tree mode: no group selected → empty items (keep column metadata).
   if (listLayout.value === 'tree' && selectedTreeGroupId.value == null) {
     const empty = await fetchObjectRecords(

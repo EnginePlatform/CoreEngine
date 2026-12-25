@@ -135,6 +135,24 @@ export function peekCachedCurrentUserId(): string | null {
   return typeof id === 'string' && id.trim() ? id.trim() : null
 }
 
+/**
+ * Sync peek for list-filter `$CURRENT_LOCATION`.
+ * Access-all-locations sessions have no single site, so this returns null.
+ * View-as-role uses the sample user's home location (`currentLocationId` is unset).
+ */
+export function peekCachedCurrentLocationId(): string | null {
+  if (!cachedUser) return null
+  if (cachedUser.accessAllLocations) return null
+  const current =
+    typeof cachedUser.currentLocationId === 'string'
+      ? cachedUser.currentLocationId.trim()
+      : ''
+  if (current) return current
+  const home =
+    typeof cachedUser.locationId === 'string' ? cachedUser.locationId.trim() : ''
+  return home || null
+}
+
 export function clearCurrentUserCache(): void {
   cachedUser = null
   userPromise = null

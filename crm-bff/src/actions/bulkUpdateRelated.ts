@@ -244,6 +244,7 @@ async function bulkUpsertRelatedFromSource(
     filter: { [parentFkField]: { _eq: recordId } },
     fields: relatedFields,
     limit: -1,
+    includeInactive: true,
     access,
   })
 
@@ -399,6 +400,7 @@ export async function bulkUpdateRelatedFromAction(
     filter: { [parentFkField]: { _eq: recordId } },
     fields,
     limit: -1,
+    includeInactive: true,
     access,
   })
 

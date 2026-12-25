@@ -239,6 +239,7 @@ async function resolveRecordId(
     filter: { [field]: { _eq: value } },
     fields: ['id'],
     limit: 2,
+    includeInactive: true,
     access,
   })
   const nodes = result.nodes ?? []
@@ -286,6 +287,7 @@ async function resolveUpsertRecordId(
       filter: { [byField]: { _eq: value } },
       fields: ['id'],
       limit: 2,
+      includeInactive: true,
       access,
     })
     const nodes = result.nodes ?? []
@@ -337,9 +339,14 @@ export async function registerRecordsRestApi(app: FastifyInstance): Promise<void
         parsed.params.limit,
         DEFAULT_LIST_LIMIT,
       )
+      const query = request.query as { includeInactive?: string }
+      const body = asObject(request.body)
+      const includeInactive =
+        flagTrue(query.includeInactive) || flagTrue(body.includeInactive)
       const result = await findManyRecords(parsed.collection, {
         ...parsed.params,
         limit,
+        includeInactive,
         access: { me },
       })
       return reply.send({
@@ -353,7 +360,7 @@ export async function registerRecordsRestApi(app: FastifyInstance): Promise<void
   }
 
   /** Salesforce-style SOQL subset (must register before /:collection) */
-  app.get<{ Querystring: { q?: string } }>(
+  app.get<{ Querystring: { q?: string; includeInactive?: string } }>(
     '/api/v1/query',
     async (request, reply) => {
       const q = typeof request.query.q === 'string' ? request.query.q.trim() : ''
@@ -364,7 +371,7 @@ export async function registerRecordsRestApi(app: FastifyInstance): Promise<void
     },
   )
 
-  app.post<{ Body: { q?: string; query?: string } }>(
+  app.post<{ Body: { q?: string; query?: string; includeInactive?: boolean } }>(
     '/api/v1/query',
     async (request, reply) => {
       const body = asObject(request.body)
@@ -387,6 +394,7 @@ export async function registerRecordsRestApi(app: FastifyInstance): Promise<void
       limit?: string
       offset?: string
       includeDeleted?: string
+      includeInactive?: string
     }
   }>('/api/v1/:collection', async (request, reply) => {
     const collection = String(request.params.collection || '').trim()
@@ -400,6 +408,7 @@ export async function registerRecordsRestApi(app: FastifyInstance): Promise<void
       await assertMeEntityPermission(me, collection, 'read')
       const includeDeleted = flagTrue(request.query.includeDeleted)
       await assertIncludeDeletedAllowed(me, collection, includeDeleted)
+      const includeInactive = flagTrue(request.query.includeInactive)
       const filter = parseJsonQuery(request.query.filter, 'filter')
       // Preserve limit < 0 (unlimited) so resolveAuthorizedListLimit can require export.
       const requestedLimit =
@@ -422,6 +431,7 @@ export async function registerRecordsRestApi(app: FastifyInstance): Promise<void
         limit,
         offset: parsePositiveInt(request.query.offset, 0),
         includeDeleted,
+        includeInactive,
         access: { me },
       })
       return reply.send({

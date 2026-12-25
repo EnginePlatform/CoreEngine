@@ -6,11 +6,15 @@ import type {
 } from '@/modules/config/services/listFilterSettings'
 import {
   RELATED_LIST_FILTER_KEY,
+  RELATED_LIST_OPERATOR_NONE,
+  RELATED_LIST_OPERATOR_SOME,
+  RELATED_LIST_RECORDS_FIELD,
   listFilterableFields,
   resolveConditionFieldWidth,
   resolveListFilterConditionLabel,
 } from '@/modules/config/services/listFilterSettings'
 import {
+  ensureDynamicFilterContext,
   isDynamicFilterValue,
   resolveDynamicFilterValue,
   resolveDynamicFilterValueForField,
@@ -48,6 +52,8 @@ const OPERATOR_LABELS: Record<string, string> = {
   _lte: 'Less or equal',
   _null: 'Is empty',
   _nnull: 'Is not empty',
+  _some: 'Has records',
+  _none: 'No records',
 }
 
 export function isUserVisibleCondition(condition: ListFilterCondition): boolean {
@@ -60,7 +66,27 @@ export function filterOperatorLabel(operator: string): string {
   return OPERATOR_LABELS[operator] ?? operator
 }
 
-const NO_VALUE_OPERATORS = new Set(['_null', '_nnull'])
+const NO_VALUE_OPERATORS = new Set(['_null', '_nnull', '_some', '_none'])
+
+export function isRelatedListExistenceOperator(operator: string): boolean {
+  return operator === RELATED_LIST_OPERATOR_SOME || operator === RELATED_LIST_OPERATOR_NONE
+}
+
+export function isRelatedListExistenceCondition(
+  condition: {
+    field?: string
+    operator: string
+    relatedList?: ListFilterRelatedListRef
+  },
+): boolean {
+  return Boolean(
+    condition.relatedList?.collection?.trim()
+    && (
+      condition.field === RELATED_LIST_RECORDS_FIELD
+      || isRelatedListExistenceOperator(condition.operator)
+    ),
+  )
+}
 
 /** Empty select/FK values that must not become query predicates. */
 export function isEmptyFilterValue(value: unknown): boolean {
@@ -90,6 +116,7 @@ export function isApplicableFilterCondition(
   condition: ListFilterConditionInput,
 ): boolean {
   if (NO_VALUE_OPERATORS.has(condition.operator)) return true
+  if (isRelatedListExistenceCondition(condition)) return true
   if (isBooleanFieldType(condition.type)) {
     return coerceBooleanFilterValue(condition.value) !== null
   }
@@ -102,12 +129,17 @@ export function isApplicableFilterCondition(
  */
 export function hasUnsatisfiedRequiredFilters(
   conditions: Array<
-    Pick<ListFilterCondition, 'required' | 'operator' | 'value'> & { type?: string }
+    Pick<ListFilterCondition, 'required' | 'operator' | 'value'> & {
+      type?: string
+      field?: string
+      relatedList?: ListFilterCondition['relatedList']
+    }
   >,
 ): boolean {
   return conditions.some((condition) => {
     if (condition.required !== true) return false
     if (NO_VALUE_OPERATORS.has(condition.operator)) return false
+    if (isRelatedListExistenceCondition(condition)) return false
     if (isBooleanFieldType(condition.type)) {
       return coerceBooleanFilterValue(condition.value) === null
     }
@@ -133,6 +165,7 @@ function isNumericFieldType(type: string | undefined): boolean {
 export function normalizeConditionValue(condition: ListFilterConditionInput): unknown {
   if (condition.operator === '_null') return true
   if (condition.operator === '_nnull') return true
+  if (isRelatedListExistenceOperator(condition.operator)) return true
   if (isDynamicFilterValue(condition.value)) return condition.value
   // Number(null) === 0 — never coerce empty select/FK values into a real predicate.
   if (isEmptyFilterValue(condition.value)) return null
@@ -178,13 +211,14 @@ export function buildListFilter(
   logic: FilterLogic,
 ): Record<string, unknown> {
   const filters = conditions
+    .map((condition) => ({
+      ...condition,
+      value: resolveConditionValueForQuery(condition),
+    }))
     .filter(isApplicableFilterCondition)
     .map((condition) => {
       const comparison = {
-        [condition.operator]: normalizeConditionValue({
-          ...condition,
-          value: resolveConditionValueForQuery(condition),
-        }),
+        [condition.operator]: normalizeConditionValue(condition),
       }
       const leafFilter = nestRelationFilter(condition.field, comparison)
       const relatedList = condition.relatedList
@@ -194,6 +228,7 @@ export function buildListFilter(
           || relatedList.relatedField?.trim()
             ? 'shared'
             : 'reverse'
+        const existence = isRelatedListExistenceCondition(condition)
         return {
           [RELATED_LIST_FILTER_KEY]: {
             collection: relatedList.collection.trim(),
@@ -208,7 +243,14 @@ export function buildListFilter(
             ...(relatedList.bindingKey?.trim()
               ? { bindingKey: relatedList.bindingKey.trim() }
               : {}),
-            filter: leafFilter,
+            ...(existence
+              ? {
+                  match:
+                    condition.operator === RELATED_LIST_OPERATOR_NONE
+                      ? 'none'
+                      : 'some',
+                }
+              : { filter: leafFilter }),
           },
         }
       }
@@ -473,6 +515,8 @@ export async function buildListFilterMetaBlock(
 ): Promise<ListFilterMetaBlock> {
   if (!collection || conditions.length === 0) return {}
 
+  await ensureDynamicFilterContext()
+
   let fieldsByName = new Map<string, FilterableField>()
   try {
     const fields = await listFilterableFields(collection)
@@ -497,7 +541,7 @@ export async function buildListFilterMetaBlock(
     const key = uniqueFilterMetaKey(baseLabel, field, usedKeys)
 
     const rawValue = condition.value ?? null
-    // Keep interactive Date / local strings as-is; only expand $today / $yesterday.
+    // Keep interactive Date / local strings as-is; expand $today / $CURRENT_LOCATION.
     const value =
       resolveDynamic && isDynamicFilterValue(rawValue)
         ? resolveDynamicFilterValueForField(rawValue, condition.type)

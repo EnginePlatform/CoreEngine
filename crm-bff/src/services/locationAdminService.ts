@@ -9,6 +9,8 @@ export interface AppLocationProfile {
   logo: string | null
   /** Catalog region id (crm_schema.region / record id). */
   region: string | null
+  /** Destination location for in-house specimen transfers. */
+  in_house_transfer: string | null
   phone: string | null
   email: string | null
   note: string | null
@@ -39,13 +41,15 @@ interface AppLocationRow {
   address: unknown
   logo: string | null
   region: string | null
+  in_house_transfer: string | null
   phone: string | null
   email: string | null
   note: string | null
 }
 
 const LOCATION_COLUMNS_SQL = `r.id::text AS id, r.name, r.is_active, r.code,
-       r.address, r.logo::text AS logo, r.region::text AS region, r.phone, r.email, r.note`
+       r.address, r.logo::text AS logo, r.region::text AS region,
+       r.in_house_transfer::text AS in_house_transfer, r.phone, r.email, r.note`
 
 const LOCATION_CODE_MAX = 16
 const LOCATION_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
@@ -128,6 +132,29 @@ function normalizeCatalogRegionId(value: unknown): string | null {
   return id
 }
 
+/** Location M2O: UUID or `{ id }`; rejects free-typed names. */
+function normalizeInHouseTransferId(value: unknown): string | null {
+  const id = normalizeFileId(value)
+  if (!id) return null
+  if (!UUID_RE.test(id)) {
+    throw new Error(
+      'In-house transfer must be selected from the list (not typed as free text)',
+    )
+  }
+  return id
+}
+
+async function assertInHouseTransfer(
+  destinationId: string | null,
+  locationId?: string,
+): Promise<void> {
+  if (!destinationId) return
+  if (locationId && destinationId === locationId) {
+    throw new Error('In-house transfer cannot point at the same location')
+  }
+  await assertLocationExists(destinationId)
+}
+
 function asAddress(value: unknown): Record<string, unknown> | null {
   if (!value) return null
   if (typeof value === 'string') {
@@ -148,6 +175,7 @@ function mapProfile(row: AppLocationRow): AppLocationProfile {
     address: asAddress(row.address),
     logo: row.logo || null,
     region: row.region || null,
+    in_house_transfer: row.in_house_transfer || null,
     phone: row.phone || null,
     email: row.email || null,
     note: row.note || null,
@@ -215,10 +243,12 @@ export async function createAppLocation(
   const id = randomUUID()
   const isActive = input.isActive !== false
   const address = normalizeAddress(input.address)
+  const inHouseTransfer = normalizeInHouseTransferId(input.in_house_transfer)
+  await assertInHouseTransfer(inHouseTransfer, id)
   await query(
     `INSERT INTO public.app_locations
-       (id, name, is_active, code, address, logo, region, phone, email, note)
-     VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6::uuid, $7::uuid, $8, $9, $10)`,
+       (id, name, is_active, code, address, logo, region, in_house_transfer, phone, email, note)
+     VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6::uuid, $7::uuid, $8::uuid, $9, $10, $11)`,
     [
       id,
       name,
@@ -227,6 +257,7 @@ export async function createAppLocation(
       address ? JSON.stringify(address) : null,
       normalizeFileId(input.logo),
       normalizeCatalogRegionId(input.region),
+      inHouseTransfer,
       normalizeText(input.phone),
       normalizeEmail(input.email),
       normalizeText(input.note),
@@ -277,10 +308,17 @@ export async function updateAppLocation(
       ? normalizeAddress(input.address)
       : currentProfile.address
 
+  const nextInHouse =
+    input.in_house_transfer !== undefined
+      ? normalizeInHouseTransferId(input.in_house_transfer)
+      : currentProfile.in_house_transfer
+  await assertInHouseTransfer(nextInHouse, locationId)
+
   await query(
     `UPDATE public.app_locations
      SET name = $2, is_active = $3, code = $4, address = $5::jsonb, logo = $6::uuid,
-         region = $7::uuid, phone = $8, email = $9, note = $10, updated_at = now()
+         region = $7::uuid, in_house_transfer = $8::uuid, phone = $9, email = $10,
+         note = $11, updated_at = now()
      WHERE id = $1::uuid`,
     [
       locationId,
@@ -292,6 +330,7 @@ export async function updateAppLocation(
       input.region !== undefined
         ? normalizeCatalogRegionId(input.region)
         : currentProfile.region,
+      nextInHouse,
       input.phone !== undefined ? normalizeText(input.phone) : currentProfile.phone,
       input.email !== undefined ? normalizeEmail(input.email) : currentProfile.email,
       input.note !== undefined ? normalizeText(input.note) : currentProfile.note,
@@ -343,6 +382,9 @@ export function locationInputFromRecordData(
   if ('address' in data) input.address = data.address as AppLocationProfile['address']
   if ('logo' in data) input.logo = data.logo as AppLocationProfile['logo']
   if ('region' in data) input.region = data.region as AppLocationProfile['region']
+  if ('in_house_transfer' in data) {
+    input.in_house_transfer = data.in_house_transfer as AppLocationProfile['in_house_transfer']
+  }
   if ('phone' in data) input.phone = data.phone as string | null
   if ('email' in data) input.email = data.email as string | null
   if ('note' in data) input.note = data.note as string | null

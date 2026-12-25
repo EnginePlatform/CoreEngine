@@ -41,8 +41,10 @@ import {
 } from '@/core/dynamicPicklist'
 import { useTranslation, useTranslatedCollection } from '@/core/translation'
 import {
+  canAttachFilesFromAction,
   canCreateEntity,
   canReadEntity,
+  canShowRelatedFilesField,
   useEntityPermissions,
 } from '@/core/entityPermissions'
 import { useRecordEditAccess } from '@/core/useRecordEditAccess'
@@ -90,6 +92,7 @@ const { isNarrow } = useNarrowViewport()
 const {
   canDelete: canDeleteRecord,
   canModifyAll: canModifyAllRecords,
+  canSeeFiles,
 } = useEntityPermissions(() => props.collection)
 const { canEdit: canUpdateRecord } = useRecordEditAccess(
   () => props.collection,
@@ -374,7 +377,28 @@ function onPathChange(payload: CrmStagePathChange): void {
   emit('path-change', { updates })
 }
 
-const tabs = computed(() => props.component.tabs ?? [])
+function recordPageComponentVisible(component: RecordPageComponent): boolean {
+  if (component.type === 'files') return canSeeFiles.value
+  if (component.type === 'relatedList') {
+    return relatedListFieldsFor(component).length > 0
+  }
+  if (component.type === 'tabs') {
+    return (component.tabs ?? []).some((tab) =>
+      (tab.components ?? []).some(recordPageComponentVisible),
+    )
+  }
+  if (component.type === 'fieldGroup') {
+    const children = component.components ?? []
+    return children.length === 0 || children.some(recordPageComponentVisible)
+  }
+  return true
+}
+
+const tabs = computed(() =>
+  (props.component.tabs ?? []).filter((tab) =>
+    (tab.components ?? []).some(recordPageComponentVisible),
+  ),
+)
 
 watch(
   () => [tabs.value, props.component.defaultTabId] as const,
@@ -439,6 +463,9 @@ const highlightsBarActions = computed((): HighlightsBarAction[] => {
           canCreateTarget: canCreateEntity,
           sourceWritable: showEditRecord.value,
         })
+      }
+      if (!canAttachFilesFromAction(props.collection, action)) {
+        return false
       }
       return (
         showEditRecord.value
@@ -563,7 +590,11 @@ function relatedListFieldsFor(component: RecordPageComponent): LayoutFieldMetada
   const fromLayout = props.relatedListFields?.[component.id]
   if (fromLayout?.length) {
     return fromLayout
-      .filter((field) => canReadEntity(field.relatedCollection))
+      .filter(
+        (field) =>
+          canShowRelatedFilesField(props.collection, field) &&
+          (field.component === 'Files' || canReadEntity(field.relatedCollection)),
+      )
       .map((field) => ({
         ...field,
         span: 12,
@@ -756,7 +787,7 @@ function componentGridStyle(component: RecordPageComponent): Record<string, stri
           show-actions
           show-view-all
           :m2a-editable="m2aEditable"
-          :files-readonly="!showEditRecord"
+          :files-readonly="Boolean(recordArchived) || !canWriteOwnedRow"
           @blocks-saved="emit('blocks-saved', $event)"
           @related-changed="emit('related-changed')"
         />
@@ -767,7 +798,7 @@ function componentGridStyle(component: RecordPageComponent): Record<string, stri
     <div v-else-if="component.type === 'relatedList'" class="hidden" aria-hidden="true" />
 
     <div
-      v-else-if="component.type === 'files' && pageFilesField"
+      v-else-if="component.type === 'files' && pageFilesField && canSeeFiles"
       class="rounded-lg border border-line bg-panel p-3"
     >
       <AttachedDataTableField
@@ -775,9 +806,11 @@ function componentGridStyle(component: RecordPageComponent): Record<string, stri
         :model-value="modelValue"
         :parent-id="recordId"
         :parent-name="collection"
-        :readonly="!showEditRecord"
+        :readonly="Boolean(recordArchived) || !canWriteOwnedRow"
       />
     </div>
+
+    <div v-else-if="component.type === 'files'" class="hidden" aria-hidden="true" />
 
     <div
       v-else-if="component.type === 'activityLog' && pageActivityLogField"

@@ -174,6 +174,7 @@ async function loadExistingSlotKeys(options: GenerateScheduleOptions): Promise<S
     limit: -1,
     filter,
     fields: ['provider', 'type', 'date_start', 'date_end'],
+    includeInactive: true,
     access: SYSTEM_RECORD_ACCESS,
   })
 

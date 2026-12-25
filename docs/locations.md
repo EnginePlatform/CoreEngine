@@ -9,7 +9,7 @@ Setup UI: **Setup → Locations**. Security layers: [`security.md`](./security.m
 | Concept | Description |
 |---------|-------------|
 | **Location** | A site / clinic partition (`app_locations`). Operators create and delete locations in Setup; profile fields edit on `/object/location/:id`. |
-| **`location_id`** | System Lookup on most business objects → Locations. Stamped and filtered from verified identity — never from request headers, query, or body. |
+| **`location_id`** | System Lookup on most business objects → Locations. **Editable** (not read-only) on create and edit. Stamped and filtered from verified identity — never from request headers, query, or body. |
 | **Home location** | User’s assigned site (`app_users.location_id`). Scoped users see that site’s rows (plus shared rows — see below). |
 | **Access all locations** | Explicit, audited grant (`access_all_locations`). No location filter on reads; creates must supply `location_id`. **Not** implied by Admin. |
 | **View all locations** (role × object) | Setup → Roles matrix **All locations**. Read-only cross-site on that object (still needs Read). Does **not** allow create/update/delete outside home location. Independent of owner View all and of user Access all locations. |
@@ -21,8 +21,8 @@ Configure on **Setup → Users** (and the signed-in user menu Location picker).
 
 | Grant | Behavior |
 |-------|----------|
-| Home location only | `resolveLocationScope` → **scoped**. Lists/detail filter to home **or** null `location_id`. Update/delete require a matching home `location_id`. Cannot change `location_id` on record update. |
-| Access all locations | Mode **all**. Sees every site; must set Location on create. Picking a concrete location in the user menu clears the all-locations grant. |
+| Home location only | `resolveLocationScope` → **scoped**. Lists/detail filter to home **or** null `location_id`. Update/delete require a matching home `location_id`. The Location field stays editable in the UI; BFF still rejects a scoped Location change on update. |
+| Access all locations | Mode **all**. Sees every site; must set Location on create; may reassign Location on edit. Picking a concrete location in the user menu clears the all-locations grant. |
 | Neither | **Fail closed** on location-scoped objects (including admins without an explicit grant). |
 
 Automation / n8n / MCP / Integration users need a home location or explicit all-locations — missing both fails closed.
@@ -39,6 +39,8 @@ Independent of Owner RLS (both can apply).
 | Object has no `location_id` | Not location-filtered (document catalogs: `profile`, `doc_*`) |
 
 **How to share one equipment / catalog row across sites:** clear Location on the record (all-locations users or Admin can do this on edit). Scoped users then see it in every location; updates stay with all-locations grants. Site-specific rows stay filtered. All-locations creates must supply an **active** `location_id`.
+
+**Saved list filter `$CURRENT_LOCATION`:** convenience default only. The SPA resolves it from the session site; All locations resolves it to empty. It does not replace BFF location ACL. Related-list Has / No records checks on a location-scoped object still use the caller’s verified site. Shared objects are not hidden by this token.
 
 ## Share between locations (object-level)
 
@@ -81,6 +83,7 @@ Archive cold rows stamp and filter on `location_id`. See [`archive-engine.md`](.
 4. Leave Location empty on rows that must be visible in every site (e.g. shared equipment).
 5. For whole objects that are always global catalogs, use **Share between locations** instead of per-row empty Location.
 6. Provision automation users with home or all-locations before calling location-scoped APIs.
+7. Use `$CURRENT_LOCATION` on saved lists as a default site filter only. Keep Share between locations Off on objects that must stay site-scoped.
 
 ## Related code
 

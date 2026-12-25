@@ -142,6 +142,7 @@ export async function cascadeInheritedOwners(input: {
       filter: { [child.parentField]: { _eq: parentId } },
       fields: ['id', ROW_OWNER_FIELD],
       limit: DEFAULT_BATCH_LIMIT,
+      includeInactive: true,
       access: SYSTEM_RECORD_ACCESS,
     })
     for (const row of list.nodes) {
@@ -251,6 +252,7 @@ export async function transferOwnedRecords(input: {
       filter: { [ROW_OWNER_FIELD]: { _eq: fromOwnerId } },
       fields: ['id', ROW_OWNER_FIELD],
       limit: maxPerEntity,
+      includeInactive: true,
       access: input.access,
     })
 

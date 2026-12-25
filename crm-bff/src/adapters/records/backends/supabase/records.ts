@@ -13,6 +13,11 @@ import { formatAppointmentTimeOrderError } from '../../../../computed/assertAppo
 import { formatUniqueViolationError } from '../../../../schema/uniqueGroups.js'
 import { filterM2OSearchLabelFields } from '../../m2oSearchAccess.js'
 import { loadM2ORelations, loadReverseM2OChildren } from '../../relations.js'
+import {
+  filterMentionsField,
+  isInactiveActiveConstraint,
+  shouldApplyDefaultActiveFilter,
+} from '../../activeListFilter.js'
 
 /** Reserved filter key: parent rows with matching related-list (child) EXISTS. */
 const RELATED_LIST_FILTER_KEY = '_related_list'
@@ -127,7 +132,7 @@ function toPublicRecord(
   else delete merged.is_deleted
   if (relation.hasArchived) merged.is_archived = row.is_archived === true
   else delete merged.is_archived
-  if (relation.hasActive) merged.is_active = row.is_active !== false
+  if (relation.hasActive) merged.is_active = row.is_active === true
   else delete merged.is_active
   return projectFields(merged, fields)
 }
@@ -182,7 +187,7 @@ function envelopeAssignments(
     columns.push('is_active')
     values.push(
       payload.is_active === undefined && existing
-        ? existing.is_active !== false
+        ? existing.is_active === true
         : readBool(payload.is_active, true),
     )
     delete payload.is_active
@@ -215,6 +220,17 @@ function jsonFieldExpr(field: string): string {
 
 function quoteLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`
+}
+
+function compileEnvelopeActiveComparison(
+  column: string,
+  value: unknown,
+  startIndex: number,
+): SqlFragment | null {
+  if (isInactiveActiveConstraint(value)) {
+    return { sql: `${column} IS NOT TRUE`, params: [] }
+  }
+  return compileComparison(column, value, startIndex, false)
 }
 
 function isComparisonFilterValue(value: unknown): boolean {
@@ -313,13 +329,12 @@ async function compileFilter(
       continue
     }
 
-    if (
-      key === 'status' ||
-      key === 'is_deleted' ||
-      key === 'is_archived' ||
-      key === 'is_active'
-    ) {
+    if (key === 'status' || key === 'is_deleted' || key === 'is_archived') {
       consume(compileComparison(key, value, index, false))
+      continue
+    }
+    if (key === 'is_active') {
+      consume(compileEnvelopeActiveComparison(key, value, index))
       continue
     }
 
@@ -358,9 +373,10 @@ async function compileFilter(
 }
 
 /**
- * Compile `{ _related_list: { collection, parentField, filter, … } }` as EXISTS.
+ * Compile `{ _related_list: { collection, parentField, filter, match, … } }`.
  * - reverse: child FK = parent record_id
  * - shared: sibling hub FK = parent hub FK (e.g. both point at Test)
+ * - match `none`: NOT EXISTS; otherwise EXISTS
  */
 async function compileRelatedListFilter(
   parentCollection: string,
@@ -376,16 +392,15 @@ async function compileRelatedListFilter(
     typeof spec.relatedField === 'string' ? spec.relatedField.trim() : ''
   const linkKind =
     spec.linkKind === 'shared' || relatedField ? 'shared' : 'reverse'
+  const matchNone = spec.match === 'none'
   const nestedFilter = spec.filter
-  if (
-    !childApi ||
-    !parentField ||
-    !nestedFilter ||
-    typeof nestedFilter !== 'object' ||
-    Array.isArray(nestedFilter)
-  ) {
-    return null
-  }
+  const hasNestedFilter =
+    Boolean(nestedFilter) &&
+    typeof nestedFilter === 'object' &&
+    !Array.isArray(nestedFilter) &&
+    Object.keys(nestedFilter as Record<string, unknown>).length > 0
+  if (!childApi || !parentField) return null
+  if (!hasNestedFilter && !matchNone && spec.match !== 'some') return null
   if (linkKind === 'shared' && !relatedField) return null
 
   if (linkKind === 'reverse') {
@@ -427,17 +442,35 @@ async function compileRelatedListFilter(
   const entityFilter = childRelation.needsEntityFilter
     ? ` AND ${alias}.entity_api_name = ${quoteLiteral(childApi)}`
     : ''
+  const deletedFilter = childRelation.hasDeleted
+    ? ` AND ${alias}.is_deleted IS NOT TRUE`
+    : childRelation.hasStatus
+      ? ` AND ${alias}.status <> 'archived'`
+      : ''
+  const archivedFilter = childRelation.hasArchived
+    ? ` AND ${alias}.is_archived IS NOT TRUE`
+    : ''
+  const activeFilter =
+    childRelation.hasActive && !filterMentionsField(nestedFilter, 'is_active')
+      ? ` AND ${alias}.is_active IS TRUE`
+      : ''
 
-  const inner = await compileAliasedFilter(
-    childApi,
-    childRelation,
-    nestedFilter,
-    startIndex,
-    alias,
-    0,
-    me,
-  )
-  if (!inner) return null
+  let innerSql = 'TRUE'
+  let innerParams: unknown[] = []
+  if (hasNestedFilter) {
+    const inner = await compileAliasedFilter(
+      childApi,
+      childRelation,
+      nestedFilter,
+      startIndex,
+      alias,
+      0,
+      me,
+    )
+    if (!inner) return null
+    innerSql = inner.sql
+    innerParams = inner.params
+  }
 
   const ownerPromoted = findPromotedField(childRelation, ROW_OWNER_FIELD)
   const ownerColumnExpr = ownerPromoted
@@ -447,17 +480,18 @@ async function compileRelatedListFilter(
     childApi,
     me,
     ownerColumnExpr,
-    startIndex + inner.params.length,
+    startIndex + innerParams.length,
     alias,
   )
   const rlsAnd = rlsFrag ? ` AND ${rlsFrag.sql}` : ''
+  const existsSql =
+    `EXISTS (SELECT 1 FROM ${childRelation.relationSql} ${alias} ` +
+    `WHERE ${joinExpr}${entityFilter}${deletedFilter}${archivedFilter}${activeFilter} ` +
+    `AND (${innerSql})${rlsAnd})`
 
   return {
-    sql:
-      `EXISTS (SELECT 1 FROM ${childRelation.relationSql} ${alias} ` +
-      `WHERE ${joinExpr}${entityFilter} ` +
-      `AND (${inner.sql})${rlsAnd})`,
-    params: [...inner.params, ...(rlsFrag?.params ?? [])],
+    sql: matchNone ? `NOT ${existsSql}` : existsSql,
+    params: [...innerParams, ...(rlsFrag?.params ?? [])],
   }
 }
 
@@ -596,7 +630,7 @@ async function compileAliasedFilter(
       continue
     }
     if (key === 'is_active' && relation.hasActive) {
-      consume(compileComparison(`${alias}.is_active`, value, index, false))
+      consume(compileEnvelopeActiveComparison(`${alias}.is_active`, value, index))
       continue
     }
 
@@ -1286,6 +1320,15 @@ export async function postgresFindMany(
     else if (relation.hasStatus) where.push(`status <> 'archived'`)
   }
   if (relation.hasArchived) where.push(`is_archived IS NOT TRUE`)
+  if (
+    shouldApplyDefaultActiveFilter({
+      hasActive: relation.hasActive,
+      includeInactive: params.includeInactive,
+      filter: params.filter,
+    })
+  ) {
+    where.push(`is_active IS TRUE`)
+  }
 
   const filterFrag = await compileFilter(
     collection,
@@ -1574,6 +1617,7 @@ export async function postgresAggregate(
     groupBy?: string[] | null
     filter?: Record<string, unknown> | null
     limit?: number
+    includeInactive?: boolean
     access?: { me?: MeUser | null } | null
   },
 ): Promise<Record<string, unknown>[]> {
@@ -1583,6 +1627,15 @@ export async function postgresAggregate(
   if (relation.hasDeleted) where.push(`is_deleted IS NOT TRUE`)
   else if (relation.hasStatus) where.push(`status <> 'archived'`)
   if (relation.hasArchived) where.push(`is_archived IS NOT TRUE`)
+  if (
+    shouldApplyDefaultActiveFilter({
+      hasActive: relation.hasActive,
+      includeInactive: options.includeInactive,
+      filter: options.filter,
+    })
+  ) {
+    where.push(`is_active IS TRUE`)
+  }
   const sqlParams = [...base.sqlParams]
   const filterFrag = await compileFilter(
     collection,

@@ -119,7 +119,7 @@ For a remote BFF use `https://…` only. Never put MCP tokens in tickets, chats,
 
 | Tool | Purpose |
 |------|---------|
-| `query_records` | List / get records (facade FLS; row cap `MCP_QUERY_MAX_LIMIT`) |
+| `query_records` | List / get records (facade FLS; row cap `MCP_QUERY_MAX_LIMIT`). Lists default to `is_active = true`; pass `includeInactive` or an `is_active` filter for inactive/all rows. Get-by-id still returns inactive records. |
 | `create_record` | Create record — **runs immediately** (`write`; **not** pending approval) |
 | `update_record` | Patch fields; `owner_id` = Change Owner — **runs immediately** (`write`; **not** pending approval) |
 | `retry_message` | Request Message re-dispatch via External Flow — **queues for Setup → MCP approval** |

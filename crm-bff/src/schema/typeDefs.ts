@@ -503,6 +503,7 @@ export const typeDefs = /* GraphQL */ `
       limit: Int = 50
       offset: Int = 0
       includeDeleted: Boolean = false
+      includeInactive: Boolean = false
     ): RecordPage!
     recordActivities(
       entity: String!
@@ -597,6 +598,7 @@ export const typeDefs = /* GraphQL */ `
       groupBy: [String!]
       filter: JSON
       limit: Int = -1
+      includeInactive: Boolean = false
     ): [JSON!]!
     """Admin: cron jobs owned by the BFF scheduler."""
     scheduledTasks: [ScheduledTask!]!
@@ -840,6 +842,8 @@ export const typeDefs = /* GraphQL */ `
     logo: ID
     """Catalog region id (partition location → clinic region)."""
     region: ID
+    """Destination location for in-house specimen transfers."""
+    in_house_transfer: ID
     phone: String
     email: String
     note: String
@@ -873,6 +877,14 @@ export const typeDefs = /* GraphQL */ `
     canModifyAll: Boolean!
     """Bypass location filter for reads on this entity (still needs canRead). Independent of View all and Access all locations."""
     canViewAllLocations: Boolean!
+    """List / preview / download files on records of this object (still needs Read)."""
+    canSeeFiles: Boolean!
+    """Upload or link files onto records of this object (still needs See files)."""
+    canUploadFiles: Boolean!
+    """Edit file metadata on records of this object (still needs See files)."""
+    canChangeFiles: Boolean!
+    """Unlink / delete files on records of this object (still needs See files)."""
+    canDeleteFiles: Boolean!
     """Highest field sensitivity tier readable on this entity (0 none, 1 restricted, 2 confidential)."""
     maxReadSensitivity: Int!
     """Highest field sensitivity tier editable on this entity; never above maxReadSensitivity."""
@@ -896,6 +908,10 @@ export const typeDefs = /* GraphQL */ `
     canViewAll: Boolean
     canModifyAll: Boolean
     canViewAllLocations: Boolean
+    canSeeFiles: Boolean
+    canUploadFiles: Boolean
+    canChangeFiles: Boolean
+    canDeleteFiles: Boolean
     maxReadSensitivity: Int
     maxEditSensitivity: Int
   }
@@ -950,6 +966,7 @@ export const typeDefs = /* GraphQL */ `
     address: JSON
     logo: ID
     region: ID
+    in_house_transfer: ID
     phone: String
     email: String
     note: String
@@ -962,6 +979,7 @@ export const typeDefs = /* GraphQL */ `
     address: JSON
     logo: ID
     region: ID
+    in_house_transfer: ID
     phone: String
     email: String
     note: String

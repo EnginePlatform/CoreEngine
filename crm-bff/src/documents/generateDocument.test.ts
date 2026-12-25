@@ -257,6 +257,7 @@ describe('generateDocument (Phase 1 + Phase 2)', () => {
     expect(createRecord).not.toHaveBeenCalled()
     expect(assertMeEntityPermission.mock.calls).toEqual([
       [me, 'opportunity', 'read'],
+      [me, 'opportunity', 'uploadFiles'],
     ])
   })
 

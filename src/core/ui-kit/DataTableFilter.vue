@@ -16,6 +16,9 @@ import {
   ALL_RECORDS_FILTER_ID,
   ALL_RECORDS_FILTER,
   DEFAULT_FILTER_FIELD_WIDTH,
+  RELATED_LIST_OPERATOR_NONE,
+  RELATED_LIST_OPERATOR_SOME,
+  RELATED_LIST_RECORDS_FIELD,
   resolveConditionFieldWidth,
   resolveListFilterConditionDefaultLabel,
   resolveListFilterConditionLabel,
@@ -46,6 +49,7 @@ import {
   isEmptyFilterValue,
   filterConditionComponentProps,
   isAutoCompleteFilterComponent,
+  isRelatedListExistenceCondition,
   resolveFilterValueComponent,
 } from '@/core/listFilterUtils'
 import {
@@ -54,9 +58,15 @@ import {
 } from '@/core/relatedListCascade'
 import { isDateComponent } from '@/core/dateFormatting'
 import {
+  DYNAMIC_FILTER_TOKEN_CURRENT_LOCATION,
+  DYNAMIC_FILTER_TOKEN_CURRENT_USER,
   DYNAMIC_FILTER_TOKEN_TODAY,
   DYNAMIC_FILTER_TOKEN_YESTERDAY,
+  isCurrentLocationFilterValue,
+  isCurrentUserFilterValue,
   isDynamicFilterValue,
+  isLocationLookupFilterField,
+  isUserLookupFilterField,
   resolveDynamicFilterValue,
 } from '@/core/dynamicFilterValues'
 import { resolvePrimeVueComponent } from '@/core/primevue'
@@ -258,6 +268,22 @@ const dynamicDateValueOptions = computed(() => [
   { label: t('view.dynamicValue.yesterday', 'Yesterday'), value: DYNAMIC_FILTER_TOKEN_YESTERDAY },
 ])
 
+const locationValueModeOptions = computed(() => [
+  { label: t('view.dynamicValue.fixedLocation', 'Fixed location'), value: 'fixed' as const },
+  {
+    label: t('view.dynamicValue.sessionLocation', 'Session location'),
+    value: 'session' as const,
+  },
+])
+
+const userValueModeOptions = computed(() => [
+  { label: t('view.dynamicValue.fixedUser', 'Fixed user'), value: 'fixed' as const },
+  {
+    label: t('view.dynamicValue.sessionUser', 'Session user'),
+    value: 'session' as const,
+  },
+])
+
 const LOGIC_OPTIONS = [
   { label: t('filter.allConditions', 'All conditions (AND)'), value: 'and' },
   { label: t('filter.anyCondition', 'Any condition (OR)'), value: 'or' },
@@ -273,6 +299,11 @@ const CONDITION_OPTIONS = [
   { label: t('filter.lessOrEqual', 'Less or equal'), value: '_lte' },
   { label: t('filter.isEmpty', 'Is empty'), value: '_null' },
   { label: t('filter.isNotEmpty', 'Is not empty'), value: '_nnull' },
+]
+
+const RELATED_LIST_EXISTENCE_OPTIONS = [
+  { label: t('filter.hasRecords', 'Has records'), value: RELATED_LIST_OPERATOR_SOME },
+  { label: t('filter.noRecords', 'No records'), value: RELATED_LIST_OPERATOR_NONE },
 ]
 
 const savedFilterOptions = computed(() => [
@@ -513,7 +544,9 @@ function cloneField(field: DraggableFilterField): FilterConditionDraft {
     component: field.component,
     relatedCollection: field.relatedCollection,
     ...(relatedList ? { relatedList } : {}),
-    operator: '_eq',
+    operator: field.field === RELATED_LIST_RECORDS_FIELD
+      ? RELATED_LIST_OPERATOR_SOME
+      : '_eq',
     value: defaultConditionValue(field),
     userVisible: true,
     required: false,
@@ -539,11 +572,15 @@ async function selectRelatedList(relatedListId: string): Promise<void> {
       option.relatedCollection,
       toListFilterRelatedListRef(option),
     )
+    const paletteFields = [
+      relatedListRecordsField(option),
+      ...nextFields,
+    ]
     relatedListFieldsByOptionId.value = {
       ...relatedListFieldsByOptionId.value,
-      [option.id]: nextFields,
+      [option.id]: paletteFields,
     }
-    relatedListFields.value = nextFields
+    relatedListFields.value = paletteFields
   } catch {
     relatedListFields.value = []
   } finally {
@@ -1073,6 +1110,50 @@ function isDateCondition(condition: FilterConditionDraft): boolean {
   return isDateComponent(condition.component)
 }
 
+function isLocationCondition(condition: FilterConditionDraft): boolean {
+  return isLocationLookupFilterField(condition)
+}
+
+function locationValueMode(condition: FilterConditionDraft): 'fixed' | 'session' {
+  return isCurrentLocationFilterValue(condition.value) ? 'session' : 'fixed'
+}
+
+function setLocationValueMode(
+  condition: FilterConditionDraft,
+  mode: 'fixed' | 'session',
+): void {
+  if (mode === 'session') {
+    condition.value = DYNAMIC_FILTER_TOKEN_CURRENT_LOCATION
+    autoCompleteSelections[condition.id] = null
+    return
+  }
+  if (isCurrentLocationFilterValue(condition.value)) {
+    condition.value = null
+  }
+}
+
+function isUserCondition(condition: FilterConditionDraft): boolean {
+  return isUserLookupFilterField(condition)
+}
+
+function userValueMode(condition: FilterConditionDraft): 'fixed' | 'session' {
+  return isCurrentUserFilterValue(condition.value) ? 'session' : 'fixed'
+}
+
+function setUserValueMode(
+  condition: FilterConditionDraft,
+  mode: 'fixed' | 'session',
+): void {
+  if (mode === 'session') {
+    condition.value = DYNAMIC_FILTER_TOKEN_CURRENT_USER
+    autoCompleteSelections[condition.id] = null
+    return
+  }
+  if (isCurrentUserFilterValue(condition.value)) {
+    condition.value = null
+  }
+}
+
 function dateValueMode(condition: FilterConditionDraft): 'fixed' | 'relative' {
   return dateValueModes[condition.id] ??
     (isDynamicFilterValue(condition.value) ? 'relative' : 'fixed')
@@ -1151,8 +1232,28 @@ function conditionComponentProps(
   )
 }
 
+function relatedListRecordsField(option: RelatedListFilterOption): FilterableField {
+  return {
+    field: RELATED_LIST_RECORDS_FIELD,
+    label: t('filter.relatedRecords', 'Records'),
+    type: 'boolean',
+    component: 'InputText',
+    relatedList: toListFilterRelatedListRef(option),
+  }
+}
+
+function conditionOperatorOptions(condition: FilterConditionDraft) {
+  return isRelatedListExistenceCondition(condition)
+    ? RELATED_LIST_EXISTENCE_OPTIONS
+    : CONDITION_OPTIONS
+}
+
 function isNoValueOperator(condition: FilterConditionDraft): boolean {
-  return condition.operator === '_null' || condition.operator === '_nnull'
+  return (
+    condition.operator === '_null'
+    || condition.operator === '_nnull'
+    || isRelatedListExistenceCondition(condition)
+  )
 }
 
 function isAutoCompleteCondition(condition: FilterConditionDraft): boolean {
@@ -1268,6 +1369,7 @@ async function syncAutoCompleteSelections(
     const value = condition.value
     if (
       !condition.relatedCollection ||
+      isDynamicFilterValue(value) ||
       (typeof value !== 'string' && typeof value !== 'number')
     ) {
       autoCompleteSelections[condition.id] = null
@@ -1591,14 +1693,14 @@ async function syncAutoCompleteSelections(
               item-key="id"
               handle=".list-filter-condition__drag"
               v-bind="DIALOG_SORTABLE_ATTRS"
-              class="flex flex-col gap-[0.4rem] min-h-[10rem] p-3"
+              class="list-filter-conditions flex flex-col gap-[0.25rem] min-h-[10rem] p-2"
               @start="onFilterDragStart"
               @end="onFilterDragEnd"
             >
               <div
                 v-for="(condition, index) in conditions"
                 :key="condition.id"
-                class="list-filter-condition flex flex-wrap items-center gap-2 rounded-md border border-line bg-panel p-[0.4rem_0.55rem]"
+                class="list-filter-condition rounded-md border border-line bg-panel"
               >
                 <button
                   type="button"
@@ -1619,17 +1721,19 @@ async function syncAutoCompleteSelections(
                 <Select
                   v-model="condition.operator"
                   class="list-filter-condition__operator shrink-0"
-                  :options="CONDITION_OPTIONS"
+                  :options="conditionOperatorOptions(condition)"
                   option-label="label"
                   option-value="value"
+                  size="small"
                   :aria-label="t('filter.operator', 'Operator')"
                 />
-                <div class="list-filter-condition__value flex min-w-0 flex-1 items-center gap-1.5">
+                <div class="list-filter-condition__value flex min-w-0 items-center gap-1">
                   <InputText
                     v-if="isNoValueOperator(condition)"
                     model-value=""
                     disabled
                     :placeholder="t('filter.value', 'Value')"
+                    size="small"
                     class="w-full"
                   />
                   <template v-else-if="isDateCondition(condition)">
@@ -1639,6 +1743,7 @@ async function syncAutoCompleteSelections(
                       :options="dateValueModeOptions"
                       option-label="label"
                       option-value="value"
+                      size="small"
                       :aria-label="t('filter.value', 'Value')"
                       @update:model-value="setDateValueMode(condition, $event as 'fixed' | 'relative')"
                     />
@@ -1649,6 +1754,7 @@ async function syncAutoCompleteSelections(
                       :options="dynamicDateValueOptions"
                       option-label="label"
                       option-value="value"
+                      size="small"
                       @update:model-value="condition.value = $event"
                     />
                     <component
@@ -1657,6 +1763,84 @@ async function syncAutoCompleteSelections(
                       v-model="condition.value"
                       class="min-w-0 flex-1"
                       v-bind="conditionComponentProps(condition)"
+                    />
+                  </template>
+                  <template v-else-if="isLocationCondition(condition)">
+                    <Select
+                      :model-value="locationValueMode(condition)"
+                      class="list-filter-condition__date-mode shrink-0"
+                      :options="locationValueModeOptions"
+                      option-label="label"
+                      option-value="value"
+                      size="small"
+                      :aria-label="t('filter.value', 'Value')"
+                      @update:model-value="setLocationValueMode(condition, $event as 'fixed' | 'session')"
+                    />
+                    <InputText
+                      v-if="locationValueMode(condition) === 'session'"
+                      :model-value="t('view.dynamicValue.sessionLocationToken', '$CURRENT_LOCATION')"
+                      class="min-w-0 flex-1"
+                      size="small"
+                      disabled
+                    />
+                    <component
+                      :is="conditionComponent(condition)"
+                      v-else-if="
+                        conditionComponent(condition) &&
+                        !isAutoCompleteCondition(condition)
+                      "
+                      v-model="condition.value"
+                      class="min-w-0 flex-1"
+                      v-bind="conditionComponentProps(condition)"
+                    />
+                    <component
+                      :is="conditionComponent(condition)"
+                      v-else-if="conditionComponent(condition)"
+                      class="min-w-0 flex-1"
+                      :model-value="autoCompleteSelections[condition.id]"
+                      :suggestions="autoCompleteSuggestions[condition.id] ?? []"
+                      v-bind="conditionComponentProps(condition)"
+                      @update:model-value="updateAutoCompleteValue(condition, $event)"
+                      @complete="searchAutoCompleteOptions(condition, $event)"
+                    />
+                  </template>
+                  <template v-else-if="isUserCondition(condition)">
+                    <Select
+                      :model-value="userValueMode(condition)"
+                      class="list-filter-condition__date-mode shrink-0"
+                      :options="userValueModeOptions"
+                      option-label="label"
+                      option-value="value"
+                      size="small"
+                      :aria-label="t('filter.value', 'Value')"
+                      @update:model-value="setUserValueMode(condition, $event as 'fixed' | 'session')"
+                    />
+                    <InputText
+                      v-if="userValueMode(condition) === 'session'"
+                      :model-value="t('view.dynamicValue.sessionUserToken', '$CURRENT_USER')"
+                      class="min-w-0 flex-1"
+                      size="small"
+                      disabled
+                    />
+                    <component
+                      :is="conditionComponent(condition)"
+                      v-else-if="
+                        conditionComponent(condition) &&
+                        !isAutoCompleteCondition(condition)
+                      "
+                      v-model="condition.value"
+                      class="min-w-0 flex-1"
+                      v-bind="conditionComponentProps(condition)"
+                    />
+                    <component
+                      :is="conditionComponent(condition)"
+                      v-else-if="conditionComponent(condition)"
+                      class="min-w-0 flex-1"
+                      :model-value="autoCompleteSelections[condition.id]"
+                      :suggestions="autoCompleteSuggestions[condition.id] ?? []"
+                      v-bind="conditionComponentProps(condition)"
+                      @update:model-value="updateAutoCompleteValue(condition, $event)"
+                      @complete="searchAutoCompleteOptions(condition, $event)"
                     />
                   </template>
                   <component
@@ -1687,15 +1871,16 @@ async function syncAutoCompleteSelections(
                     @update:model-value="condition.value = $event"
                   />
                 </div>
+                <div class="list-filter-condition__actions">
                 <label
-                  class="list-filter-condition__meta inline-flex shrink-0 items-center gap-1.5 text-[0.75rem] text-surface-600"
+                  class="list-filter-condition__meta inline-flex shrink-0 items-center gap-1 text-[0.75rem] text-surface-600"
                   :title="t('filter.userVisible', 'Visible to users')"
                 >
                   <ToggleSwitch v-model="condition.userVisible" :disabled="condition.required === true" />
                   <span class="list-filter-condition__meta-label">{{ t('filter.userVisible', 'Visible') }}</span>
                 </label>
                 <label
-                  class="list-filter-condition__meta inline-flex shrink-0 items-center gap-1.5 text-[0.75rem] text-surface-600"
+                  class="list-filter-condition__meta inline-flex shrink-0 items-center gap-1 text-[0.75rem] text-surface-600"
                   :title="t('filter.requiredHint', 'Do not show results until this filter has a value')"
                 >
                   <ToggleSwitch
@@ -1704,15 +1889,18 @@ async function syncAutoCompleteSelections(
                   />
                   <span class="list-filter-condition__meta-label">{{ t('filter.required', 'Required') }}</span>
                 </label>
-                <label class="list-filter-condition__meta inline-flex shrink-0 items-center gap-1 text-[0.75rem] text-surface-600">
-                  <span class="list-filter-condition__meta-label">{{ t('filter.fieldWidth', 'Width') }}</span>
+                <label
+                  class="list-filter-condition__meta inline-flex shrink-0 items-center gap-1 text-[0.75rem] text-surface-600"
+                  :title="t('filter.fieldWidth', 'Field width')"
+                >
                   <InputNumber
                     v-model="condition.fieldWidth"
                     :min="1"
                     :max="12"
+                    size="small"
                     show-buttons
                     button-layout="horizontal"
-                    :input-style="{ width: '2.5rem' }"
+                    :input-style="{ width: '1.75rem' }"
                   />
                   <span class="text-muted-color">/12</span>
                 </label>
@@ -1726,6 +1914,7 @@ async function syncAutoCompleteSelections(
                   :aria-label="t('common.remove', 'Remove')"
                   @click="removeCondition(index)"
                 />
+                </div>
               </div>
             </VueDraggableNext>
           </div>
@@ -1880,6 +2069,10 @@ async function syncAutoCompleteSelections(
   color: var(--app-text, var(--p-text-color));
 }
 
+.list-filter-conditions {
+  container-type: inline-size;
+}
+
 .list-filter-designer__panel {
   border: 0;
   border-radius: 8px;
@@ -1925,28 +2118,74 @@ async function syncAutoCompleteSelections(
   color: var(--app-text-muted, var(--p-text-muted-color));
 }
 
+.list-filter-condition {
+  display: grid;
+  grid-template-columns:
+    1.15rem
+    minmax(7.25rem, 9.75rem)
+    minmax(6.75rem, 8.25rem)
+    minmax(12rem, 1fr)
+    auto;
+  align-items: center;
+  gap: 0.3rem 0.4rem;
+  padding: 0.28rem 0.4rem;
+}
+
 .list-filter-condition__field {
-  width: 11.5rem;
-  min-width: 8rem;
-  max-width: 14rem;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   color: var(--app-text, var(--p-text-color));
 }
 
 .list-filter-condition__operator {
-  width: 9.5rem;
+  width: 100%;
 }
 
 .list-filter-condition__date-mode {
-  width: 8.5rem;
+  width: 11.25rem;
+  min-width: 11.25rem;
 }
 
 .list-filter-condition__value {
-  min-width: 10rem;
+  min-width: 0;
 }
 
-@media (max-width: 1100px) {
-  .list-filter-condition__meta-label {
-    display: none;
+.list-filter-condition__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.list-filter-condition__meta-label {
+  display: none;
+}
+
+@container (max-width: 52rem) {
+  .list-filter-condition {
+    grid-template-columns:
+      1.15rem
+      minmax(7rem, 1fr)
+      minmax(6.5rem, 8.25rem)
+      auto;
+  }
+
+  .list-filter-condition__value {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
+
+  .list-filter-condition__actions {
+    grid-column: 4;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+}
+
+@container (max-width: 32rem) {
+  .list-filter-condition__value,
+  .list-filter-condition__actions {
+    grid-column: 1 / -1;
   }
 }
 </style>

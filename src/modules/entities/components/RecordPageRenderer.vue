@@ -25,6 +25,7 @@ import {
 } from '@/modules/entities/services/recordDetails'
 import {
   canReadEntity,
+  canShowRelatedFilesField,
   ensureEntityPermissions,
 } from '@/core/entityPermissions'
 import { useTranslation } from '@/core/translation'
@@ -173,8 +174,10 @@ async function hydrateRelatedListFields(): Promise<void> {
   await Promise.all(
     relatedComponents.map(async (component) => {
       const schema = await resolveRelatedListBlockLayout(component)
-      next[component.id] = listBlockLayoutRelatedListFields(schema).filter((field) =>
-        canReadEntity(field.relatedCollection),
+      next[component.id] = listBlockLayoutRelatedListFields(schema).filter(
+        (field) =>
+          canShowRelatedFilesField(props.collection, field) &&
+          (field.component === 'Files' || canReadEntity(field.relatedCollection)),
       )
     }),
   )

@@ -21,7 +21,12 @@ import {
   listBlockLayoutRelatedListFields,
   relatedListFieldTabLabel,
 } from '@/modules/config/utils/recordPageRelatedList'
-import { canReadEntity, ensureEntityPermissions } from '@/core/entityPermissions'
+import {
+  canAttachFilesFromAction,
+  canReadEntity,
+  canShowRelatedFilesField,
+  ensureEntityPermissions,
+} from '@/core/entityPermissions'
 import { useTranslation } from '@/core/translation'
 
 const props = defineProps<{
@@ -127,12 +132,22 @@ const displayFields = computed(() => {
       : legacyField.value
         ? [legacyField.value]
         : []
-  return fields.filter((field) => canReadEntity(field.relatedCollection))
+  return fields.filter((field) => {
+    if (!canShowRelatedFilesField(props.collection, field)) return false
+    if (field.component === 'Files') return true
+    return canReadEntity(field.relatedCollection)
+  })
 })
 
-const resolvedActions = computed(() =>
-  usePrefetched.value ? (props.detailActions ?? []) : legacyDetailActions.value,
-)
+const resolvedActions = computed(() => {
+  void permissionsTick.value
+  const actions = usePrefetched.value
+    ? (props.detailActions ?? [])
+    : legacyDetailActions.value
+  return actions.filter((action) =>
+    canAttachFilesFromAction(props.collection, action),
+  )
+})
 
 const isLoading = computed(() =>
   usePrefetched.value ? Boolean(props.loading) : legacyLoading.value,

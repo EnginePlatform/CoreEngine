@@ -9,6 +9,10 @@ export type PermissionMatrixRow = {
   canViewAll: boolean
   canModifyAll: boolean
   canViewAllLocations: boolean
+  canSeeFiles: boolean
+  canUploadFiles: boolean
+  canChangeFiles: boolean
+  canDeleteFiles: boolean
   maxReadSensitivity: number
   maxEditSensitivity: number
 }

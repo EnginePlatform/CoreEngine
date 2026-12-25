@@ -5,7 +5,7 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { generateDocumentPdfBlob } from '@docengine/editor'
 import '@docengine/editor/styles.css'
 import '@docengine/editor/themes/bridge.css'
@@ -29,6 +29,10 @@ import { canAccessDocTemplate } from '@/modules/documents/services/docTemplateRo
 import { resolveSnapshotIdForPin } from '@/modules/documents/services/docTemplateSnapshotService'
 import { loadDocValueById, saveDocValue } from '@/modules/documents/services/docValueService'
 import { signDocumentAssetUrls } from '@/core/graphql/filesProxy'
+import {
+  preloadDocumentPdfRenderer,
+  scheduleDocumentPdfWarmup,
+} from '@/modules/documents/services/docPdfWarmup'
 
 const props = withDefaults(
   defineProps<{
@@ -106,6 +110,7 @@ async function renderHtmlPreview(doc: Record<string, unknown>): Promise<void> {
 
 async function renderPdfPreview(doc: Record<string, unknown>): Promise<void> {
   clearPreview()
+  await preloadDocumentPdfRenderer()
   const blob = await generateDocumentPdfBlob(doc as never, {
     download: false,
   })
@@ -132,6 +137,9 @@ async function loadDocumentView(): Promise<void> {
   savedDocValueId.value = props.docValueId ? String(props.docValueId) : null
   displayMode.value = props.viewMode === 'pdf' ? 'pdf' : 'html'
   clearPreview()
+  if (displayMode.value === 'pdf' || props.attachFile) {
+    void preloadDocumentPdfRenderer()
+  }
 
   try {
     const templateRecord = await loadDocTemplateById(props.templateId)
@@ -203,6 +211,9 @@ async function loadDocumentView(): Promise<void> {
     // Fresh generation only — do not re-attach when reopening an existing doc_value.
     if (props.attachFile && !props.docValueId) {
       try {
+        if (displayMode.value === 'pdf') {
+          await preloadDocumentPdfRenderer()
+        }
         const fileId = await uploadDocumentExportArtifact({
           doc: populatedDoc.value ?? doc,
           mode: displayMode.value,
@@ -381,6 +392,10 @@ watch(hideEmptyValues, () => {
   void signDocumentAssetUrls(populatedDoc.value).then((signed) => {
     void renderHtmlPreview(signed)
   })
+})
+
+onMounted(() => {
+  scheduleDocumentPdfWarmup()
 })
 
 onBeforeUnmount(() => {

@@ -141,7 +141,7 @@ function fieldInput(field: FieldShape) {
     type: str(field.type) || 'STRING',
     interface: str(field.interface) || 'input',
     required: Boolean(field.required),
-    readonly: Boolean(field.readonly),
+    readonly: fieldApi === 'location_id' ? false : Boolean(field.readonly),
     hidden: Boolean(field.hidden),
     options: field.options ?? null,
     displayOptions: field.displayOptions ?? null,

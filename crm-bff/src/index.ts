@@ -66,6 +66,8 @@ import {
 import { readRolePreviewHeader } from './auth/rolePreview.js'
 import { rateLimitConsume, rateLimitPeek, rateLimitReset } from './auth/rateLimit.js'
 import {
+  assertFileDeletable,
+  assertFileParentDeletable,
   assertFileParentWritable,
   assertFileReadable,
   assertFileWritable,
@@ -829,9 +831,9 @@ app.delete<{
       if (!attached) {
         return reply.status(404).send({ error: 'File not found' })
       }
-      await assertFileParentWritable(me, parentCollection, parentRecordId)
+      await assertFileParentDeletable(me, parentCollection, parentRecordId)
     } else {
-      await assertFileWritable(me, request.params.id)
+      await assertFileDeletable(me, request.params.id)
     }
     const deleted = await deleteFileRecord(
       request.params.id,

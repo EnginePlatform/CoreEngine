@@ -14,6 +14,16 @@ Setup → Object Manager field types for free text, and how the Messages (and ot
 - Existing plain `text` columns are **not** force-coerced to `varchar` (avoids breaking long values).
 - **Text** cannot be Unique or btree-Indexed.
 
+## Default list visibility (`is_active`)
+
+Objects that still have the system **Is Active** field return only `is_active = true` on collection lists, related lists, lookups, reports, dashboards, GraphQL `records` / `aggregateRecords`, REST `/api/v1/:collection`, SOQL, and MCP `query_records`. Null or missing `is_active` counts as inactive.
+
+- Inactive rows: pass a filter on `is_active` (object list filter **Is Active = False**, or API `filter`). False-ish filters match `is_active IS NOT TRUE`, so nulls appear with inactive rows.
+- All rows: GraphQL/REST/MCP/SOQL `includeInactive: true` (REST query `includeInactive=true`).
+- Get-by-id still returns the record when it is inactive. Lookups by `id` (`_eq` / `_in`) also return inactive rows so related Display Template labels still resolve.
+
+Objects that retired `is_active` (for example Message) are unchanged.
+
 ## List search (search box)
 
 The list `search` query ORs several sources (cap 16 fields total):

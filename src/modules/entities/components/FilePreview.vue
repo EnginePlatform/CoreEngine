@@ -17,10 +17,17 @@ import type { EntityLayoutSchema, LayoutFieldMetadata } from '@/interfaces'
 import FormRenderer from './FormRenderer.vue'
 import { prepareHtmlAttachmentSrcdoc } from '../utils/htmlAttachmentPreview'
 
-const props = defineProps<{
-  visible: boolean
-  file: FilePreviewData | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    visible: boolean
+    file: FilePreviewData | null
+    /** When false, hide metadata Edit (Change files permission). */
+    editable?: boolean
+  }>(),
+  {
+    editable: true,
+  },
+)
 
 const emit = defineEmits<{
   'update:visible': [val: boolean]
@@ -328,7 +335,7 @@ function syncEditPreviewForm(): void {
 }
 
 function startEdit(): void {
-  if (!props.file) return
+  if (!props.file || !props.editable) return
   syncEditPreviewForm()
   saveError.value = null
   editing.value = true
@@ -496,7 +503,7 @@ function numberPreviewValue(field: string): number | null {
             <Button :label="t('common.cancel', 'Cancel')" severity="secondary" size="small" :disabled="saving" @click="cancelEdit" />
             <Button :label="t('common.save', 'Save')" size="small" :loading="saving" @click="saveEdit" />
           </template>
-          <Button v-else icon="pi pi-pencil" :label="t('common.edit', 'Edit')" severity="secondary" size="small" @click="startEdit" />
+          <Button v-else-if="editable" icon="pi pi-pencil" :label="t('common.edit', 'Edit')" severity="secondary" size="small" @click="startEdit" />
         </div>
       </div>
 

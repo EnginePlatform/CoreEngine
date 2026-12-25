@@ -14,7 +14,20 @@ import {
 // Entity checks resolve the role and the matrix row in one statement.
 // `me.roleId` is either app_roles.backend_role_id or app_roles.id::text.
 
-export type PermissionAction = 'create' | 'read' | 'update' | 'delete' | 'import' | 'export'
+export type FilePermissionAction =
+  | 'seeFiles'
+  | 'uploadFiles'
+  | 'changeFiles'
+  | 'deleteFiles'
+
+export type PermissionAction =
+  | 'create'
+  | 'read'
+  | 'update'
+  | 'delete'
+  | 'import'
+  | 'export'
+  | FilePermissionAction
 
 /**
  * Objects hidden from the role permission matrix (platform + internal app
@@ -57,6 +70,14 @@ export interface RolePermissionRow {
    * Does not allow create/update/delete outside the user’s home location.
    */
   canViewAllLocations: boolean
+  /** List / preview / download files attached to records of this object. */
+  canSeeFiles: boolean
+  /** Upload or link files onto records of this object. */
+  canUploadFiles: boolean
+  /** Edit file metadata (title, description, …) on records of this object. */
+  canChangeFiles: boolean
+  /** Unlink / delete files on records of this object. */
+  canDeleteFiles: boolean
   /** Highest fields.sensitivity tier this role may read (0 = none). */
   maxReadSensitivity: number
   /** Highest fields.sensitivity tier this role may edit; never above read. */
@@ -74,6 +95,10 @@ export interface RolePermissionInput {
   canViewAll?: boolean | null
   canModifyAll?: boolean | null
   canViewAllLocations?: boolean | null
+  canSeeFiles?: boolean | null
+  canUploadFiles?: boolean | null
+  canChangeFiles?: boolean | null
+  canDeleteFiles?: boolean | null
   maxReadSensitivity?: number | null
   maxEditSensitivity?: number | null
 }
@@ -114,6 +139,10 @@ export function fullAccessPermissionRow(entityApiName: string): RolePermissionRo
     canViewAll: true,
     canModifyAll: true,
     canViewAllLocations: true,
+    canSeeFiles: true,
+    canUploadFiles: true,
+    canChangeFiles: true,
+    canDeleteFiles: true,
     maxReadSensitivity: MAX_SENSITIVITY,
     maxEditSensitivity: MAX_SENSITIVITY,
   }
@@ -152,12 +181,17 @@ export async function listRolePermissions(
     can_view_all: boolean
     can_modify_all: boolean
     can_view_all_locations: boolean
+    can_see_files: boolean
+    can_upload_files: boolean
+    can_change_files: boolean
+    can_delete_files: boolean
     max_read_sensitivity: number | null
     max_edit_sensitivity: number | null
   }>(
     `SELECT entity_api_name, can_create, can_read, can_update, can_delete,
             can_import, can_export, can_view_all, can_modify_all,
             can_view_all_locations,
+            can_see_files, can_upload_files, can_change_files, can_delete_files,
             max_read_sensitivity, max_edit_sensitivity
      FROM public.role_permissions
      WHERE role_id = $1::uuid
@@ -168,10 +202,12 @@ export async function listRolePermissions(
   return rows.map((row) => {
     const canModifyAll = Boolean(row.can_modify_all)
     const canViewAllLocations = Boolean(row.can_view_all_locations)
+    const canRead = Boolean(row.can_read) || canViewAllLocations
+    const canSeeFiles = canRead && Boolean(row.can_see_files)
     return {
       entityApiName: row.entity_api_name,
       canCreate: Boolean(row.can_create),
-      canRead: Boolean(row.can_read) || canViewAllLocations,
+      canRead,
       canUpdate: Boolean(row.can_update),
       canDelete: Boolean(row.can_delete),
       canImport: Boolean(row.can_import),
@@ -179,6 +215,10 @@ export async function listRolePermissions(
       canViewAll: canModifyAll || Boolean(row.can_view_all),
       canModifyAll,
       canViewAllLocations,
+      canSeeFiles,
+      canUploadFiles: canSeeFiles && Boolean(row.can_upload_files),
+      canChangeFiles: canSeeFiles && Boolean(row.can_change_files),
+      canDeleteFiles: canSeeFiles && Boolean(row.can_delete_files),
       maxReadSensitivity: clampSensitivity(row.max_read_sensitivity),
       maxEditSensitivity: clampSensitivity(row.max_edit_sensitivity),
     }
@@ -198,17 +238,33 @@ export async function replaceRolePermissions(
       const maxRead = clampSensitivity(row.maxReadSensitivity)
       const canModifyAll = Boolean(row.canModifyAll)
       const canViewAllLocations = Boolean(row.canViewAllLocations)
+      const canRead = Boolean(row.canRead) || canViewAllLocations
+      const canUpdate = Boolean(row.canUpdate)
+      // Older snapshots omit file flags — keep prior read/update-derived behaviour.
+      const canSeeFiles =
+        canRead &&
+        (row.canSeeFiles == null ? canRead : Boolean(row.canSeeFiles))
       return {
         entityApiName: String(row.entityApiName || '').trim(),
         canCreate: Boolean(row.canCreate),
-        canRead: Boolean(row.canRead) || canViewAllLocations,
-        canUpdate: Boolean(row.canUpdate),
+        canRead,
+        canUpdate,
         canDelete: Boolean(row.canDelete),
         canImport: Boolean(row.canImport),
         canExport: Boolean(row.canExport),
         canModifyAll,
         canViewAll: canModifyAll || Boolean(row.canViewAll),
         canViewAllLocations,
+        canSeeFiles,
+        canUploadFiles:
+          canSeeFiles &&
+          (row.canUploadFiles == null ? canUpdate : Boolean(row.canUploadFiles)),
+        canChangeFiles:
+          canSeeFiles &&
+          (row.canChangeFiles == null ? canUpdate : Boolean(row.canChangeFiles)),
+        canDeleteFiles:
+          canSeeFiles &&
+          (row.canDeleteFiles == null ? canUpdate : Boolean(row.canDeleteFiles)),
         maxReadSensitivity: maxRead,
         maxEditSensitivity: Math.min(clampSensitivity(row.maxEditSensitivity), maxRead),
       }
@@ -238,7 +294,11 @@ export async function replaceRolePermissions(
         !row.canExport &&
         !row.canViewAll &&
         !row.canModifyAll &&
-        !row.canViewAllLocations
+        !row.canViewAllLocations &&
+        !row.canSeeFiles &&
+        !row.canUploadFiles &&
+        !row.canChangeFiles &&
+        !row.canDeleteFiles
       ) {
         continue
       }
@@ -246,8 +306,9 @@ export async function replaceRolePermissions(
         `INSERT INTO public.role_permissions (
            role_id, entity_api_name, can_create, can_read, can_update, can_delete,
            can_import, can_export, can_view_all, can_modify_all, can_view_all_locations,
+           can_see_files, can_upload_files, can_change_files, can_delete_files,
            max_read_sensitivity, max_edit_sensitivity
-         ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+         ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
         [
           appRoleId,
           row.entityApiName,
@@ -260,6 +321,10 @@ export async function replaceRolePermissions(
           row.canViewAll,
           row.canModifyAll,
           row.canViewAllLocations,
+          row.canSeeFiles,
+          row.canUploadFiles,
+          row.canChangeFiles,
+          row.canDeleteFiles,
           row.maxReadSensitivity,
           row.maxEditSensitivity,
         ],
@@ -280,9 +345,11 @@ export async function seedFullPermissionsForRole(roleId: string): Promise<void> 
   await query(
     `INSERT INTO public.role_permissions (
        role_id, entity_api_name, can_create, can_read, can_update, can_delete,
-       can_import, can_export
+       can_import, can_export,
+       can_see_files, can_upload_files, can_change_files, can_delete_files
      )
-     SELECT $1::uuid, e.api_name, true, true, true, true, true, true
+     SELECT $1::uuid, e.api_name, true, true, true, true, true, true,
+            true, true, true, true
      FROM public.entities e
      WHERE e.deleted_at IS NULL
        AND upper(COALESCE(e.backend_target, '')) <> 'PLATFORM'
@@ -373,6 +440,10 @@ type PermissionFlags = {
   canDelete: boolean
   canImport: boolean
   canExport: boolean
+  canSeeFiles: boolean
+  canUploadFiles: boolean
+  canChangeFiles: boolean
+  canDeleteFiles: boolean
 }
 
 export type EntityPermissionOptions = {
@@ -417,9 +488,14 @@ async function loadPermissionFlags(
     can_delete: boolean
     can_import: boolean
     can_export: boolean
+    can_see_files: boolean
+    can_upload_files: boolean
+    can_change_files: boolean
+    can_delete_files: boolean
   }>(
     `SELECT p.can_create, p.can_read, p.can_update, p.can_delete,
-            p.can_import, p.can_export
+            p.can_import, p.can_export,
+            p.can_see_files, p.can_upload_files, p.can_change_files, p.can_delete_files
      FROM public.app_roles r
      JOIN public.role_permissions p ON p.role_id = r.id
      WHERE (r.backend_role_id = $1 OR r.id::text = $1)
@@ -429,14 +505,41 @@ async function loadPermissionFlags(
   )
   const row = rows[0]
   if (!row) return null
+  const canRead = Boolean(row.can_read)
+  const canSeeFiles = canRead && Boolean(row.can_see_files)
   return {
     canCreate: Boolean(row.can_create),
-    canRead: Boolean(row.can_read),
+    canRead,
     canUpdate: Boolean(row.can_update),
     canDelete: Boolean(row.can_delete),
     canImport: Boolean(row.can_import),
     canExport: Boolean(row.can_export),
+    canSeeFiles,
+    canUploadFiles: canSeeFiles && Boolean(row.can_upload_files),
+    canChangeFiles: canSeeFiles && Boolean(row.can_change_files),
+    canDeleteFiles: canSeeFiles && Boolean(row.can_delete_files),
   }
+}
+
+function fileActionAllowed(
+  flags: PermissionFlags,
+  action: FilePermissionAction,
+): boolean {
+  if (action === 'seeFiles') return flags.canSeeFiles
+  if (action === 'uploadFiles') return flags.canUploadFiles
+  if (action === 'changeFiles') return flags.canChangeFiles
+  return flags.canDeleteFiles
+}
+
+export function isFilePermissionAction(
+  action: PermissionAction,
+): action is FilePermissionAction {
+  return (
+    action === 'seeFiles' ||
+    action === 'uploadFiles' ||
+    action === 'changeFiles' ||
+    action === 'deleteFiles'
+  )
 }
 
 function entityScopeKey(entity: string): string {
@@ -589,17 +692,19 @@ export async function assertMeEntityPermission(
 
   const flags = await loadPermissionFlags(me.roleId, entity)
   const allowed = flags
-    ? action === 'create'
-      ? flags.canCreate
-      : action === 'read'
-        ? flags.canRead
-        : action === 'update'
-          ? flags.canUpdate
-          : action === 'delete'
-            ? flags.canDelete
-            : action === 'import'
-              ? flags.canImport
-              : flags.canExport
+    ? isFilePermissionAction(action)
+      ? fileActionAllowed(flags, action)
+      : action === 'create'
+        ? flags.canCreate
+        : action === 'read'
+          ? flags.canRead
+          : action === 'update'
+            ? flags.canUpdate
+            : action === 'delete'
+              ? flags.canDelete
+              : action === 'import'
+                ? flags.canImport
+                : flags.canExport
     : false
 
   if (!allowed) {

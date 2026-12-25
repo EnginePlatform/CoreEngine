@@ -47,6 +47,7 @@ export async function mergeRecordPdfs(
   if (!recordId) throw new Error('recordId is required')
 
   await assertMeEntityPermission(me, collectionName, 'read')
+  await assertMeEntityPermission(me, collectionName, 'seeFiles')
   await findOneRecord(collectionName, recordId, ['id'], { me })
 
   const files = (await listRecordFiles(collectionName, recordId, null))

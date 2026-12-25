@@ -47,6 +47,7 @@ import {
 import { useTranslation } from '@/core/translation'
 import type { FieldDefinition } from '@/interfaces'
 import { keysEqual } from '@/core/utils/object'
+import { useEntityPermissions } from '@/core/entityPermissions'
 
 const props = withDefaults(
   defineProps<{
@@ -72,6 +73,29 @@ const emit = defineEmits<{
 const { t } = useTranslation()
 const confirm = useConfirm()
 const fileStore = useFiles()
+const parentCollection = computed(() => props.parentName?.trim() || '')
+const filePerms = useEntityPermissions(parentCollection)
+const canSeeFiles = computed(
+  () => !parentCollection.value || filePerms.canSeeFiles.value,
+)
+const canUploadFiles = computed(
+  () =>
+    !props.readonly &&
+    canSeeFiles.value &&
+    (!parentCollection.value || filePerms.canUploadFiles.value),
+)
+const canChangeFiles = computed(
+  () =>
+    !props.readonly &&
+    canSeeFiles.value &&
+    (!parentCollection.value || filePerms.canChangeFiles.value),
+)
+const canDeleteFiles = computed(
+  () =>
+    !props.readonly &&
+    canSeeFiles.value &&
+    (!parentCollection.value || filePerms.canDeleteFiles.value),
+)
 
 const files = computed(() => fileStore.getFiles(props.field.field))
 const hasFiles = computed(() => files.value.length > 0)
@@ -126,7 +150,7 @@ watch(
 )
 
 function openExistingPicker(): void {
-  if (props.readonly) return
+  if (!canUploadFiles.value) return
   pickerVisible.value = true
 }
 
@@ -197,9 +221,15 @@ watch(
     () => props.modelValue[props.field.field],
     () => props.parentName,
     () => props.parentId,
+    () => canSeeFiles.value,
   ],
   () => {
     void (async () => {
+      if (!canSeeFiles.value) {
+        fileStore.setFiles(props.field.field, [])
+        return
+      }
+
       const relatedCollection = await resolveAttachedFilesCollection(
         props.parentName,
         props.field,
@@ -261,10 +291,11 @@ const fileOps = reactive(useAttachedFileOps({
   t,
   confirm,
   toggleMenu: (e) => fileActionMenu.value?.toggle(e),
+  canDelete: () => canDeleteFiles.value,
 }))
 
 function handleDragOver(event: DragEvent): void {
-  if (props.readonly) return
+  if (!canUploadFiles.value) return
   const hasCoreEngineFile = dataTransferHasCoreEngineFile(event.dataTransfer)
   const hasOsFiles = Boolean(event.dataTransfer?.types?.includes('Files'))
   if (!hasCoreEngineFile && !hasOsFiles) return
@@ -276,7 +307,7 @@ function handleDragOver(event: DragEvent): void {
 }
 
 function handleDrop(event: DragEvent): void {
-  if (props.readonly) return
+  if (!canUploadFiles.value) return
   isDraggingFiles.value = false
   const coreEngineFile = readCoreEngineFileDragData(event.dataTransfer)
   if (coreEngineFile) {
@@ -326,12 +357,13 @@ function handleAttachedFileDragStart(event: DragEvent, item: (typeof files.value
 }
 
 function clearCurrentFile(): void {
-  if (props.readonly || !currentFile.value) return
+  if (!canDeleteFiles.value || !currentFile.value) return
   fileOps.promptDeleteFile(currentFile.value)
 }
 </script>
 
 <template>
+  <template v-if="canSeeFiles">
   <!-- Single Image / single-file field -->
   <div
     v-if="singleMode"
@@ -357,10 +389,11 @@ function clearCurrentFile(): void {
         />
       </button>
       <div
-        v-if="!readonly"
+        v-if="canUploadFiles || canDeleteFiles"
         class="crm-image-field__actions"
       >
         <Button
+          v-if="canUploadFiles"
           icon="pi pi-upload"
           :label="t('filePreview.replaceImage', 'Replace')"
           size="small"
@@ -370,6 +403,7 @@ function clearCurrentFile(): void {
           @click="fileOps.triggerUpload()"
         />
         <Button
+          v-if="canUploadFiles"
           icon="pi pi-link"
           :label="t('filePreview.chooseExisting', 'Choose existing')"
           size="small"
@@ -379,6 +413,7 @@ function clearCurrentFile(): void {
           @click="openExistingPicker()"
         />
         <Button
+          v-if="canDeleteFiles"
           icon="pi pi-trash"
           :label="t('common.remove', 'Remove')"
           size="small"
@@ -426,10 +461,11 @@ function clearCurrentFile(): void {
         />
       </div>
       <div
-        v-if="!readonly"
+        v-if="canUploadFiles || canDeleteFiles"
         class="flex items-center gap-1 shrink-0"
       >
         <Button
+          v-if="canUploadFiles"
           icon="pi pi-upload"
           size="small"
           severity="secondary"
@@ -439,6 +475,7 @@ function clearCurrentFile(): void {
           @click="fileOps.triggerUpload()"
         />
         <Button
+          v-if="canUploadFiles"
           icon="pi pi-link"
           size="small"
           severity="secondary"
@@ -448,6 +485,7 @@ function clearCurrentFile(): void {
           @click="openExistingPicker()"
         />
         <Button
+          v-if="canDeleteFiles"
           icon="pi pi-trash"
           size="small"
           severity="danger"
@@ -459,7 +497,7 @@ function clearCurrentFile(): void {
     </div>
 
     <div
-      v-else-if="readonly"
+      v-else-if="!canUploadFiles"
       class="crm-image-field__empty crm-image-field__empty--readonly"
     >
       <i
@@ -532,7 +570,7 @@ function clearCurrentFile(): void {
     <div class="flex items-center justify-between mb-2 w-full gap-2">
       <span class="text-ink-muted text-sm font-medium">{{ field.label }}</span>
       <div
-        v-if="!readonly"
+        v-if="canUploadFiles"
         class="flex items-center gap-1"
       >
         <Button
@@ -557,7 +595,7 @@ function clearCurrentFile(): void {
     </div>
 
     <Panel
-      v-if="!readonly"
+      v-if="canUploadFiles"
       class="mb-3"
     >
       <template #header>
@@ -663,7 +701,6 @@ function clearCurrentFile(): void {
       </Column>
 
       <Column
-        v-if="!readonly"
         header=""
         style="width: 3.5rem; text-align: center"
       >
@@ -686,6 +723,7 @@ function clearCurrentFile(): void {
   <FilePreview
     :visible="fileOps.previewVisible"
     :file="fileOps.previewFileData"
+    :editable="canChangeFiles"
     @update:visible="fileOps.previewVisible = $event"
     @file-updated="fileOps.handleFileUpdated"
   />
@@ -698,6 +736,7 @@ function clearCurrentFile(): void {
     :parent-record-id="props.parentId"
     @select="handleExistingSelected"
   />
+  </template>
 </template>
 
 <style scoped>

@@ -40,6 +40,10 @@ type PermissionFlag =
   | 'canViewAll'
   | 'canModifyAll'
   | 'canViewAllLocations'
+  | 'canSeeFiles'
+  | 'canUploadFiles'
+  | 'canChangeFiles'
+  | 'canDeleteFiles'
 
 interface PermissionMatrixRow {
   entityApiName: string
@@ -54,6 +58,10 @@ interface PermissionMatrixRow {
   canViewAll: boolean
   canModifyAll: boolean
   canViewAllLocations: boolean
+  canSeeFiles: boolean
+  canUploadFiles: boolean
+  canChangeFiles: boolean
+  canDeleteFiles: boolean
   maxReadSensitivity: number
   maxEditSensitivity: number
 }
@@ -126,6 +134,10 @@ function buildMatrix(
       canViewAll: Boolean(granted?.canViewAll || granted?.canModifyAll),
       canModifyAll: Boolean(granted?.canModifyAll),
       canViewAllLocations: Boolean(granted?.canViewAllLocations),
+      canSeeFiles: Boolean(granted?.canSeeFiles),
+      canUploadFiles: Boolean(granted?.canUploadFiles),
+      canChangeFiles: Boolean(granted?.canChangeFiles),
+      canDeleteFiles: Boolean(granted?.canDeleteFiles),
       maxReadSensitivity: clampSensitivity(granted?.maxReadSensitivity),
       maxEditSensitivity: clampSensitivity(granted?.maxEditSensitivity),
     }
@@ -140,6 +152,30 @@ function setModifyAll(row: PermissionMatrixRow, value: boolean): void {
 function setViewAllLocations(row: PermissionMatrixRow, value: boolean): void {
   row.canViewAllLocations = value
   if (value) row.canRead = true
+}
+
+function clearFileWrites(row: PermissionMatrixRow): void {
+  row.canUploadFiles = false
+  row.canChangeFiles = false
+  row.canDeleteFiles = false
+}
+
+function setSeeFiles(row: PermissionMatrixRow, value: boolean): void {
+  row.canSeeFiles = value
+  if (value) row.canRead = true
+  else clearFileWrites(row)
+}
+
+function setFileWrite(
+  row: PermissionMatrixRow,
+  flag: 'canUploadFiles' | 'canChangeFiles' | 'canDeleteFiles',
+  value: boolean,
+): void {
+  row[flag] = value
+  if (value) {
+    row.canSeeFiles = true
+    row.canRead = true
+  }
 }
 
 function setReadSensitivity(row: PermissionMatrixRow, value: number): void {
@@ -190,6 +226,10 @@ function openCreate(): void {
     row.canViewAll = false
     row.canModifyAll = false
     row.canViewAllLocations = false
+    row.canSeeFiles = true
+    row.canUploadFiles = true
+    row.canChangeFiles = true
+    row.canDeleteFiles = true
   }
   dialogVisible.value = true
 }
@@ -226,6 +266,10 @@ function setAll(action: 'all' | 'none' | 'read'): void {
       row.canViewAll = false
       row.canModifyAll = false
       row.canViewAllLocations = false
+      row.canSeeFiles = true
+      row.canUploadFiles = true
+      row.canChangeFiles = true
+      row.canDeleteFiles = true
     } else if (action === 'none') {
       row.canCreate = false
       row.canRead = false
@@ -236,6 +280,10 @@ function setAll(action: 'all' | 'none' | 'read'): void {
       row.canViewAll = false
       row.canModifyAll = false
       row.canViewAllLocations = false
+      row.canSeeFiles = false
+      row.canUploadFiles = false
+      row.canChangeFiles = false
+      row.canDeleteFiles = false
       row.maxReadSensitivity = SENSITIVITY_NONE
       row.maxEditSensitivity = SENSITIVITY_NONE
     } else {
@@ -248,6 +296,10 @@ function setAll(action: 'all' | 'none' | 'read'): void {
       row.canViewAll = false
       row.canModifyAll = false
       row.canViewAllLocations = false
+      row.canSeeFiles = true
+      row.canUploadFiles = false
+      row.canChangeFiles = false
+      row.canDeleteFiles = false
       row.maxEditSensitivity = SENSITIVITY_NONE
     }
   }
@@ -270,6 +322,14 @@ function toggleColumn(flag: PermissionFlag): void {
       setModifyAll(row, enable)
     } else if (flag === 'canViewAllLocations') {
       setViewAllLocations(row, enable)
+    } else if (flag === 'canSeeFiles') {
+      setSeeFiles(row, enable)
+    } else if (
+      flag === 'canUploadFiles' ||
+      flag === 'canChangeFiles' ||
+      flag === 'canDeleteFiles'
+    ) {
+      setFileWrite(row, flag, enable)
     } else {
       row[flag] = enable
       if (flag === 'canViewAll' && !enable) {
@@ -277,6 +337,8 @@ function toggleColumn(flag: PermissionFlag): void {
       }
       if (flag === 'canRead' && !enable) {
         row.canViewAllLocations = false
+        row.canSeeFiles = false
+        clearFileWrites(row)
       }
     }
   }
@@ -316,6 +378,10 @@ async function save(): Promise<void> {
           canViewAll: row.canModifyAll || row.canViewAll,
           canModifyAll: row.canModifyAll,
           canViewAllLocations: row.canViewAllLocations,
+          canSeeFiles: row.canSeeFiles,
+          canUploadFiles: row.canUploadFiles,
+          canChangeFiles: row.canChangeFiles,
+          canDeleteFiles: row.canDeleteFiles,
           maxReadSensitivity: row.maxReadSensitivity,
           maxEditSensitivity: Math.min(row.maxEditSensitivity, row.maxReadSensitivity),
         })),
@@ -376,7 +442,7 @@ onMounted(() => {
       :meta="
         t(
           'setup.roles.hint',
-          'User groups with object CRUD, Import / Export, field sensitivity, and optional View All / Modify All for owner row security.',
+          'User groups with object CRUD, Import / Export, file See / Upload / Change / Delete, field sensitivity, optional View All / Modify All for owner row security, and All locations for cross-site read.',
         )
       "
       icon-class="pi pi-shield"
@@ -685,7 +751,11 @@ onMounted(() => {
                   @update:model-value="
                     (v: boolean) => {
                       data.canRead = Boolean(v)
-                      if (!v) data.canViewAllLocations = false
+                      if (!v) {
+                        data.canViewAllLocations = false
+                        data.canSeeFiles = false
+                        clearFileWrites(data)
+                      }
                     }
                   "
                 />
@@ -873,6 +943,122 @@ onMounted(() => {
                   :model-value="data.canViewAllLocations"
                   binary
                   @update:model-value="setViewAllLocations(data, Boolean($event))"
+                />
+              </template>
+            </Column>
+            <Column style="width: 6.25rem; text-align: center">
+              <template #header>
+                <button
+                  type="button"
+                  class="setup-roles-col-toggle"
+                  v-tooltip.bottom="
+                    t(
+                      'setup.roles.canSeeFilesHint',
+                      'List, preview, and download files on records of this object. Still needs Read.',
+                    )
+                  "
+                  @click="toggleColumn('canSeeFiles')"
+                >
+                  <Checkbox
+                    :model-value="columnAllEnabled('canSeeFiles')"
+                    binary
+                    readonly
+                  />
+                  <span>{{ t('setup.roles.canSeeFiles', 'See files') }}</span>
+                </button>
+              </template>
+              <template #body="{ data }">
+                <Checkbox
+                  :model-value="data.canSeeFiles"
+                  binary
+                  @update:model-value="setSeeFiles(data, Boolean($event))"
+                />
+              </template>
+            </Column>
+            <Column style="width: 6.75rem; text-align: center">
+              <template #header>
+                <button
+                  type="button"
+                  class="setup-roles-col-toggle"
+                  v-tooltip.bottom="
+                    t(
+                      'setup.roles.canUploadFilesHint',
+                      'Upload or link files onto records of this object. Still needs See files. Independent of Update.',
+                    )
+                  "
+                  @click="toggleColumn('canUploadFiles')"
+                >
+                  <Checkbox
+                    :model-value="columnAllEnabled('canUploadFiles')"
+                    binary
+                    readonly
+                  />
+                  <span>{{ t('setup.roles.canUploadFiles', 'Upload files') }}</span>
+                </button>
+              </template>
+              <template #body="{ data }">
+                <Checkbox
+                  :model-value="data.canUploadFiles"
+                  binary
+                  @update:model-value="setFileWrite(data, 'canUploadFiles', Boolean($event))"
+                />
+              </template>
+            </Column>
+            <Column style="width: 6.75rem; text-align: center">
+              <template #header>
+                <button
+                  type="button"
+                  class="setup-roles-col-toggle"
+                  v-tooltip.bottom="
+                    t(
+                      'setup.roles.canChangeFilesHint',
+                      'Edit file title, description, and other metadata. Still needs See files. Independent of Update.',
+                    )
+                  "
+                  @click="toggleColumn('canChangeFiles')"
+                >
+                  <Checkbox
+                    :model-value="columnAllEnabled('canChangeFiles')"
+                    binary
+                    readonly
+                  />
+                  <span>{{ t('setup.roles.canChangeFiles', 'Change files') }}</span>
+                </button>
+              </template>
+              <template #body="{ data }">
+                <Checkbox
+                  :model-value="data.canChangeFiles"
+                  binary
+                  @update:model-value="setFileWrite(data, 'canChangeFiles', Boolean($event))"
+                />
+              </template>
+            </Column>
+            <Column style="width: 6.75rem; text-align: center">
+              <template #header>
+                <button
+                  type="button"
+                  class="setup-roles-col-toggle"
+                  v-tooltip.bottom="
+                    t(
+                      'setup.roles.canDeleteFilesHint',
+                      'Remove files from records of this object. Still needs See files. Independent of Delete.',
+                    )
+                  "
+                  @click="toggleColumn('canDeleteFiles')"
+                >
+                  <Checkbox
+                    :model-value="columnAllEnabled('canDeleteFiles')"
+                    binary
+                    readonly
+                  />
+                  <span>{{ t('setup.roles.canDeleteFiles', 'Delete files') }}</span>
+                </button>
+              </template>
+              <template #body="{ data }">
+                <Checkbox
+                  :model-value="data.canDeleteFiles"
+                  binary
+                  @update:model-value="setFileWrite(data, 'canDeleteFiles', Boolean($event))"
                 />
               </template>
             </Column>

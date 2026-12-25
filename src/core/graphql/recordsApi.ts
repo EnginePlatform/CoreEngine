@@ -18,6 +18,7 @@ const RECORDS_QUERY = /* GraphQL */ `
     $limit: Int
     $offset: Int
     $includeDeleted: Boolean
+    $includeInactive: Boolean
   ) {
     records(
       entity: $entity
@@ -28,6 +29,7 @@ const RECORDS_QUERY = /* GraphQL */ `
       limit: $limit
       offset: $offset
       includeDeleted: $includeDeleted
+      includeInactive: $includeInactive
     ) {
       nodes
       totalCount
@@ -125,6 +127,7 @@ export async function fetchRecordsFromGraphQL(options: {
   limit?: number
   offset?: number
   includeDeleted?: boolean
+  includeInactive?: boolean
   skipRolePreview?: boolean
 }): Promise<{ nodes: Record<string, unknown>[]; totalCount: number }> {
   const data = await graphqlRequest<{
@@ -140,6 +143,7 @@ export async function fetchRecordsFromGraphQL(options: {
       limit: options.limit ?? 50,
       offset: options.offset ?? 0,
       includeDeleted: options.includeDeleted ?? false,
+      includeInactive: options.includeInactive ?? false,
     },
     { skipRolePreview: options.skipRolePreview === true },
   )

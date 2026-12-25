@@ -18,7 +18,7 @@ npm run dev
 - Auth: `POST /auth/login|refresh|logout` (`AUTH_BACKEND=local`); optional OIDC SSO `GET /auth/oidc/login|callback`, `POST /auth/oidc/session`, `POST /auth/oidc/logout` (`OIDC_ENABLED`)
 - REST records (Bearer JWT; n8n-friendly):
   - `GET|POST /api/v1/query` — SOQL subset (`q=SELECT … FROM …`; `*`, `*, relation.path`, WHERE/ORDER/LIMIT)
-  - `GET /api/v1/:collection` — list (`?filter={...}&fields=&sort=&limit=&offset=&search=`; `search` ORs Indexed string `ILIKE`, Text **full-text** (`tsvector`/GIN), and M2O “Use in search”; see [docs/fields-and-search.md](../docs/fields-and-search.md); `includeDeleted=true` needs **export**; limit > 500 or unlimited needs **export**, hard cap 10_000)
+  - `GET /api/v1/:collection` — list (`?filter={...}&fields=&sort=&limit=&offset=&search=`; `search` ORs Indexed string `ILIKE`, Text **full-text** (`tsvector`/GIN), and M2O “Use in search”; see [docs/fields-and-search.md](../docs/fields-and-search.md); default lists return `is_active = true` when the object has that field; `filter` on `is_active` requests inactive/active explicitly; `includeInactive=true` returns all rows; `includeDeleted=true` needs **export**; limit > 500 or unlimited needs **export**, hard cap 10_000)
   - `GET /api/v1/:collection/:id` — read one (PK or `uniqueField:value`; `?expand=children` → `_children` reverse-M2O + `_files`)
   - `POST /api/v1/:collection` — create; `?upsert=true` (+ optional `&by=<uniqueField>`) for upsert (requires **create and update**; auth validated before existence lookup)
   - `PUT|PATCH /api/v1/:collection/:id` — update (PK or `uniqueField:value`)
@@ -52,7 +52,7 @@ Directus (optional records backend, GraphQL only): `DIRECTUS_GRAPHQL_URL` (defau
 - File GraphQL/`/assets` reads require auth and parent-entity read (or uploader/admin for orphans).
 - Login/refresh and public i18n/health GraphQL fields are rate-limited per client IP.
 - Users with `must_change_password` can only call change-password and GraphQL `me` until the flag is cleared — other REST/GraphQL routes return 403.
-- List / SOQL: `includeDeleted` and limits above 500 (or unlimited) require **export**; hard cap 10_000 at the policy layer and backends.
+- List / SOQL: default collection reads hide `is_active` false/null when the object has that field; request inactive with an `is_active` filter, or all rows with `includeInactive`. `includeDeleted` and limits above 500 (or unlimited) require **export**; hard cap 10_000 at the policy layer and backends.
 - Resolver coverage: `resolverAccessPolicy.test.ts` fails CI if any Query/Mutation root is missing from the public / authenticated / admin / entity-permission allowlists.
 - **Sensitive reads** also require auth: `recordActivities` / `recordRevisions` / `recordFiles` use the parent entity’s **read** permission (revisions must not bypass object ACL). `file` / `files`, `users`, `roles` require a logged-in user. Registry/layout reads (`entities`, `entity`, `entitySchema`, `registrySnapshot`, `layoutSettings`) require authentication (any logged-in user; app runtime needs them).
 

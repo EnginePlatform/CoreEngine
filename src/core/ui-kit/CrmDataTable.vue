@@ -3325,6 +3325,30 @@ function compareRowsByField(
   display: flex;
 }
 
+.crm-inline-edit-overlay :deep(.p-inputnumber-stacked) {
+  position: relative;
+}
+
+.crm-inline-edit-overlay :deep(.p-inputnumber-stacked .p-inputnumber-button-group) {
+  height: 100%;
+}
+
+.crm-inline-edit-overlay :deep(.p-inputnumber-stacked .p-inputnumber-button-group),
+.crm-inline-edit-overlay :deep(.p-inputnumber-stacked .p-inputnumber-button) {
+  width: 1.35rem;
+}
+
+.crm-inline-edit-overlay :deep(.p-inputnumber-stacked .p-inputnumber-input) {
+  padding-inline-end: 1.5rem;
+}
+
+.crm-inline-edit-overlay :deep(.p-inputnumber-stacked .p-inputnumber-increment-button),
+.crm-inline-edit-overlay :deep(.p-inputnumber-stacked .p-inputnumber-decrement-button) {
+  flex: 1 1 50%;
+  min-height: 0;
+  padding: 0;
+}
+
 .crm-data-table__scroll-panel--compact :deep(.p-datatable-header) {
   position: static;
 }
