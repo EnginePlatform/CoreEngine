@@ -168,14 +168,14 @@ If nothing can be generated, the flow returns `Success: false` and the UI toasts
 
 Importable template: [`generate-test-results.flow.json`](./generate-test-results.flow.json).
 
-## Generate Transfer deliveries (record automation)
+## Mark Transfer items Transferred (record automation)
 
-Transfer **Completed** no longer needs a BFF hook. Setup → Object Manager → **Transfer** → Automations → **Generate Deliveries** (On create and On update, `status` equals `completed`, require `status` changed) calls External Flow **`generate_transfer_deliveries`**.
+Transfer **Completed** no longer needs a BFF hook. Setup → Object Manager → **Transfer** → Automations → **Mark items Transferred** (On create and On update, `status` equals `completed`, require `status` changed) calls External Flow **`generate_transfer_deliveries`**.
 
 1. `npm run registry:seed-activepieces-flows -- --only=generate_transfer_deliveries`
-2. Restore Delivery **Destination** (`location_id`) if Setup dropped it, then keep the Transfer automation enabled. From repo root: `npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./crm-bff/scripts/ensure-transfer-deliveries-flow.mts`
-3. The flow is fire-and-forget (`sync=false`); refresh Delivery and Work order item lists after completing a Transfer.
-4. The flow logs in as the Integration user, reads the Transfer, lists Transfer Items, and POSTs one `delivery` per Work order item (`item`, `source` = Transfer Source, `location_id` = Transfer Destination, `is_delivered` false). Existing Deliveries for the same item are skipped. It then PATCHes those Work order items to Test Status **Delivered** and Location = Transfer Destination. Writes go only through the BFF.
+2. Ensure Work order item **Source**, Receive specimen list, barcode receive, and retire Delivery. From repo root: `npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./crm-bff/scripts/ensure-transfer-deliveries-flow.mts`
+3. The flow is fire-and-forget (`sync=false`); refresh Work order item lists after completing a Transfer.
+4. The flow logs in as the Integration user, reads the Transfer, lists Transfer Items, and PATCHes each Work order item (`source` = Transfer Source, `location_id` = Transfer Destination, Test Status **Transferred**). Writes go only through the BFF. Destination staff scan **Receive specimen** by `specimen_id` to set Test Status **Delivered**.
 
 Importable template: [`generate-transfer-deliveries.flow.json`](./generate-transfer-deliveries.flow.json).
 

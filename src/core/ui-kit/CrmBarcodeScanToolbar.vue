@@ -48,7 +48,7 @@ watch(
   normalized,
   (settings) => {
     if (!defaultsApplied.value && settings) {
-      scanModeOn.value = Boolean(settings.defaultScanModeOn)
+      if (settings.defaultScanModeOn) scanModeOn.value = true
       defaultsApplied.value = true
     }
   },

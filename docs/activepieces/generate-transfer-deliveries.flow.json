@@ -1,9 +1,9 @@
 {
-  "name": "CoreEngine — generate transfer deliveries",
-  "description": "On Transfer status Completed: create one Delivery per Transfer Item, then set related Work order items to Delivered at the Transfer destination. Writes go only through the BFF. Setup → External Flows key generate_transfer_deliveries (target=activepieces).",
+  "name": "CoreEngine — mark transfer items transferred",
+  "description": "On Transfer status Completed: set each related Work order item Source, Location, and Test Status Transferred. Writes go only through the BFF. Setup → External Flows key generate_transfer_deliveries (target=activepieces).",
   "flows": [
     {
-      "displayName": "CoreEngine — generate transfer deliveries",
+      "displayName": "CoreEngine — mark transfer items transferred",
       "schemaVersion": null,
       "notes": [],
       "trigger": {
@@ -148,221 +148,113 @@
                   }
                 },
                 "nextAction": {
-                  "name": "collect_items",
-                  "type": "CODE",
+                  "name": "list_test_status",
+                  "type": "PIECE",
                   "valid": true,
-                  "displayName": "Collect Work order item ids",
+                  "displayName": "List test statuses",
                   "skip": false,
                   "settings": {
+                    "pieceName": "@activepieces/piece-http",
+                    "pieceVersion": "~0.13.3",
+                    "pieceType": "OFFICIAL",
+                    "packageType": "REGISTRY",
+                    "actionName": "send_request",
                     "input": {
-                      "transferItems": "{{ list_transfer_item }}"
+                      "url": "{{variables['BFF_URL']}}/api/v1/test_status?limit=500&fields=id%2Ccode",
+                      "method": "GET",
+                      "headers": {
+                        "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                        "X-CRM-Automation": "activepieces",
+                        "Accept": "application/json"
+                      },
+                      "queryParams": {},
+                      "authType": "NONE",
+                      "body_type": "none",
+                      "failsafe": false,
+                      "timeout": 60
                     },
-                    "sourceCode": {
-                      "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const ids = []\n  const seen = new Set()\n  for (const row of asArray(inputs.transferItems)) {\n    const itemId = fkId(row.item)\n    if (!itemId || seen.has(itemId)) continue\n    seen.add(itemId)\n    ids.push(itemId)\n  }\n  const deliveryFilter = ids.length\n    ? { item: { _in: ids } }\n    : { id: { _eq: '00000000-0000-4000-8000-000000000000' } }\n  return {\n    itemIds: ids,\n    deliveryFilter: encodeURIComponent(JSON.stringify(deliveryFilter)),\n  }\n}\n",
-                      "packageJson": "{}"
-                    },
+                    "propertySettings": {},
+                    "sampleData": {},
                     "errorHandlingOptions": {
                       "continueOnFailure": { "value": false },
                       "retryOnFailure": { "value": false }
                     }
                   },
                   "nextAction": {
-                    "name": "list_delivery",
-                    "type": "PIECE",
+                    "name": "plan_item_patches",
+                    "type": "CODE",
                     "valid": true,
-                    "displayName": "List existing deliveries",
+                    "displayName": "Plan Work order item patches",
                     "skip": false,
                     "settings": {
-                      "pieceName": "@activepieces/piece-http",
-                      "pieceVersion": "~0.13.3",
-                      "pieceType": "OFFICIAL",
-                      "packageType": "REGISTRY",
-                      "actionName": "send_request",
                       "input": {
-                        "url": "{{variables['BFF_URL']}}/api/v1/delivery?limit=500&fields=id%2Citem&filter={{ collect_items.deliveryFilter }}",
-                        "method": "GET",
-                        "headers": {
-                          "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                          "X-CRM-Automation": "activepieces",
-                          "Accept": "application/json"
-                        },
-                        "queryParams": {},
-                        "authType": "NONE",
-                        "body_type": "none",
-                        "failsafe": false,
-                        "timeout": 60
+                        "context": "{{ prepare_context }}",
+                        "transfer": "{{ get_transfer }}",
+                        "transferItems": "{{ list_transfer_item }}",
+                        "testStatuses": "{{ list_test_status }}"
                       },
-                      "propertySettings": {},
-                      "sampleData": {},
+                      "sourceCode": {
+                        "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const unwrap = (value) => {\n    if (value && typeof value === 'object' && value.body && typeof value.body === 'object' && !Array.isArray(value.body)) return value.body\n    return value && typeof value === 'object' ? value : {}\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const ctx = inputs.context || {}\n  const transfer = unwrap(inputs.transfer)\n  const status = String(transfer.status || '').trim().toLowerCase()\n  const sourceId = fkId(transfer.location_id)\n  const destinationId = fkId(transfer.destination)\n  let transferredStatusId = null\n  for (const row of asArray(inputs.testStatuses)) {\n    const id = fkId(row.id)\n    const code = String(row.code || row.name || '').trim().toLowerCase()\n    if (id && code === 'transferred') transferredStatusId = id\n  }\n  const empty = {\n    itemPatches: [],\n    transferId: String(ctx.transferId || transfer.id || ''),\n    sourceId,\n    destinationId,\n    transferredStatusId,\n    skipped: true,\n  }\n  if (!ctx.shouldRun || status !== 'completed' || !sourceId || !destinationId || !transferredStatusId) {\n    return empty\n  }\n  const itemPatches = []\n  const seen = new Set()\n  for (const row of asArray(inputs.transferItems)) {\n    const itemId = fkId(row.item)\n    if (!itemId || seen.has(itemId)) continue\n    seen.add(itemId)\n    itemPatches.push({\n      id: itemId,\n      source: sourceId,\n      test_status_id: transferredStatusId,\n      location_id: destinationId,\n    })\n  }\n  return {\n    itemPatches,\n    transferId: String(ctx.transferId || transfer.id || ''),\n    sourceId,\n    destinationId,\n    transferredStatusId,\n    skipped: false,\n  }\n}\n",
+                        "packageJson": "{}"
+                      },
                       "errorHandlingOptions": {
                         "continueOnFailure": { "value": false },
                         "retryOnFailure": { "value": false }
                       }
                     },
                     "nextAction": {
-                      "name": "list_test_status",
-                      "type": "PIECE",
+                      "name": "mark_transferred",
+                      "type": "LOOP_ON_ITEMS",
                       "valid": true,
-                      "displayName": "List test statuses",
+                      "displayName": "Set Work order items Transferred at destination",
                       "skip": false,
                       "settings": {
-                        "pieceName": "@activepieces/piece-http",
-                        "pieceVersion": "~0.13.3",
-                        "pieceType": "OFFICIAL",
-                        "packageType": "REGISTRY",
-                        "actionName": "send_request",
-                        "input": {
-                          "url": "{{variables['BFF_URL']}}/api/v1/test_status?limit=500&fields=id%2Ccode",
-                          "method": "GET",
-                          "headers": {
-                            "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                            "X-CRM-Automation": "activepieces",
-                            "Accept": "application/json"
-                          },
-                          "queryParams": {},
-                          "authType": "NONE",
-                          "body_type": "none",
-                          "failsafe": false,
-                          "timeout": 60
-                        },
-                        "propertySettings": {},
-                        "sampleData": {},
-                        "errorHandlingOptions": {
-                          "continueOnFailure": { "value": false },
-                          "retryOnFailure": { "value": false }
-                        }
+                        "items": "{{ plan_item_patches.itemPatches }}",
+                        "inputUiInfo": {}
                       },
-                      "nextAction": {
-                        "name": "plan_deliveries",
-                        "type": "CODE",
+                      "firstLoopAction": {
+                        "name": "patch_work_order_item",
+                        "type": "PIECE",
                         "valid": true,
-                        "displayName": "Plan Delivery creates and item patches",
+                        "displayName": "PATCH work_order_item",
                         "skip": false,
                         "settings": {
+                          "pieceName": "@activepieces/piece-http",
+                          "pieceVersion": "~0.13.3",
+                          "pieceType": "OFFICIAL",
+                          "packageType": "REGISTRY",
+                          "actionName": "send_request",
                           "input": {
-                            "context": "{{ prepare_context }}",
-                            "transfer": "{{ get_transfer }}",
-                            "transferItems": "{{ list_transfer_item }}",
-                            "deliveries": "{{ list_delivery }}",
-                            "testStatuses": "{{ list_test_status }}"
+                            "url": "{{variables['BFF_URL']}}/api/v1/work_order_item/{{ mark_transferred.item.id }}",
+                            "method": "PATCH",
+                            "headers": {
+                              "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                              "X-CRM-Automation": "activepieces",
+                              "Content-Type": "application/json"
+                            },
+                            "queryParams": {},
+                            "authType": "NONE",
+                            "body_type": "json",
+                            "body": {
+                              "data": {
+                                "source": "{{ mark_transferred.item.source }}",
+                                "test_status_id": "{{ mark_transferred.item.test_status_id }}",
+                                "location_id": "{{ mark_transferred.item.location_id }}"
+                              }
+                            },
+                            "failsafe": false,
+                            "timeout": 30
                           },
-                          "sourceCode": {
-                            "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const unwrap = (value) => {\n    if (value && typeof value === 'object' && value.body && typeof value.body === 'object' && !Array.isArray(value.body)) return value.body\n    return value && typeof value === 'object' ? value : {}\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const ctx = inputs.context || {}\n  const transfer = unwrap(inputs.transfer)\n  const status = String(transfer.status || '').trim().toLowerCase()\n  const sourceId = fkId(transfer.location_id)\n  const destinationId = fkId(transfer.destination)\n  let deliveredStatusId = null\n  for (const row of asArray(inputs.testStatuses)) {\n    const id = fkId(row.id)\n    const code = String(row.code || row.name || '').trim().toLowerCase()\n    if (id && code === 'delivered') deliveredStatusId = id\n  }\n  const empty = {\n    deliveryCreates: [],\n    itemPatches: [],\n    transferId: String(ctx.transferId || transfer.id || ''),\n    sourceId,\n    destinationId,\n    deliveredStatusId,\n    skipped: true,\n  }\n  if (!ctx.shouldRun || status !== 'completed' || !sourceId || !destinationId || !deliveredStatusId) {\n    return empty\n  }\n  const existing = new Set()\n  for (const row of asArray(inputs.deliveries)) {\n    const itemId = fkId(row.item)\n    if (itemId) existing.add(itemId)\n  }\n  const deliveryCreates = []\n  const itemPatches = []\n  const seen = new Set()\n  for (const row of asArray(inputs.transferItems)) {\n    const itemId = fkId(row.item)\n    if (!itemId || seen.has(itemId)) continue\n    seen.add(itemId)\n    if (!existing.has(itemId)) {\n      deliveryCreates.push({\n        item: itemId,\n        source: sourceId,\n        location_id: destinationId,\n        is_delivered: false,\n      })\n    }\n    itemPatches.push({\n      id: itemId,\n      test_status_id: deliveredStatusId,\n      location_id: destinationId,\n    })\n  }\n  return {\n    deliveryCreates,\n    itemPatches,\n    transferId: String(ctx.transferId || transfer.id || ''),\n    sourceId,\n    destinationId,\n    deliveredStatusId,\n    skipped: false,\n  }\n}\n",
-                            "packageJson": "{}"
-                          },
+                          "propertySettings": {},
+                          "sampleData": {},
                           "errorHandlingOptions": {
                             "continueOnFailure": { "value": false },
                             "retryOnFailure": { "value": false }
                           }
                         },
-                        "nextAction": {
-                          "name": "create_deliveries",
-                          "type": "LOOP_ON_ITEMS",
-                          "valid": true,
-                          "displayName": "Create deliveries",
-                          "skip": false,
-                          "settings": {
-                            "items": "{{ plan_deliveries.deliveryCreates }}",
-                            "inputUiInfo": {}
-                          },
-                          "firstLoopAction": {
-                            "name": "post_delivery",
-                            "type": "PIECE",
-                            "valid": true,
-                            "displayName": "POST delivery",
-                            "skip": false,
-                            "settings": {
-                              "pieceName": "@activepieces/piece-http",
-                              "pieceVersion": "~0.13.3",
-                              "pieceType": "OFFICIAL",
-                              "packageType": "REGISTRY",
-                              "actionName": "send_request",
-                              "input": {
-                                "url": "{{variables['BFF_URL']}}/api/v1/delivery",
-                                "method": "POST",
-                                "headers": {
-                                  "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                  "X-CRM-Automation": "activepieces",
-                                  "Content-Type": "application/json"
-                                },
-                                "queryParams": {},
-                                "authType": "NONE",
-                                "body_type": "json",
-                                "body": {
-                                  "data": {
-                                    "item": "{{ create_deliveries.item.item }}",
-                                    "source": "{{ create_deliveries.item.source }}",
-                                    "location_id": "{{ create_deliveries.item.location_id }}",
-                                    "is_delivered": "{{ create_deliveries.item.is_delivered }}"
-                                  }
-                                },
-                                "failsafe": false,
-                                "timeout": 30
-                              },
-                              "propertySettings": {},
-                              "sampleData": {},
-                              "errorHandlingOptions": {
-                                "continueOnFailure": { "value": false },
-                                "retryOnFailure": { "value": false }
-                              }
-                            },
-                            "nextAction": null
-                          },
-                          "nextAction": {
-                            "name": "mark_delivered",
-                            "type": "LOOP_ON_ITEMS",
-                            "valid": true,
-                            "displayName": "Set Work order items Delivered at destination",
-                            "skip": false,
-                            "settings": {
-                              "items": "{{ plan_deliveries.itemPatches }}",
-                              "inputUiInfo": {}
-                            },
-                            "firstLoopAction": {
-                              "name": "patch_work_order_item",
-                              "type": "PIECE",
-                              "valid": true,
-                              "displayName": "PATCH work_order_item",
-                              "skip": false,
-                              "settings": {
-                                "pieceName": "@activepieces/piece-http",
-                                "pieceVersion": "~0.13.3",
-                                "pieceType": "OFFICIAL",
-                                "packageType": "REGISTRY",
-                                "actionName": "send_request",
-                                "input": {
-                                  "url": "{{variables['BFF_URL']}}/api/v1/work_order_item/{{ mark_delivered.item.id }}",
-                                  "method": "PATCH",
-                                  "headers": {
-                                    "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                    "X-CRM-Automation": "activepieces",
-                                    "Content-Type": "application/json"
-                                  },
-                                  "queryParams": {},
-                                  "authType": "NONE",
-                                  "body_type": "json",
-                                  "body": {
-                                    "data": {
-                                      "test_status_id": "{{ mark_delivered.item.test_status_id }}",
-                                      "location_id": "{{ mark_delivered.item.location_id }}"
-                                    }
-                                  },
-                                  "failsafe": false,
-                                  "timeout": 30
-                                },
-                                "propertySettings": {},
-                                "sampleData": {},
-                                "errorHandlingOptions": {
-                                  "continueOnFailure": { "value": false },
-                                  "retryOnFailure": { "value": false }
-                                }
-                              },
-                              "nextAction": null
-                            },
-                            "nextAction": null
-                          }
-                        }
-                      }
+                        "nextAction": null
+                      },
+                      "nextAction": null
                     }
                   }
                 }

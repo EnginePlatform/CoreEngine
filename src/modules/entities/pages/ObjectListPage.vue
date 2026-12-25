@@ -14,12 +14,13 @@ import CrmScheduler from '@/core/ui-kit/CrmScheduler.vue'
 import CrmTreeTable from '@/core/ui-kit/CrmTreeTable.vue'
 import ScheduleSlotGenerator from '@/core/ui-kit/ScheduleSlotGenerator.vue'
 import {
+  barcodeLookupRequestFields,
   barcodeScanNeedsUpdate,
   isBarcodeScanEnabled,
   lookupRecordsByBarcode,
   mergeRawListFilters,
   normalizeBarcodeScanSettings,
-  updateRecordFromBarcodeScan,
+  updateRecordsFromBarcodeScan,
 } from '@/core/barcodeScan'
 import { useConfirm } from 'openvue/useconfirm'
 import type { MenuItem } from 'openvue/menuitem'
@@ -1332,12 +1333,13 @@ async function handleBarcodeScanSubmit(payload: {
   const run = async (): Promise<void> => {
     barcodeScanBusy.value = true
     try {
+      const needsUpdate = barcodeScanNeedsUpdate(settings, payload.value)
       const lookup = await lookupRecordsByBarcode({
         collection,
         field: settings.field,
         code: payload.code,
-        fields: ['id', settings.field],
-        limit: 25,
+        fields: barcodeLookupRequestFields(settings.field),
+        limit: needsUpdate ? 200 : 25,
       })
 
       if (lookup.totalCount === 0 || lookup.records.length === 0) {
@@ -1355,24 +1357,24 @@ async function handleBarcodeScanSubmit(payload: {
       }
 
       const unique = lookup.totalCount === 1 ? lookup.records[0] : null
-      if (unique && barcodeScanNeedsUpdate(settings, payload.value)) {
-        const id = unique.id
-        if (
-          (typeof id === 'string' || typeof id === 'number') &&
-          id !== ''
-        ) {
-          await updateRecordFromBarcodeScan({
-            collection,
-            id,
-            settings,
-            scanCode: payload.code,
-            updateValue: payload.value,
-            record: unique,
-          })
+      if (needsUpdate && lookup.records.length > 0) {
+        const updated = await updateRecordsFromBarcodeScan({
+          collection,
+          records: lookup.records,
+          settings,
+          scanCode: payload.code,
+          updateValue: payload.value,
+        })
+        if (updated > 0) {
           toast.add({
             severity: 'success',
             summary: t('common.saved', 'Saved'),
-            detail: t('barcodeScan.updated', 'Record updated.'),
+            detail:
+              updated === 1
+                ? t('barcodeScan.updated', 'Record updated.')
+                : t('barcodeScan.updatedMany', '{count} records updated.', {
+                    count: updated,
+                  }),
             life: 3000,
           })
         }
@@ -2446,17 +2448,6 @@ function syncListLayoutWithAvailableSettings(): void {
                       @view-selected="handleViewSelected"
                       @pin-filter="handlePinFilter"
                     />
-                    <CrmBarcodeScanToolbar
-                      v-if="showBarcodeScan"
-                      ref="barcodeToolbarRefDetail"
-                      v-model:scan-mode="barcodeScanModeOn"
-                      hide-toggle
-                      class="w-full basis-full"
-                      :settings="barcodeScanSettings"
-                      :busy="barcodeScanBusy"
-                      @submit="handleBarcodeScanSubmit"
-                      @clear-filter="clearBarcodeListFilter"
-                    />
                   </div>
                 </template>
                 <template #toolbar-filters>
@@ -2467,6 +2458,21 @@ function syncListLayoutWithAvailableSettings(): void {
                     :collection="collectionName"
                     :conditions="visibleFilterConditions"
                     @values-change="scheduleDraftFilterReload"
+                  />
+                </template>
+                <template
+                  v-if="showBarcodeScan && barcodeScanModeOn"
+                  #toolbar-after
+                >
+                  <CrmBarcodeScanToolbar
+                    ref="barcodeToolbarRefDetail"
+                    v-model:scan-mode="barcodeScanModeOn"
+                    hide-toggle
+                    class="w-full basis-full"
+                    :settings="barcodeScanSettings"
+                    :busy="barcodeScanBusy"
+                    @submit="handleBarcodeScanSubmit"
+                    @clear-filter="clearBarcodeListFilter"
                   />
                 </template>
                 <template #toolbar-actions>
@@ -2566,17 +2572,6 @@ function syncListLayoutWithAvailableSettings(): void {
                       @view-selected="handleViewSelected"
                       @pin-filter="handlePinFilter"
                     />
-                    <CrmBarcodeScanToolbar
-                      v-if="showBarcodeScan"
-                      ref="barcodeToolbarRefDetail"
-                      v-model:scan-mode="barcodeScanModeOn"
-                      hide-toggle
-                      class="w-full basis-full"
-                      :settings="barcodeScanSettings"
-                      :busy="barcodeScanBusy"
-                      @submit="handleBarcodeScanSubmit"
-                      @clear-filter="clearBarcodeListFilter"
-                    />
                   </div>
                 </template>
                 <template #toolbar-filters>
@@ -2587,6 +2582,21 @@ function syncListLayoutWithAvailableSettings(): void {
                     :collection="collectionName"
                     :conditions="visibleFilterConditions"
                     @values-change="scheduleDraftFilterReload"
+                  />
+                </template>
+                <template
+                  v-if="showBarcodeScan && barcodeScanModeOn"
+                  #toolbar-after
+                >
+                  <CrmBarcodeScanToolbar
+                    ref="barcodeToolbarRefDetail"
+                    v-model:scan-mode="barcodeScanModeOn"
+                    hide-toggle
+                    class="w-full basis-full"
+                    :settings="barcodeScanSettings"
+                    :busy="barcodeScanBusy"
+                    @submit="handleBarcodeScanSubmit"
+                    @clear-filter="clearBarcodeListFilter"
                   />
                 </template>
                 <template #toolbar-actions>
@@ -2778,17 +2788,6 @@ function syncListLayoutWithAvailableSettings(): void {
                 @view-selected="handleViewSelected"
                 @pin-filter="handlePinFilter"
               />
-              <CrmBarcodeScanToolbar
-                v-if="showBarcodeScan"
-                ref="barcodeToolbarRef"
-                v-model:scan-mode="barcodeScanModeOn"
-                hide-toggle
-                class="w-full basis-full"
-                :settings="barcodeScanSettings"
-                :busy="barcodeScanBusy"
-                @submit="handleBarcodeScanSubmit"
-                @clear-filter="clearBarcodeListFilter"
-              />
             </div>
           </template>
           <template #toolbar-filters>
@@ -2799,6 +2798,21 @@ function syncListLayoutWithAvailableSettings(): void {
               :collection="collectionName"
               :conditions="visibleFilterConditions"
               @values-change="scheduleDraftFilterReload"
+            />
+          </template>
+          <template
+            v-if="showBarcodeScan && barcodeScanModeOn"
+            #toolbar-after
+          >
+            <CrmBarcodeScanToolbar
+              ref="barcodeToolbarRef"
+              v-model:scan-mode="barcodeScanModeOn"
+              hide-toggle
+              class="w-full basis-full"
+              :settings="barcodeScanSettings"
+              :busy="barcodeScanBusy"
+              @submit="handleBarcodeScanSubmit"
+              @clear-filter="clearBarcodeListFilter"
             />
           </template>
           <template #toolbar-actions>

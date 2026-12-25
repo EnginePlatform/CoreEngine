@@ -113,7 +113,7 @@ const SEED_FLOWS: SeedFlow[] = [
     file: 'generate-transfer-deliveries.flow.json',
     sync: false,
     description:
-      'On Transfer Completed: create one Delivery per Transfer Item and mark Work order items Delivered at the destination. Seeded by registry:seed-activepieces-flows.',
+      'On Transfer Completed: set related Work order items Source, Location, and Test Status Transferred at the destination. Seeded by registry:seed-activepieces-flows.',
   },
 ]
 

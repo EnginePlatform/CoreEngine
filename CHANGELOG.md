@@ -17,6 +17,10 @@ There is **no published release** and no long-term support line yet. Install and
 - Role matrix file flags: **See / Upload / Change / Delete files**. Apply kernel migration `202612230001`.
 - Collection lists hide inactive rows by default when the object has `is_active`. Request inactive with an `is_active` filter, or all rows with `includeInactive`.
 - Persist Location **In-house transfer**. Apply kernel migration `202612240001`.
-- Completing a Transfer creates one Delivery per Transfer Item via Setup automation and Activepieces External Flow `generate_transfer_deliveries`, then sets related Work order items to Delivered at the destination.
+- Completing a Transfer sets related Work order items to Transferred at the destination, with Source copied from the Transfer, via Setup automation and Activepieces External Flow `generate_transfer_deliveries`. Receive specimens by scanning the Work order item list.
 - Contributor guide ([`CONTRIBUTING.md`](CONTRIBUTING.md)), code of conduct, pull request template, and this changelog.
 - Regions upgrade backfill (`202611300006`): seed **Default** region, stamp legacy `NULL` `region_id` rows, assign home region to users lacking scope, grant `access_all_regions` to platform-admin users. See [`docs/upgrading.md`](docs/upgrading.md#regions-teams--multi-site-upgrade).
+
+### Removed
+
+- Live lab objects **Delivery** and **Delivery Item**. Source now lives on Work order item; destination staff receive specimens on the Work order item **Receive specimen** list.

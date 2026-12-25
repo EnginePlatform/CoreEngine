@@ -1465,7 +1465,7 @@ const messages = {
       setValuePlaceholder:
         'Value, $NOW / $NULL, or {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsHint:
-        'Lookups and picklists show a value picker. Formula values such as {{worklist_item.worklist_id}}, $NOW / $NULL, related paths (item.options), FIND / FIND_BETWEEN, and JSON_GET appear as text. Example: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
+        'Lookups and picklists show a value picker. Related paths such as item.test_status_id write the linked record. Formula values such as {{worklist_item.worklist_id}}, $NOW / $NULL, related value paths (item.options), FIND / FIND_BETWEEN, and JSON_GET appear as text. Example: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsRequired: 'Each rule needs at least one field to set.',
       effectRequired:
         'Each rule needs at least one field to set, or a notify / call external flow / break action.',
@@ -1819,6 +1819,8 @@ const messages = {
     barcodeScanEnable: 'Enable barcode scan',
     barcodeLookupField: 'Lookup field',
     barcodeLookupFieldPlaceholder: 'Select field',
+    barcodeLookupFieldHint:
+      'Match a field on this object, or a related path such as item.specimen_id.',
     barcodeMatchMode: 'On match',
     barcodeMatchOpenOrFilter: 'Open unique / filter many',
     barcodeMatchOpen: 'Open record',
@@ -1827,9 +1829,9 @@ const messages = {
     barcodeUpdateFieldPlaceholder: 'Optional',
     barcodeDefaultScanMode: 'Start in Scan mode',
     barcodeConfirmUpdate: 'Confirm before update',
-    barcodeSetFields: 'Set fields on unique match',
+    barcodeSetFields: 'Set fields on match',
     barcodeSetFieldsHint:
-      'Tokens: $NOW, $NULL, $SCAN. Math: base_price + 2, base_price + group, or {{SUM(base_price, 2)}}. Applied only on a unique match.',
+      'Tokens: $NOW, $NULL, $SCAN, $TRUE, $FALSE. Boolean: True or False. Math: base_price + 2, base_price + group, or {{SUM(base_price, 2)}}. Applied to every matching record.',
     barcodeAddSetField: '+ Field',
     barcodeSetFieldPlaceholder: 'Field',
     barcodeSetValuePlaceholder: 'base_price + 2',
@@ -1849,6 +1851,7 @@ const messages = {
     multipleTitle: 'Multiple matches',
     multipleFound: 'Multiple records match “{code}”. Showing filtered list.',
     updated: 'Record updated.',
+    updatedMany: '{count} records updated.',
     lookupError: 'Barcode lookup failed.',
     confirmUpdateHeader: 'Confirm barcode update',
     confirmUpdateMessage: 'Update the matching record for “{code}”?',

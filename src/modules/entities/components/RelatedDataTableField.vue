@@ -29,11 +29,12 @@ import type {
   RelatedTransferSettings,
 } from '@/interfaces'
 import {
+  barcodeLookupRequestFields,
   barcodeScanNeedsUpdate,
   isBarcodeScanEnabled,
   lookupRecordsByBarcode,
   normalizeBarcodeScanSettings,
-  updateRecordFromBarcodeScan,
+  updateRecordsFromBarcodeScan,
 } from '@/core/barcodeScan'
 import { useTranslation } from '@/core/translation'
 import { useEntityPermissions } from '@/core/entityPermissions'
@@ -926,13 +927,14 @@ async function handleBarcodeScanSubmit(payload: {
           ? { [fk]: { _eq: parentId } }
           : null
 
+      const needsUpdate = barcodeScanNeedsUpdate(settings, payload.value)
       const lookup = await lookupRecordsByBarcode({
         collection,
         field: settings.field,
         code: payload.code,
         extraFilter,
-        fields: ['id', settings.field],
-        limit: 25,
+        fields: barcodeLookupRequestFields(settings.field),
+        limit: needsUpdate ? 200 : 25,
       })
 
       if (lookup.totalCount === 0 || lookup.records.length === 0) {
@@ -950,24 +952,24 @@ async function handleBarcodeScanSubmit(payload: {
       }
 
       const unique = lookup.totalCount === 1 ? lookup.records[0] : null
-      if (unique && barcodeScanNeedsUpdate(settings, payload.value)) {
-        const id = unique.id
-        if (
-          (typeof id === 'string' || typeof id === 'number') &&
-          id !== ''
-        ) {
-          await updateRecordFromBarcodeScan({
-            collection,
-            id,
-            settings,
-            scanCode: payload.code,
-            updateValue: payload.value,
-            record: unique,
-          })
+      if (needsUpdate && lookup.records.length > 0) {
+        const updated = await updateRecordsFromBarcodeScan({
+          collection,
+          records: lookup.records,
+          settings,
+          scanCode: payload.code,
+          updateValue: payload.value,
+        })
+        if (updated > 0) {
           toast.add({
             severity: 'success',
             summary: t('common.saved', 'Saved'),
-            detail: t('barcodeScan.updated', 'Record updated.'),
+            detail:
+              updated === 1
+                ? t('barcodeScan.updated', 'Record updated.')
+                : t('barcodeScan.updatedMany', '{count} records updated.', {
+                    count: updated,
+                  }),
             life: 3000,
           })
         }
@@ -998,6 +1000,7 @@ async function handleBarcodeScanSubmit(payload: {
       if (mode === 'filter' || mode === 'open-or-filter' || lookup.totalCount > 1) {
         barcodeListFilter.value = lookup.filter
         barcodeToolbarRef.value?.markFilterActive(true)
+        if (needsUpdate) await refreshRuntime()
       } else {
         await refreshRuntime()
       }

@@ -127,6 +127,7 @@ Enable `OIDC_*` in repo-root `.env` and restart the BFF. Full env, linking, JIT,
 | `npm run registry:seed-n8n-pack-flows` | Seed pack flow keys + Message outbox (`--pack=sales`) |
 | `npm run registry:seed-n8n-automation-user` | Create Integration user for n8n / Activepieces BFF login |
 | `npm run registry:seed-activepieces-flows` | Import AP templates, project vars, External Flows `flowId` (CE JWT; `--only=sync_promo_prices`, `--only=generate_worklist_items`, `--only=fill_param_work_order`, `--only=test_results`, or `--only=generate_transfer_deliveries`) |
+| `npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./crm-bff/scripts/ensure-transfer-deliveries-flow.mts` | Live lab Setup: Work order item **Source**, Receive specimen list/scan, retire Delivery / Delivery Item, keep External Flow `generate_transfer_deliveries` |
 | `npm run platform:provision` | **New** customer DB (`--domain`, `--admin-password`) |
 | `npm run platform:apply-pack` | Apply a domain pack onto an existing kernel DB |
 | `npm run platform:export-pack` | Save live Setup config into `supabase/domains/<id>` |

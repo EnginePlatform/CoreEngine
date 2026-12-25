@@ -1,4 +1,8 @@
-import type { BarcodeScanMatchMode, BarcodeScanSettings } from '@/interfaces'
+import type {
+  BarcodeScanMatchMode,
+  BarcodeScanSettings,
+  RelationDefinition,
+} from '@/interfaces'
 import { bridgeReadItem, bridgeReadItemsPage, bridgeUpdateItem } from '@/core/graphql/itemsBridge'
 import {
   evaluateComputedTemplate,
@@ -6,7 +10,11 @@ import {
   findValueByPath,
   parseExpression,
 } from '@/core/computedTemplate'
-import { getCachedCollectionFields } from '@/modules/entities/services/collectionSchema'
+import { relatedCollectionForCollectionField } from '@/core/relationHelpers'
+import {
+  getCachedCollectionFields,
+  getCachedRelations,
+} from '@/modules/entities/services/collectionSchema'
 
 const NUMERIC_FIELD_TYPES = new Set([
   'integer',
@@ -55,10 +63,22 @@ export function isBarcodeScanEnabled(
   return Boolean(normalizeBarcodeScanSettings(settings))
 }
 
+/** Parse `True` / `False` / `$TRUE` / `$FALSE` set-field literals. */
+export function parseBarcodeBooleanLiteral(value: string): boolean | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const normalized = trimmed.replace(/^\{\{\s*|\s*\}\}$/g, '').trim()
+  const upper = normalized.toUpperCase()
+  if (upper === 'TRUE' || upper === '$TRUE') return true
+  if (upper === 'FALSE' || upper === '$FALSE') return false
+  return null
+}
+
 /**
  * Resolve setFields against the matched record.
- * Supports `$NOW` / `$NULL` / `$SCAN`, `{{SUM(base_price, 2)}}` templates,
- * and infix math like `base_price + 2` or `base_price + group`.
+ * Supports `$NOW` / `$NULL` / `$SCAN` / `$TRUE` / `$FALSE`, boolean literals
+ * (`True` / `False`), `{{SUM(base_price, 2)}}` templates, and infix math
+ * like `base_price + 2` or `base_price + group`.
  */
 export function resolveBarcodeSetFields(
   setFields: Record<string, unknown> | null | undefined,
@@ -93,6 +113,7 @@ export function collectBarcodeSetFieldPaths(
     if (typeof raw !== 'string') continue
     const trimmed = raw.trim()
     if (!trimmed) continue
+    if (parseBarcodeBooleanLiteral(trimmed) !== null) continue
     for (const path of extractExpressionOperandPaths(trimmed)) {
       refs.add(path)
     }
@@ -189,6 +210,8 @@ function resolveBarcodeFieldToken(
   if (trimmed === '$NULL' || trimmed === '{{$NULL}}') return null
   if (trimmed === '$NOW' || trimmed === '{{$NOW}}') return nowIso
   if (trimmed === '$SCAN' || trimmed === '{{$SCAN}}') return scanCode
+  const booleanLiteral = parseBarcodeBooleanLiteral(trimmed)
+  if (booleanLiteral !== null) return booleanLiteral
 
   // Explicit computed-template dialect.
   if (trimmed.includes('{{')) {
@@ -210,13 +233,45 @@ function resolveBarcodeFieldToken(
   return raw
 }
 
+/** Split a lookup path (`item.specimen_id`) into non-empty segments. */
+export function barcodeLookupPathSegments(field: string): string[] {
+  return field
+    .split('.')
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+/**
+ * GraphQL / list fields needed to read the lookup path.
+ * Nested paths request each hop so M2O expand can resolve the leaf.
+ */
+export function barcodeLookupRequestFields(field: string): string[] {
+  const parts = barcodeLookupPathSegments(field)
+  const fields = new Set<string>(['id'])
+  if (!parts.length) return Array.from(fields)
+  if (parts.length === 1) {
+    fields.add(parts[0]!)
+    return Array.from(fields)
+  }
+  fields.add(parts[0]!)
+  for (let index = 1; index < parts.length; index += 1) {
+    const prefix = parts.slice(0, index + 1).join('.')
+    fields.add(prefix)
+    if (index < parts.length - 1) {
+      fields.add(`${prefix}.id`)
+    }
+  }
+  return Array.from(fields)
+}
+
 export function buildBarcodeEqFilter(
   field: string,
   code: string,
   fieldType?: string | null,
 ): Record<string, unknown> {
+  const path = barcodeLookupPathSegments(field).join('.')
   const value = coerceBarcodeLookupValue(code, fieldType)
-  return { [field]: { _eq: value } }
+  return { [path || field]: { _eq: value } }
 }
 
 function coerceBarcodeLookupValue(
@@ -232,10 +287,28 @@ export async function resolveBarcodeFieldType(
   collection: string,
   field: string,
 ): Promise<string | null> {
+  const parts = barcodeLookupPathSegments(field)
+  if (!parts.length) return null
   try {
-    const fields = await getCachedCollectionFields(collection)
-    const match = fields.find((entry) => entry.field === field)
-    return match?.type ?? null
+    let currentCollection = collection
+    const relations = (await getCachedRelations()) as RelationDefinition[]
+    for (let index = 0; index < parts.length; index += 1) {
+      const segment = parts[index]!
+      const fields = await getCachedCollectionFields(currentCollection)
+      const match = fields.find((entry) => entry.field === segment)
+      if (index === parts.length - 1) return match?.type ?? null
+      const related =
+        relatedCollectionForCollectionField(
+          relations,
+          currentCollection,
+          segment,
+        ) ||
+        match?.schema?.foreign_key_table ||
+        ''
+      if (!related) return null
+      currentCollection = related
+    }
+    return null
   } catch {
     return null
   }
@@ -265,7 +338,7 @@ export async function lookupRecordsByBarcode(options: {
 
   const page = await bridgeReadItemsPage(options.collection, {
     filter,
-    fields: options.fields ?? ['id', options.field],
+    fields: options.fields ?? barcodeLookupRequestFields(options.field),
     limit: options.limit ?? 25,
     offset: 0,
   })
@@ -355,6 +428,33 @@ export async function updateRecordFromBarcodeScan(options: {
   return bridgeUpdateItem(options.collection, options.id, payload, {
     fields: ['id'],
   })
+}
+
+/** Apply setFields / updateField to every matched scan row. */
+export async function updateRecordsFromBarcodeScan(options: {
+  collection: string
+  records: Record<string, unknown>[]
+  settings: BarcodeScanSettings
+  scanCode: string
+  updateValue: string
+}): Promise<number> {
+  let updated = 0
+  for (const record of options.records) {
+    const id = record.id
+    if ((typeof id !== 'string' && typeof id !== 'number') || id === '') {
+      continue
+    }
+    await updateRecordFromBarcodeScan({
+      collection: options.collection,
+      id,
+      settings: options.settings,
+      scanCode: options.scanCode,
+      updateValue: options.updateValue,
+      record,
+    })
+    updated += 1
+  }
+  return updated
 }
 
 export function mergeRawListFilters(

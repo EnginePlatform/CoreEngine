@@ -268,7 +268,8 @@ defineExpose({
         $slots.toolbar ||
         $slots['toolbar-actions'] ||
         $slots['toolbar-filters'] ||
-        $slots['toolbar-tools']
+        $slots['toolbar-tools'] ||
+        $slots['toolbar-after']
       "
       class="object-list-compact-cards__toolbar flex flex-shrink-0 flex-col gap-2 border-b border-line px-2 py-2"
     >
@@ -305,6 +306,12 @@ defineExpose({
         >
           <slot name="toolbar-tools" />
         </div>
+      </div>
+      <div
+        v-if="$slots['toolbar-after']"
+        class="min-w-0"
+      >
+        <slot name="toolbar-after" />
       </div>
     </div>
 

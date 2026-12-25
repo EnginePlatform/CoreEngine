@@ -1375,7 +1375,7 @@ const messages = {
       setValuePlaceholder:
         'Значення, $NOW / $NULL або {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsHint:
-        'Для Lookup і picklist з’являється вибір значення. Формули на кшталт {{worklist_item.worklist_id}}, $NOW / $NULL, пов’язані шляхи (item.options), FIND / FIND_BETWEEN та JSON_GET показуються як текст. Приклад: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
+        'Для Lookup і picklist з’являється вибір значення. Пов’язані шляхи на кшталт item.test_status_id записують пов’язаний запис. Формули на кшталт {{worklist_item.worklist_id}}, $NOW / $NULL, шляхи значень (item.options), FIND / FIND_BETWEEN та JSON_GET показуються як текст. Приклад: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsRequired: 'Кожне правило має мати хоча б одне поле для встановлення.',
       effectRequired:
         'Кожне правило має мати хоча б одне поле для встановлення або дію notify / викликати зовнішній потік / break.',
@@ -1728,6 +1728,8 @@ const messages = {
     barcodeScanEnable: 'Увімкнути сканування штрихкоду',
     barcodeLookupField: 'Поле пошуку',
     barcodeLookupFieldPlaceholder: 'Оберіть поле',
+    barcodeLookupFieldHint:
+      'Зіставте поле цього об’єкта або пов’язаний шлях, наприклад item.specimen_id.',
     barcodeMatchMode: 'При збігу',
     barcodeMatchOpenOrFilter: 'Відкрити унікальний / фільтрувати кілька',
     barcodeMatchOpen: 'Відкрити запис',
@@ -1736,9 +1738,9 @@ const messages = {
     barcodeUpdateFieldPlaceholder: 'Необов’язково',
     barcodeDefaultScanMode: 'Починати в режимі Scan',
     barcodeConfirmUpdate: 'Підтверджувати перед оновленням',
-    barcodeSetFields: 'Встановити поля при унікальному збігу',
+    barcodeSetFields: 'Встановити поля при збігу',
     barcodeSetFieldsHint:
-      'Токени: $NOW, $NULL, $SCAN. Математика: base_price + 2, base_price + group, або {{SUM(base_price, 2)}}. Лише при унікальному збігу.',
+      'Токени: $NOW, $NULL, $SCAN, $TRUE, $FALSE. Булеві: True або False. Математика: base_price + 2, base_price + group, або {{SUM(base_price, 2)}}. Застосовується до кожного знайденого запису.',
     barcodeAddSetField: '+ Поле',
     barcodeSetFieldPlaceholder: 'Поле',
     barcodeSetValuePlaceholder: 'base_price + 2',
@@ -1758,6 +1760,7 @@ const messages = {
     multipleTitle: 'Кілька збігів',
     multipleFound: 'Кілька записів відповідають «{code}». Показано відфільтрований список.',
     updated: 'Запис оновлено.',
+    updatedMany: 'Оновлено записів: {count}.',
     lookupError: 'Помилка пошуку за штрихкодом.',
     confirmUpdateHeader: 'Підтвердження оновлення',
     confirmUpdateMessage: 'Оновити знайдений запис для «{code}»?',

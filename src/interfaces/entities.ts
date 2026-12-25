@@ -436,15 +436,16 @@ export type BarcodeScanMatchMode = 'open' | 'filter' | 'open-or-filter'
 export interface BarcodeScanSettings {
   /** Show Scan input + Scan mode toggle. Omitted / false = off. */
   enabled: boolean
-  /** Field matched with `_eq` (e.g. `id`, `barcode`). */
+  /** Field matched with `_eq` (e.g. `id`, `barcode`, `item.specimen_id`). */
   field: string
   /** Default: `open-or-filter` (open when unique, filter when many). */
   matchMode?: BarcodeScanMatchMode
   /** Start with document key capture on. */
   defaultScanModeOn?: boolean
   /**
-   * After a unique match, patch these fields before open/filter.
-   * Tokens: `$NOW`, `$NULL`, `$SCAN` (scanned code).
+   * After a match, patch these fields on every matched record before open/filter.
+   * Tokens: `$NOW`, `$NULL`, `$SCAN` (scanned code), `$TRUE`, `$FALSE`.
+   * Boolean literals `True` / `False` are also accepted.
    */
   setFields?: Record<string, unknown> | null
   /**

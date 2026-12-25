@@ -2945,7 +2945,8 @@ function compareRowsByField(
         $slots.toolbar ||
         $slots['toolbar-actions'] ||
         $slots['toolbar-filters'] ||
-        $slots['toolbar-tools']
+        $slots['toolbar-tools'] ||
+        $slots['toolbar-after']
       "
       class="crm-data-table__toolbar"
     >
@@ -2982,6 +2983,12 @@ function compareRowsByField(
         >
           <slot name="toolbar-tools" />
         </div>
+      </div>
+      <div
+        v-if="$slots['toolbar-after']"
+        class="crm-data-table__toolbar-row"
+      >
+        <slot name="toolbar-after" />
       </div>
     </div>
 
