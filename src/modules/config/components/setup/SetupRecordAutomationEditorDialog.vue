@@ -24,6 +24,7 @@ import {
 import {
   fetchFieldRuntimeMetadata,
   fetchRelatedCollectionOptionById,
+  getCachedRelations,
   searchRelatedCollectionOptions,
 } from '@/modules/entities/services/collectionSchema'
 import {
@@ -33,7 +34,9 @@ import {
 } from '@/core/listFilterUtils'
 import { resolvePrimeVueComponent } from '@/core/primevue'
 import { isAutomationExpressionValue } from '@/modules/config/utils/automationExpressionValue'
-import type { PrimeVueComponentType } from '@/interfaces'
+import { splitAutomationSetFieldPath } from '@/modules/config/services/automationSetFieldOptions'
+import { relatedCollectionForCollectionField } from '@/core/relationHelpers'
+import type { PrimeVueComponentType, RelationDefinition } from '@/interfaces'
 
 export type AutomationSetFieldRow = { field: string; value: string }
 
@@ -56,6 +59,7 @@ const props = defineProps<{
   rule: EntityRecordAutomationDto | null
   setFieldRows: AutomationSetFieldRow[]
   fieldOptions: AutomationFieldOption[]
+  setFieldOptions?: AutomationFieldOption[]
   collection: string
 }>()
 
@@ -110,6 +114,10 @@ const notifySeverityOptions = computed(() => [
   { label: t('setup.automations.notifyInfo', 'Info'), value: 'info' },
   { label: t('setup.automations.notifyWarn', 'Alarm'), value: 'warn' },
 ])
+
+const setFieldSelectOptions = computed(() =>
+  props.setFieldOptions?.length ? props.setFieldOptions : props.fieldOptions,
+)
 
 const connectionOptions = computed(() => {
   const options = connections.value.map((entry) => ({
@@ -267,24 +275,51 @@ async function loadConditionFieldMetadata(): Promise<void> {
   }
 
   const nextMeta = new Map<string, ConditionFieldMeta>()
-  for (const field of fields) {
-    if (!needed.has(field.field)) continue
-    nextMeta.set(field.field, {
-      field: field.field,
-      type: field.type,
-      component: field.component,
-      relatedCollection: field.relatedCollection,
+  const relations = (await getCachedRelations()) as RelationDefinition[]
+
+  async function rememberFieldMeta(
+    fieldKey: string,
+    ownerCollection: string,
+    definition: FilterableField,
+  ): Promise<void> {
+    nextMeta.set(fieldKey, {
+      field: fieldKey,
+      type: definition.type,
+      component: definition.component,
+      relatedCollection: definition.relatedCollection,
     })
     try {
       const metadata = await fetchFieldRuntimeMetadata(
-        collection,
-        field.field,
-        field.component,
+        ownerCollection,
+        definition.field,
+        definition.component,
       )
-      runtimeFieldProps[field.field] = metadata.props
-      autoCompleteTemplates[field.field] = metadata.template
+      runtimeFieldProps[fieldKey] = metadata.props
+      autoCompleteTemplates[fieldKey] = metadata.template
     } catch {
-      runtimeFieldProps[field.field] = {}
+      runtimeFieldProps[fieldKey] = {}
+    }
+  }
+
+  for (const field of fields) {
+    if (!needed.has(field.field)) continue
+    await rememberFieldMeta(field.field, collection, field)
+  }
+
+  for (const fieldKey of needed) {
+    if (nextMeta.has(fieldKey)) continue
+    const path = splitAutomationSetFieldPath(fieldKey)
+    if (!path) continue
+    const related =
+      relatedCollectionForCollectionField(relations, collection, path.root) || ''
+    if (!related) continue
+    try {
+      const relatedFields = await listFilterableFields(related)
+      const child = relatedFields.find((entry) => entry.field === path.leaf)
+      if (!child) continue
+      await rememberFieldMeta(fieldKey, related, child)
+    } catch {
+      // Nested metadata is optional; the value stays a text input.
     }
   }
   fieldMetaByName.value = nextMeta
@@ -827,7 +862,7 @@ watch(
         >
           <Select
             :model-value="row.field"
-            :options="fieldOptions"
+            :options="setFieldSelectOptions"
             option-label="label"
             option-value="value"
             filter

@@ -397,12 +397,15 @@ export async function listLocationAssets(options?: {
   search?: string | null
   includeInactive?: boolean
   limit?: number | null
+  /** Catalog Region id (`app_locations.region`). Empty = no Region constraint. */
+  regionId?: string | null
 }): Promise<Record<string, unknown>[]> {
   const ids = (options?.ids ?? [])
     .map((id) => String(id || '').trim())
     .filter(Boolean)
   const search = String(options?.search || '').trim()
   const includeInactive = Boolean(options?.includeInactive)
+  const regionId = String(options?.regionId || '').trim() || null
   const limit =
     options?.limit != null && options.limit >= 0
       ? options.limit
@@ -416,6 +419,7 @@ export async function listLocationAssets(options?: {
          FROM public.app_locations r
          WHERE r.id = ANY($1::uuid[])
            AND ($2::boolean OR r.is_active = true)
+           AND ($4::text IS NULL OR r.region::text = $4)
          ORDER BY r.name ASC
          LIMIT $3`
       : search
@@ -423,18 +427,20 @@ export async function listLocationAssets(options?: {
            FROM public.app_locations r
            WHERE ($1::boolean OR r.is_active = true)
              AND r.name ILIKE '%' || $2 || '%'
+             AND ($4::text IS NULL OR r.region::text = $4)
            ORDER BY r.name ASC
            LIMIT $3`
         : `SELECT ${LOCATION_COLUMNS_SQL}, r.updated_at
            FROM public.app_locations r
            WHERE ($1::boolean OR r.is_active = true)
+             AND ($3::text IS NULL OR r.region::text = $3)
            ORDER BY r.name ASC
            LIMIT $2`,
     ids.length
-      ? [ids, includeInactive, limit]
+      ? [ids, includeInactive, limit, regionId]
       : search
-        ? [includeInactive, search, limit]
-        : [includeInactive, limit],
+        ? [includeInactive, search, limit, regionId]
+        : [includeInactive, limit, regionId],
   )
   return rows.map((row) => ({
     id: row.id,

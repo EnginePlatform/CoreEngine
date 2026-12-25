@@ -18,6 +18,9 @@ There is **no published release** and no long-term support line yet. Install and
 - Collection lists hide inactive rows by default when the object has `is_active`. Request inactive with an `is_active` filter, or all rows with `includeInactive`.
 - Persist Location **In-house transfer**. Apply kernel migration `202612240001`.
 - Completing a Transfer sets related Work order items to Transferred at the destination, with Source copied from the Transfer, via Setup automation and Activepieces External Flow `generate_transfer_deliveries`. Receive specimens by scanning the Work order item list.
+- List Location lookups can scope by the session Location’s catalog Region.
+- Setup automations can set related M2O fields with one-hop paths such as `item.test_status_id`.
+- Barcode scan lookup can match a related path, and setFields apply to every matching record.
 - Contributor guide ([`CONTRIBUTING.md`](CONTRIBUTING.md)), code of conduct, pull request template, and this changelog.
 - Regions upgrade backfill (`202611300006`): seed **Default** region, stamp legacy `NULL` `region_id` rows, assign home region to users lacking scope, grant `access_all_regions` to platform-admin users. See [`docs/upgrading.md`](docs/upgrading.md#regions-teams--multi-site-upgrade).
 

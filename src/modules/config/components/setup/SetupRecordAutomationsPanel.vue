@@ -17,6 +17,10 @@ import {
 } from '@/core/graphql/recordAutomationsApi'
 import { flowTriggerKeyFromWebhook } from '@/core/graphql/flowsProxy'
 import { clearMetadataCache } from '@/modules/entities/services/collectionSchema'
+import {
+  listAutomationSetFieldOptions,
+  type AutomationSetFieldOption,
+} from '@/modules/config/services/automationSetFieldOptions'
 import SetupRecordAutomationEditorDialog, {
   type AutomationSetFieldRow,
 } from './SetupRecordAutomationEditorDialog.vue'
@@ -70,9 +74,25 @@ const fieldOptions = computed(() =>
     })),
 )
 
+const setFieldOptions = ref<AutomationSetFieldOption[]>([])
+
+async function refreshSetFieldOptions(): Promise<void> {
+  try {
+    setFieldOptions.value = await listAutomationSetFieldOptions(
+      props.collection,
+      fieldOptions.value,
+    )
+  } catch {
+    setFieldOptions.value = [...fieldOptions.value]
+  }
+}
+
 const fieldLabelByApiName = computed(() => {
   const map = new Map<string, string>()
   for (const option of fieldOptions.value) {
+    map.set(option.value, option.label)
+  }
+  for (const option of setFieldOptions.value) {
     map.set(option.value, option.label)
   }
   return map
@@ -226,6 +246,7 @@ async function load(): Promise<void> {
       actions: Array.isArray(rule.actions) ? [...rule.actions] : [],
     }))
     fields.value = data.fields
+    await refreshSetFieldOptions()
     syncSetFieldRowsFromAutomations()
   } catch (err) {
     showError(err, t('setup.automations.loadError', 'Failed to load automations'))
@@ -600,6 +621,7 @@ onMounted(() => {
       :rule="editingRule"
       :set-field-rows="editingSetFieldRows"
       :field-options="fieldOptions"
+      :set-field-options="setFieldOptions"
       :collection="collection"
       @apply="applyEditor"
     />

@@ -70,6 +70,25 @@ export function disambiguateFieldOptionLabels(options: FieldOption[]): FieldOpti
   })
 }
 
+/** Flatten an expandable field tree into Select options (paths as values). */
+export function flattenFieldTreeOptions(nodes: FieldTreeNode[]): FieldOption[] {
+  const out: FieldOption[] = []
+  const walk = (list: FieldTreeNode[]): void => {
+    for (const node of list) {
+      const value = String(node.data?.value ?? '').trim()
+      if (value) {
+        out.push({
+          label: String(node.data?.label ?? value).trim() || value,
+          value,
+        })
+      }
+      if (node.children?.length) walk(node.children)
+    }
+  }
+  walk(nodes)
+  return disambiguateFieldOptionLabels(out)
+}
+
 export function nestedFieldOptions(
   fields: FieldDefinition[],
   nestedFieldsByCollection: Record<string, FieldDefinition[]>,

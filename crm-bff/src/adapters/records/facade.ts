@@ -6,6 +6,10 @@ import {
 } from '../../roles/roleNames.js'
 import { isUsersAssetCollection } from '../../users/userNames.js'
 import { isLocationsAssetCollection } from '../../locations/locationNames.js'
+import {
+  idsFromLocationListFilter,
+  regionEqFromLocationListFilter,
+} from '../../locations/locationListFilter.js'
 import { listRoles } from '../../services/rolesService.js'
 import {
   createAppLocation,
@@ -67,9 +71,12 @@ import {
   AUTOMATION_TOASTS_KEY,
   applyRecordAutomations,
   attachAutomationToasts,
+  type AutomationRelatedWrite,
   type AutomationToast,
 } from '../../computed/applyRecordAutomations.js'
 import { scheduleAutomationFlows } from '../../computed/dispatchAutomationFlows.js'
+import { writeAuditEntry } from '../../audit/auditService.js'
+import { resolveEntityAccountability } from '../../schema/entityMeta.js'
 import {
   applyWorkOrderFromSalesOrder,
   WORK_ORDER_ENTITY,
@@ -135,6 +142,61 @@ export type RecordWriteOptions = {
    * bulk leaver transfer). Prevents cycles across recursive child updates.
    */
   ownerCascadeVisited?: Set<string>
+  /**
+   * Visit set for related-path automation setFields (item.test_status_id).
+   * Prevents cycles when a related write retriggers automations.
+   */
+  automationRelatedVisited?: Set<string>
+}
+
+async function applyAutomationRelatedWrites(
+  writes: AutomationRelatedWrite[] | undefined,
+  options: RecordWriteOptions,
+): Promise<void> {
+  if (!writes?.length) return
+  const visited = options.automationRelatedVisited ?? new Set<string>()
+  for (const write of writes) {
+    const key = `${write.relatedEntity}:${write.relatedId}`
+    if (visited.has(key)) continue
+    visited.add(key)
+    if (!Object.keys(write.patch).length) continue
+    let before: Record<string, unknown> | null = null
+    try {
+      before = await findOneRecordAuditSnapshot(
+        write.relatedEntity,
+        write.relatedId,
+        SYSTEM_RECORD_ACCESS,
+      )
+    } catch {
+      before = null
+    }
+    await updateRecord(write.relatedEntity, write.relatedId, write.patch, ['id'], {
+      actorUserId: options.actorUserId,
+      access: SYSTEM_RECORD_ACCESS,
+      automationRelatedVisited: visited,
+    })
+    const accountability = await resolveEntityAccountability(write.relatedEntity)
+    if (accountability === null) continue
+    let after: Record<string, unknown> | null = null
+    try {
+      after = await findOneRecordAuditSnapshot(
+        write.relatedEntity,
+        write.relatedId,
+        SYSTEM_RECORD_ACCESS,
+      )
+    } catch {
+      after = null
+    }
+    await writeAuditEntry({
+      entityApiName: write.relatedEntity,
+      recordId: write.relatedId,
+      action: 'UPDATE',
+      before,
+      after,
+      userId: options.actorUserId ?? null,
+      skipRevisions: accountability === 'activity',
+    })
+  }
 }
 
 /** Caller-sent payload (before server hooks) plus nested junction links it implies. */
@@ -879,7 +941,8 @@ function projectRegionNode(
 async function findManyRegionAssets(
   params: RecordsListParams = {},
 ): Promise<RecordsListResult> {
-  const ids = idsFromFilter(params.filter ?? null)
+  const ids = idsFromLocationListFilter(params.filter ?? null)
+  const regionId = regionEqFromLocationListFilter(params.filter ?? null)
   const search = String(params.search || '').trim() || null
   const requested =
     params.limit != null && params.limit >= 0
@@ -892,6 +955,7 @@ async function findManyRegionAssets(
     search,
     includeInactive: ids.length > 0,
     limit: requested,
+    regionId,
   })
   return {
     nodes: nodes.map((row) => projectRegionNode(row, params.fields)),
@@ -1373,6 +1437,10 @@ export async function createRecord(
         before: null,
         after: created,
       })
+      await applyAutomationRelatedWrites(
+        automationResult.relatedWrites,
+        options,
+      )
       const record = await findOneRecord(apiName, parentId, fields, options.access)
       scheduleAutomationFlows({
         entityApiName: apiName,
@@ -1585,6 +1653,7 @@ export async function updateRecord(
     before: existing,
     after: updated,
   })
+  await applyAutomationRelatedWrites(automationResult.relatedWrites, options)
   const record = await findOneRecord(apiName, String(id), fields, options.access)
   scheduleAutomationFlows({
     entityApiName: apiName,
@@ -1621,7 +1690,13 @@ export async function runOpenRecordAutomations(
   delete setPatch.id
 
   const hasSetFields = Object.keys(setPatch).length > 0
-  if (!hasSetFields && !openResult.flowTriggers.length && !openResult.toasts.length) {
+  const hasRelatedWrites = Boolean(openResult.relatedWrites?.length)
+  if (
+    !hasSetFields &&
+    !hasRelatedWrites &&
+    !openResult.flowTriggers.length &&
+    !openResult.toasts.length
+  ) {
     const unchanged = fields?.length
       ? await findOneRecord(apiName, recordId, fields, options.access)
       : existing
@@ -1656,6 +1731,7 @@ export async function runOpenRecordAutomations(
         access: SYSTEM_RECORD_ACCESS,
       },
     )
+    await applyAutomationRelatedWrites(openResult.relatedWrites, options)
     scheduleAutomationFlows({
       entityApiName: apiName,
       recordId,
@@ -1673,6 +1749,22 @@ export async function runOpenRecordAutomations(
       ...withToasts,
       [OPEN_AUTOMATIONS_APPLIED_KEY]: true,
     }
+  }
+
+  if (hasRelatedWrites) {
+    if (!isSystemRecordAccess(options.access)) {
+      const me = options.access.me
+      if (!me) {
+        throw new Error(
+          'Record write requires authenticated `{ me }` or SYSTEM_RECORD_ACCESS',
+        )
+      }
+      await assertMeEntityPermission(me, apiName, 'update', {
+        recordId,
+      })
+      await assertOwnerAccessIfNeeded(apiName, options.access, existing, 'update')
+    }
+    await applyAutomationRelatedWrites(openResult.relatedWrites, options)
   }
 
   scheduleAutomationFlows({

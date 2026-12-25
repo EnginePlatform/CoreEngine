@@ -53,6 +53,8 @@ const CONFIG = {
       /\bassertFilesReadable\s*\(/,
       /\bassertFileWritable\s*\(/,
       /\bassertFileParentWritable\s*\(/,
+      /\bassertFileDeletable\s*\(/,
+      /\bassertFileParentDeletable\s*\(/,
     ],
     /** Authorization is delegated to a function in another file (verify it by hand once). */
     delegated: [
@@ -61,6 +63,8 @@ const CONFIG = {
       /** Report layouts: canAuthorReports authors; other layout groups stay admin. */
       /\bauthorizeLayoutSettingUpsert\s*\(/,
       /\bauthorizeLayoutSettingDelete\s*\(/,
+      /** Merge attached PDFs: read + seeFiles + findOneRecord on the parent. */
+      /\bmergeRecordPdfs\s*\(/,
     ],
     authenticated: [
       /\brequireAuthenticatedUser\s*\(/,
@@ -269,15 +273,20 @@ const lineOf = (src, index) => src.slice(0, index).split('\n').length
 
 /** Find the body text of a same-file helper (function or arrow const) by name. */
 function helperBody(masked, name) {
-  const re = new RegExp(`(?:\\bfunction\\s+${name}\\b|\\b(?:const|let|var)\\s+${name}\\b)`)
-  const m = re.exec(masked)
+  const fn = new RegExp(`\\bfunction\\s+${name}\\b`).exec(masked)
+  // Only treat `const foo = (...) =>` / `const foo = function` as helpers.
+  // A later `=>` after `const me = await …` must not steal another handler body.
+  const assigned = new RegExp(
+    `\\b(?:const|let|var)\\s+${name}\\s*=\\s*(?:async\\s+)?(?:function\\b|(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*=>)`,
+  ).exec(masked)
+  const m = fn && assigned ? (fn.index < assigned.index ? fn : assigned) : fn || assigned
   if (!m) return null
   let i = m.index + m[0].length
   // function declaration: params then body; arrow: params => body
   const arrow = masked.indexOf('=>', i)
-  const paren = masked.indexOf('(', i)
+  const paren = masked.indexOf('(', m.index)
   let braceFrom = i
-  if (/^\bfunction\b/.test(m[0]) && paren >= 0) {
+  if (/\bfunction\b/.test(m[0]) && paren >= 0) {
     const closeParen = matchBracket(masked, paren)
     if (closeParen < 0) return null
     braceFrom = closeParen

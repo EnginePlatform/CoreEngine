@@ -14,6 +14,12 @@ import {
   collectNestedRootFields,
   hydrateM2OContext,
 } from './hydrateM2OContext.js'
+import {
+  collectRelatedSetFieldWrite,
+  mergeRelatedWrites,
+  parseRelatedSetFieldPath,
+  type AutomationRelatedWrite,
+} from './automationRelatedSetFields.js'
 
 export const AUTOMATION_TOASTS_KEY = '__automationToasts'
 
@@ -34,7 +40,11 @@ export interface ApplyRecordAutomationsResult {
   stopped: boolean
   /** Collected trigger_flow actions — run after the write commits. */
   flowTriggers: AutomationFlowTrigger[]
+  /** Related-path setFields (e.g. item.test_status_id) — apply after commit. */
+  relatedWrites: AutomationRelatedWrite[]
 }
+
+export type { AutomationRelatedWrite }
 
 function asObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
@@ -191,6 +201,7 @@ async function applyRuleSetFields(
   setFields: Record<string, unknown>,
   nowIso: string,
   merged: Record<string, unknown>,
+  relatedWrites: AutomationRelatedWrite[],
 ): Promise<void> {
   const roots = collectNestedRootFields(setFields)
   const context = await hydrateM2OContext(entityApiName, merged, roots)
@@ -198,6 +209,16 @@ async function applyRuleSetFields(
     if (!field || field === 'id') continue
     const resolved = resolveSetValue(raw, nowIso, context)
     if (resolved === '' || resolved === undefined) continue
+    if (parseRelatedSetFieldPath(field)) {
+      const related = await collectRelatedSetFieldWrite({
+        entityApiName,
+        field,
+        value: resolved,
+        merged,
+      })
+      if (related) relatedWrites.push(related)
+      continue
+    }
     patch[field] = resolved
     merged[field] = resolved
     context[field] = resolved
@@ -261,6 +282,7 @@ export function attachAutomationToasts(
  *
  * setFields values support $NOW, $NULL, and computed templates such as
  * {{DATE_ADD_DAYS(project.date_start, offset_days)}}.
+ * Dotted keys (`item.test_status_id`) write the related M2O record after commit.
  */
 export async function applyRecordAutomations(
   entityApiName: string,
@@ -273,13 +295,20 @@ export async function applyRecordAutomations(
     (rule) => rule.enabled && rule.triggers.includes(trigger),
   )
   if (!enabled.length) {
-    return { patch: { ...patch }, toasts: [], stopped: false, flowTriggers: [] }
+    return {
+      patch: { ...patch },
+      toasts: [],
+      stopped: false,
+      flowTriggers: [],
+      relatedWrites: [],
+    }
   }
 
   const originalPatch = { ...patch }
   const next = { ...patch }
   const toasts: AutomationToast[] = []
   const flowTriggers: AutomationFlowTrigger[] = []
+  const relatedWrites: AutomationRelatedWrite[] = []
   const nowIso = new Date().toISOString()
   const existingObj = existing ? asObject(existing) : null
   let stopped = false
@@ -292,7 +321,14 @@ export async function applyRecordAutomations(
     }
     if (!matchConditions(rule, merged)) continue
     if (trigger !== 'delete') {
-      await applyRuleSetFields(entityApiName, next, rule.setFields, nowIso, merged)
+      await applyRuleSetFields(
+        entityApiName,
+        next,
+        rule.setFields,
+        nowIso,
+        merged,
+        relatedWrites,
+      )
     }
     const shouldBreak = applyRuleActions(
       rule,
@@ -306,5 +342,11 @@ export async function applyRecordAutomations(
     }
   }
 
-  return { patch: next, toasts, stopped, flowTriggers }
+  return {
+    patch: next,
+    toasts,
+    stopped,
+    flowTriggers,
+    relatedWrites: mergeRelatedWrites(relatedWrites),
+  }
 }

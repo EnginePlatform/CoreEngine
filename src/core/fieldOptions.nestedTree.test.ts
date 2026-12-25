@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { FieldDefinition } from '@/interfaces'
-import { buildFieldTreeNodes, MAX_NESTED_FIELD_TREE_DEPTH } from './fieldOptions'
+import {
+  buildFieldTreeNodes,
+  flattenFieldTreeOptions,
+  MAX_NESTED_FIELD_TREE_DEPTH,
+} from './fieldOptions'
 
 function field(name: string, note?: string): FieldDefinition {
   return {
@@ -54,5 +58,21 @@ describe('buildFieldTreeNodes nested M2O', () => {
     expect(priceGroupName?.leaf).toBe(true)
     expect(priceGroupName?.data.value).toBe('account.price_group.name')
     expect(priceGroupName?.data.label).toBe('Account / Price group / Name')
+  })
+
+  it('flattens nested paths for select options', () => {
+    const deliveryFields = [field('item', 'Item')]
+    const itemFields = [field('specimen_id', 'Specimen Id')]
+    const tree = buildFieldTreeNodes(
+      deliveryFields,
+      { item: itemFields },
+      (f) => (f.field === 'item' ? 'item' : ''),
+      { owningCollection: 'delivery', maxDepth: 1 },
+    )
+    const options = flattenFieldTreeOptions(tree)
+    expect(options.map((option) => option.value)).toEqual([
+      'item',
+      'item.specimen_id',
+    ])
   })
 })

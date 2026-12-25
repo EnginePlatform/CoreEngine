@@ -25,6 +25,7 @@ import {
   collectExpandedTreeKeys,
   filterFieldTreeNodes,
   filterRequestOnlySystemFieldTreeNodes,
+  flattenFieldTreeOptions,
   MAX_NESTED_FIELD_TREE_DEPTH,
   pruneSelectedFieldTreeNodes,
 } from '@/core/fieldOptions'
@@ -549,6 +550,41 @@ const barcodeFieldOptions = computed(() =>
     })),
 )
 
+const barcodeLookupFieldOptions = computed(() => {
+  const nestedFiltered = Object.fromEntries(
+    Object.entries(nestedFieldsByCollection.value).map(([collection, fields]) => [
+      collection,
+      withoutHiddenAvailableFields(fields).filter((field) => !field.meta?.hidden),
+    ]),
+  )
+  const tree = buildFieldTreeNodes(
+    withoutHiddenAvailableFields(schemaFields.value).filter(
+      (field) => field.field && !field.meta?.hidden,
+    ),
+    nestedFiltered,
+    relatedCollectionForField,
+    {
+      owningCollection: props.collection,
+      maxDepth: MAX_NESTED_FIELD_TREE_DEPTH,
+    },
+  )
+  const nested = flattenFieldTreeOptions(tree)
+    .filter((option) => option.value.includes('.'))
+    .map((option) => ({
+      label: option.value,
+      value: option.value,
+    }))
+  const seen = new Set(barcodeFieldOptions.value.map((option) => option.value))
+  return [
+    ...barcodeFieldOptions.value,
+    ...nested.filter((option) => {
+      if (seen.has(option.value)) return false
+      seen.add(option.value)
+      return true
+    }),
+  ]
+})
+
 function patchBarcodeScan(patch: Partial<BarcodeScanSettings>): void {
   const current = props.modelValue.barcodeScan
   if (!current?.enabled && !patch.enabled) {
@@ -582,7 +618,7 @@ function patchBarcodeScan(patch: Partial<BarcodeScanSettings>): void {
 const barcodeSetFieldsHintText = computed(() =>
   t(
     'tableSettings.barcodeSetFieldsHint',
-    'Tokens: $NOW, $NULL, $SCAN. Math: base_price + 2, base_price + group, or {{SUM(base_price, 2)}}. Applied only on a unique match.',
+    'Tokens: $NOW, $NULL, $SCAN, $TRUE, $FALSE. Boolean: True or False. Math: base_price + 2, base_price + group, or {{SUM(base_price, 2)}}. Applied to every matching record.',
   ),
 )
 
@@ -2282,13 +2318,28 @@ const batchInsertHint = computed(() =>
             <template v-if="barcodeScanEnabled">
               <div class="flex flex-wrap gap-2">
                 <div class="flex flex-col gap-0.5 min-w-[10rem] flex-1">
-                  <label class="text-[0.75rem] text-muted-color">
-                    {{ t('tableSettings.barcodeLookupField', 'Lookup field') }}
-                  </label>
+                  <div class="table-settings-inline-options__label-row">
+                    <label class="text-[0.75rem] text-muted-color">
+                      {{ t('tableSettings.barcodeLookupField', 'Lookup field') }}
+                    </label>
+                    <button
+                      type="button"
+                      class="table-settings-hint"
+                      v-tooltip.bottom="
+                        hintTooltip(
+                          t(
+                            'tableSettings.barcodeLookupFieldHint',
+                            'Match a field on this object, or a related path such as item.specimen_id.',
+                          ),
+                        )
+                      "
+                      :aria-label="t('common.moreInfo', 'More information')"
+                    />
+                  </div>
                   <Select
                     v-model="barcodeScanField"
                     class="w-full"
-                    :options="barcodeFieldOptions"
+                    :options="barcodeLookupFieldOptions"
                     option-label="label"
                     option-value="value"
                     filter
@@ -2345,7 +2396,7 @@ const batchInsertHint = computed(() =>
               <div class="flex flex-col gap-1.5">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[0.85rem] font-medium">
-                    {{ t('tableSettings.barcodeSetFields', 'Set fields on unique match') }}
+                    {{ t('tableSettings.barcodeSetFields', 'Set fields on match') }}
                   </span>
                   <Button
                     :label="t('tableSettings.barcodeAddSetField', '+ Field')"

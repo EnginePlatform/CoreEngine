@@ -39,6 +39,10 @@ import {
   isCurrentUserFilterValue,
   isDynamicFilterValue,
 } from '@/core/dynamicFilterValues'
+import {
+  listLocationLookupSearchFilter,
+  mergeListFilterScope,
+} from '@/core/locationRegionScope'
 import { useTranslation } from '@/core/translation'
 import type { PrimeVueComponentType } from '@/interfaces'
 
@@ -418,14 +422,16 @@ async function searchAutoCompleteOptions(
       return
     }
 
+    const cascadeFilter = allowedIds ? { id: { _in: allowedIds } } : null
+    const regionFilter = await listLocationLookupSearchFilter(condition)
+    const scopeFilter = mergeListFilterScope(cascadeFilter, regionFilter)
+
     autoCompleteSuggestions[condition.id] = await searchRelatedCollectionOptions(
       condition.relatedCollection,
       event.query ?? '',
       autoCompleteTemplates[conditionMetaKey(condition)],
       null,
-      allowedIds
-        ? { filter: { id: { _in: allowedIds } } }
-        : undefined,
+      scopeFilter ? { filter: scopeFilter } : undefined,
     )
   } catch {
     autoCompleteSuggestions[condition.id] = []

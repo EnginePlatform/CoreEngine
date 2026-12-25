@@ -14,6 +14,6 @@
     "POST /api/v1/booking/availability",
     "POST /api/v1/booking/appointments"
   ],
-  "authOnlyMutations": ["Mutation.generateDocument"],
+  "authOnlyMutations": ["Mutation.generateDocument", "Mutation.updateMyLocation"],
   "ignorePaths": ["src/test/", "peerLookups.db.test.ts", "postgresFetchMe.db.test.ts"]
 }

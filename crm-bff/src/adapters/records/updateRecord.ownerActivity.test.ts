@@ -182,6 +182,7 @@ vi.mock('../../computed/applyRecordAutomations.js', async () => {
       toasts: [],
       stopped: false,
       flowTriggers: [],
+      relatedWrites: [],
     }),
   }
 })

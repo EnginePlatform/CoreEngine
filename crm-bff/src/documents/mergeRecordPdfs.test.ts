@@ -67,4 +67,13 @@ describe('mergeRecordPdfs', () => {
       mergeRecordPdfs(me, { collectionName: 'work_order', recordId: 'wo-1' }),
     ).rejects.toThrow(/No PDF files/)
   })
+
+  it('refuses merge when the caller cannot read the parent record', async () => {
+    findOneRecord.mockRejectedValue(new Error('Permission denied: read on work_order'))
+    await expect(
+      mergeRecordPdfs(me, { collectionName: 'work_order', recordId: 'wo-1' }),
+    ).rejects.toThrow(/Permission denied/)
+    expect(listRecordFiles).not.toHaveBeenCalled()
+    expect(loadAsset).not.toHaveBeenCalled()
+  })
 })

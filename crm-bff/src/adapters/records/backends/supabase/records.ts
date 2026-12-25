@@ -1384,6 +1384,7 @@ export async function postgresFindMany(
     sqlParams,
   )
 
+  // audit-ignore: SQL-DYNAMIC listParamIndex is a validated $n placeholder index (next + sort param count), never user SQL
   const rows = await query<BusinessRecordRow>(
     `SELECT ${selectColumns(relation)}
      FROM ${relation.relationSql}

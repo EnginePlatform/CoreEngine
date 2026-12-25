@@ -156,6 +156,9 @@ export function peekCachedCurrentLocationId(): string | null {
 export function clearCurrentUserCache(): void {
   cachedUser = null
   userPromise = null
+  void import('@/core/locationRegionScope').then((mod) => {
+    mod.clearCurrentLocationRegionCache()
+  })
 }
 
 async function fetchRoleName(roleId: string): Promise<string | null> {

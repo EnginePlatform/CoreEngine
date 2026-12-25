@@ -109,7 +109,7 @@ With defaults (`persist` + `renderOutput`), the response includes `docValueId`, 
 
 ## Merge attached PDFs
 
-`POST /api/v1/documents/merge-record-pdfs` concatenates every PDF currently attached to a record and returns the sync flow file contract:
+`POST /api/v1/documents/merge-record-pdfs` concatenates every PDF currently attached to a record and returns the sync flow file contract. The route requires a Bearer token; `mergeRecordPdfs` then checks parent **read** + **See files** and loads the record with `{ me }` (owner / location RLS) before reading attachments:
 
 ```json
 {

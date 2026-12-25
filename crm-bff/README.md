@@ -23,7 +23,7 @@ npm run dev
   - `POST /api/v1/:collection` — create; `?upsert=true` (+ optional `&by=<uniqueField>`) for upsert (requires **create and update**; auth validated before existence lookup)
   - `PUT|PATCH /api/v1/:collection/:id` — update (PK or `uniqueField:value`)
   - `DELETE /api/v1/:collection/:id` — soft-delete; `?hard=true` hard-delete
-- REST documents: `POST /api/v1/documents/generate` — populate + persist `doc_value` + PDF/HTML render/upload (`outputFileId` / `downloadUrl`; owner RLS on the source record). See docs/generate-document-api.md.
+- REST documents: `POST /api/v1/documents/generate` — populate + persist `doc_value` + PDF/HTML render/upload (`outputFileId` / `downloadUrl`; owner RLS on the source record). `POST /api/v1/documents/merge-record-pdfs` merges PDFs attached to one record after **read** + **See files** + `findOneRecord` on that parent. See docs/generate-document-api.md.
 - Sales pack examples: [supabase/domains/sales/README.md](../supabase/domains/sales/README.md)
 - Files: `POST /files`, `PATCH /files/:id`, `GET /assets/:id/sign` (short-lived ticket), `GET /assets/:id` → Supabase Storage + `public.files`. `<img>` uses the signed ticket, not the session JWT.
 - Flows: `POST /flows/trigger/:key` → local `app_flow_triggers` (`http`; Setup → Connections)
@@ -42,14 +42,14 @@ Directus (optional records backend, GraphQL only): `DIRECTUS_GRAPHQL_URL` (defau
 
 **Auth (Setup / registry / reads)**
 
-- Setup and registry **mutations** (create/update/delete entity or field, layout upsert/delete, unique groups, automations, schema sync/drift, dashboards/panels, org settings) require an **admin** Bearer JWT (`adminAccess` / role admin). Unauthenticated or non-admin callers get `Admin access required`.
+- Setup and registry **mutations** (create/update/delete entity or field, unique groups, automations, schema sync/drift, dashboards/panels, org settings) require an **admin** Bearer JWT (`adminAccess` / role admin). Unauthenticated or non-admin callers get `Admin access required`. **`upsertLayoutSetting` / `deleteLayoutSetting`** are the exception: non-admins with **`canAuthorReports`** may edit **report** layouts (`groupKey=report`, `subGroup=full`) for **their own role** only; every other layout group stays admin-only.
 - Auth: `fetchMe` accepts only **signature-verified** access JWTs (`token_use=access`, HS256). Refresh tokens are **opaque** DB rows (hashed), revoked on logout, refresh rotation, and password change — they cannot pass `verifyAccessToken`. `adminAccess` / role flags come from active `app_users` only (never JWT claims). Example/placeholder `AUTH_JWT_SECRET` values are refused at **every** startup (any `NODE_ENV`); provision runs `ensure-auth-jwt-secret` and persists into gitignored `.env` / `supabase/.env`. Known weak bootstrap admin passwords are refused only when `NODE_ENV=production` (Docker compose does not set that). No Directus env-token identity fallback.
 - Record CRUD uses object-level `assertEntityPermission`. Audit stamps use the verified `me` from that check. Nested relation / child expands receive that `me` and re-check read per related entity.
 - **Field-level security** (`fieldSecurity.ts` + `fieldSecurity.test.ts`): fields with `sensitivity` > 0 are compared to the role’s `max_read_sensitivity` / `max_edit_sensitivity` on that entity. Unreadable values are redacted; filters/sorts/aggregates/paths on them are rejected; writes that touch uneditable fields return permission denied. Also covered: upsert key lookups, SOQL-style relation paths, child-row redaction shape, unique-violation messages without Postgres `detail` values. Directus list search is skipped when any field is unreadable (global search cannot exclude columns). **Not** full record sharing (groups / hierarchy / manual share). Opt-in **owner row security** (`backend_config.rowLevelSecurity = "owner"`) filters list/get/update/delete/aggregate to `owner_id = me` for non-admins (`rowLevelSecurity.ts`), unless the role has **View all** / **Modify all** on that entity (`role_permissions.can_view_all` / `can_modify_all`). Optional **`rowLevelReadAlsoIf`** (e.g. `["to_user"]`) ORs those fields for **read** only; optional **`rowLevelReadAlsoIfSameRole`** lets peers with the owner’s app role **read**. Update/delete stay owner-only. Configure via Setup → Entity parameters or pack JSON. Automations `setFields` and the admin n8n user bypass field tiers by design; system access and admins bypass owner RLS.
 - **Admin role preview:** header `X-Role-Preview: <app_role_id>` (or `__default_role__`) is honored only for real admins. Record/schema ACL, field security, and owner RLS then run as that role, with `me.id` bound to a **sample active user** of the role (audit stamps use `auditActorId` = real admin). `requireAdminAccess` and GraphQL `me` keep real admin flags; `me.rolePreviewActorId` exposes the effective RLS actor for `$CURRENT_USER`.
 - Matrix-excluded / PLATFORM collections (docs, Setting, user_setting, …): **admin-only** on the records API.
 - Hard delete (`deleteRecord` / REST `?hard=true`): **admin-only**; soft delete still uses object `delete`.
-- File GraphQL/`/assets` reads require auth and parent-entity read (or uploader/admin for orphans).
+- File GraphQL/`/assets` reads require auth and parent-entity read (or uploader/admin for orphans). `DELETE /files/:id` requires Delete files on a linked parent plus owner / location write on that record.
 - Login/refresh and public i18n/health GraphQL fields are rate-limited per client IP.
 - Users with `must_change_password` can only call change-password and GraphQL `me` until the flag is cleared — other REST/GraphQL routes return 403.
 - List / SOQL: default collection reads hide `is_active` false/null when the object has that field; request inactive with an `is_active` filter, or all rows with `includeInactive`. `includeDeleted` and limits above 500 (or unlimited) require **export**; hard cap 10_000 at the policy layer and backends.
@@ -60,7 +60,7 @@ Directus (optional records backend, GraphQL only): `DIRECTUS_GRAPHQL_URL` (defau
 
 - `health`, `languages`, `translations`, `translate`
 - `entities`, `entity`, `entitySchema`, `registrySnapshot`
-- layout settings read; upsert/delete are admin-only (see above)
+- layout settings read; upsert/delete are admin-only except own-role report layouts for `canAuthorReports` (see above)
 
 **Records / audit**
 

@@ -2302,6 +2302,9 @@ export const resolvers = {
       args: { locationId?: string | null },
       ctx: GraphQlAuthContext,
     ) => {
+      // Auth-only by design: the signed-in user may change only their own home location.
+      // Scoped callers are limited to listAvailableLocationIdsForMe; admin / Access all
+      // locations may pick any active location. A concrete pick clears the all-locations grant.
       const me = await requireAuthenticatedUser(ctx, {
         applyRolePreview: false,
       })
