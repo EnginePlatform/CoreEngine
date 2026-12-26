@@ -11,6 +11,8 @@ import {
   RELATED_LIST_RECORDS_FIELD,
   listFilterableFields,
   resolveConditionFieldWidth,
+  resolveFilterableFieldPath,
+  leafFilterFieldName,
   resolveListFilterConditionLabel,
 } from '@/modules/config/services/listFilterSettings'
 import {
@@ -430,8 +432,8 @@ async function resolveFilterMetaDisplayValue(
       let template: string | undefined
       try {
         const metadata = await fetchFieldRuntimeMetadata(
-          collection,
-          fieldMeta.field,
+          fieldMeta.schemaCollection?.trim() || collection,
+          leafFilterFieldName(fieldMeta.field) || fieldMeta.field,
           fieldMeta.component,
         )
         template = metadata.template
@@ -453,8 +455,8 @@ async function resolveFilterMetaDisplayValue(
   if (fieldMeta && isSelectFilterComponent(fieldMeta.component)) {
     try {
       const metadata = await fetchFieldRuntimeMetadata(
-        collection,
-        fieldMeta.field,
+        fieldMeta.schemaCollection?.trim() || collection,
+        leafFilterFieldName(fieldMeta.field) || fieldMeta.field,
         fieldMeta.component,
       )
       const options = metadata.props.options
@@ -496,6 +498,10 @@ async function resolveFilterFieldLabel(
     const fields = await listFilterableFields(collection)
     const match = fields.find((item) => item.field === field)
     if (match?.label?.trim()) return match.label.trim()
+    if (field.includes('.')) {
+      const nested = await resolveFilterableFieldPath(collection, field)
+      if (nested?.label?.trim()) return nested.label.trim()
+    }
   } catch {
     // Fall through to humanized path.
   }
@@ -532,7 +538,10 @@ export async function buildListFilterMetaBlock(
   for (const condition of conditions) {
     const field = condition.field?.trim() || ''
     if (!field) continue
-    const fieldMeta = fieldsByName.get(field)
+    let fieldMeta = fieldsByName.get(field)
+    if (!fieldMeta && field.includes('.') && !condition.relatedList?.collection) {
+      fieldMeta = await resolveFilterableFieldPath(collection, field).catch(() => undefined)
+    }
     const fallbackLabel =
       fieldMeta?.label ||
       field.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase()) ||

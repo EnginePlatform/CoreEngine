@@ -87,6 +87,7 @@ const targetFieldsLoading = ref(false)
 const parentFieldsLoading = ref(false)
 const error = ref<string | null>(null)
 const sourceFilterPairDrafts = ref<FilterPair[] | null>(null)
+const activeTab = ref<'source' | 'destination'>('source')
 
 const settings = computed(() =>
   normalizeSettings(props.modelValue, props.targetCollection, props.targetParentField),
@@ -1090,14 +1091,20 @@ function uniqueFields(fields: string[]): string[] {
       </ul>
     </Message>
 
-    <div class="grid gap-3">
-      <section class="bulk-insert-panel">
-        <h2 class="bulk-insert-panel__title">
-          {{ t('bulkInsertBuilder.sourcePanel', 'Source') }}
-        </h2>
+    <Tabs
+      v-model:value="activeTab"
+      class="bulk-insert-tabs"
+    >
+      <TabList>
+        <Tab value="source">{{ t('bulkInsertBuilder.sourcePanel', 'Source') }}</Tab>
+        <Tab value="destination">{{ t('bulkInsertBuilder.destinationPanel', 'Destination') }}</Tab>
+      </TabList>
 
+      <TabPanels>
+        <TabPanel value="source">
+      <section class="bulk-insert-panel">
         <div class="grid gap-3">
-          <div class="grid gap-3 grid-cols-[minmax(160px,1.2fr)_auto_minmax(200px,1.6fr)] items-end max-[900px]:grid-cols-1">
+          <div class="grid gap-3 grid-cols-[minmax(0,1.2fr)_auto_minmax(0,1.6fr)] items-end max-[900px]:grid-cols-1">
             <label class="bulk-insert-field">
               {{ t('bulkInsertBuilder.sourceCollection', 'Source collection') }}
               <Select
@@ -1273,12 +1280,10 @@ function uniqueFields(fields: string[]): string[] {
           </section>
         </div>
       </section>
+        </TabPanel>
 
+        <TabPanel value="destination">
       <section class="bulk-insert-panel">
-        <h2 class="bulk-insert-panel__title">
-          {{ t('bulkInsertBuilder.destinationPanel', 'Destination') }}
-        </h2>
-
         <div class="grid gap-3">
           <div class="grid gap-3 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
             <label class="bulk-insert-field">
@@ -1476,7 +1481,9 @@ function uniqueFields(fields: string[]): string[] {
           </section>
         </div>
       </section>
-    </div>
+        </TabPanel>
+      </TabPanels>
+    </Tabs>
   </div>
 </template>
 
@@ -1490,6 +1497,24 @@ function uniqueFields(fields: string[]): string[] {
   --bulk-hover: var(--app-hover, rgba(55, 53, 47, 0.06));
   font-family: Inter, system-ui, sans-serif;
   color: var(--bulk-ink);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bulk-insert-tabs {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bulk-insert-tabs :deep(.p-tabpanels) {
+  padding: 0.75rem 0 0;
+  background: transparent;
+  min-width: 0;
+}
+
+.bulk-insert-tabs :deep(.p-tabpanel) {
+  padding: 0;
+  min-width: 0;
 }
 
 .bulk-insert-panel {
@@ -1499,13 +1524,6 @@ function uniqueFields(fields: string[]): string[] {
   display: grid;
   gap: 0.75rem;
   min-width: 0;
-}
-
-.bulk-insert-panel__title {
-  margin: 0;
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--bulk-ink);
 }
 
 .bulk-insert-subpanel {
@@ -1527,6 +1545,13 @@ function uniqueFields(fields: string[]): string[] {
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--bulk-ink-muted);
+}
+
+.bulk-insert-field :deep(.p-multiselect),
+.bulk-insert-field :deep(.p-select),
+.bulk-insert-field :deep(.p-inputtext) {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .bulk-insert-field__hint {

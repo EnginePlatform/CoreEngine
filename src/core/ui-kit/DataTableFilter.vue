@@ -8,11 +8,14 @@ export default {
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { VueDraggableNext } from 'vue-draggable-next'
 import { useConfirm } from 'openvue/useconfirm'
+import RelatedFieldTreePanel from '@/modules/config/components/RelatedFieldTreePanel.vue'
+import type { RelatedFieldTreeNode } from '@/core/relatedFieldTree'
 import {
   listFilterableFields,
   listRelatedListFilterOptions,
-  listRelatedListFilterableFields,
   toListFilterRelatedListRef,
+  resolveFilterableFieldPath,
+  leafFilterFieldName,
   ALL_RECORDS_FILTER_ID,
   ALL_RECORDS_FILTER,
   DEFAULT_FILTER_FIELD_WIDTH,
@@ -124,6 +127,8 @@ const props = withDefaults(
     setupMode?: boolean
     lockPredefinedView?: boolean
     createNew?: boolean
+    setupLayout?: 'collapse' | 'tabs'
+    setupTab?: 'fields' | 'filter' | 'barcode'
   }>(),
   {
     selectedFilterId: null,
@@ -135,6 +140,8 @@ const props = withDefaults(
     setupMode: false,
     lockPredefinedView: false,
     createNew: false,
+    setupLayout: 'collapse',
+    setupTab: 'fields',
   },
 )
 const confirm = useConfirm()
@@ -147,17 +154,24 @@ const emit = defineEmits<{
   filterConditions: [conditions: ListFilterCondition[]]
   pinFilter: [filterId: string | null]
   'update:roleId': [value: string | null]
+  'update:setupTab': [value: 'fields' | 'filter' | 'barcode']
 }>()
+
+const setupTabsMode = computed(() => props.setupMode && props.setupLayout === 'tabs')
 
 const fields = ref<FilterableField[]>([])
 const relatedListOptions = ref<RelatedListFilterOption[]>([])
 const relatedListFields = ref<FilterableField[]>([])
-/** Cached related-list palettes by option id (for hydrating saved conditions). */
-const relatedListFieldsByOptionId = ref<Record<string, FilterableField[]>>({})
-const relatedListFieldsLoading = ref(false)
 const paletteTab = ref<PaletteTab>('fields')
 const selectedRelatedListId = ref<string | null>(null)
 const conditions = ref<FilterConditionDraft[]>([])
+const conditionFieldNameWidth = computed(() => {
+  let longest = 1
+  for (const condition of conditions.value) {
+    longest = Math.max(longest, condition.field.length)
+  }
+  return `${longest + 1}ch`
+})
 const savedViews = ref<SavedListView[]>([])
 const selectedFilterIdModel = ref<string | null>(null)
 const editingFilterId = ref<string | null>(null)
@@ -176,9 +190,23 @@ const selectedRelatedList = computed(() =>
   relatedListOptions.value.find((item) => item.id === selectedRelatedListId.value) ?? null,
 )
 
-const activePaletteFields = computed<FilterableField[]>(() =>
-  paletteTab.value === 'relatedLists' ? relatedListFields.value : fields.value,
+const pendingPaletteDrag = ref<{
+  node: RelatedFieldTreeNode
+  relatedList?: ListFilterRelatedListRef
+} | null>(null)
+
+const relatedListPaletteRef = computed(() =>
+  selectedRelatedList.value
+    ? toListFilterRelatedListRef(selectedRelatedList.value)
+    : undefined,
 )
+
+const activePaletteFields = computed<FilterableField[]>(() => {
+  if (paletteTab.value !== 'relatedLists') return []
+  return selectedRelatedList.value
+    ? [relatedListRecordsField(selectedRelatedList.value)]
+    : []
+})
 
 function toEmittedFilterConditions(
   source: Array<
@@ -441,7 +469,7 @@ function beginNewSetupView(): void {
   selectedFilterIdModel.value = null
   editingFilterId.value = null
   filterName.value = ''
-  showDesigner.value = false
+  showDesigner.value = setupTabsMode.value
   emit('viewSelected', null)
   emitCurrentFilterConditions(null)
 }
@@ -457,7 +485,6 @@ async function loadFilterState(collection: string): Promise<void> {
   paletteTab.value = 'fields'
   selectedRelatedListId.value = null
   relatedListFields.value = []
-  relatedListFieldsByOptionId.value = {}
   relatedListOptions.value = []
 
   try {
@@ -527,6 +554,10 @@ function syncSetupViewSelection(): void {
   emit('update:roleId', view.roleId ?? null)
   emit('viewSelected', view)
   emitCurrentFilterConditions(view)
+  if (setupTabsMode.value) {
+    loadViewIntoDesigner(view)
+    showDesigner.value = true
+  }
 }
 
 function cloneField(field: DraggableFilterField): FilterConditionDraft {
@@ -557,35 +588,100 @@ function cloneField(field: DraggableFilterField): FilterConditionDraft {
 async function selectRelatedList(relatedListId: string): Promise<void> {
   const option = relatedListOptions.value.find((item) => item.id === relatedListId)
   selectedRelatedListId.value = option?.id ?? null
-  relatedListFields.value = []
-  if (!option) return
+  relatedListFields.value = option ? [relatedListRecordsField(option)] : []
+}
 
-  const cached = relatedListFieldsByOptionId.value[option.id]
-  if (cached) {
-    relatedListFields.value = cached
-    return
+async function resolveDesignerFieldMeta(
+  condition: ListFilterCondition,
+): Promise<FilterableField | undefined> {
+  if (condition.field === RELATED_LIST_RECORDS_FIELD && condition.relatedList) {
+    const option =
+      relatedListOptions.value.find(
+        (item) =>
+          item.relatedCollection === condition.relatedList?.collection
+          && item.parentField === condition.relatedList?.parentField,
+      ) ?? relatedListOptions.value.find(
+        (item) => item.relatedCollection === condition.relatedList?.collection,
+      )
+    return option ? relatedListRecordsField(option) : resolveConditionFieldMeta(condition)
   }
 
-  relatedListFieldsLoading.value = true
+  const host =
+    condition.relatedList?.collection?.trim() || props.collection
   try {
-    const nextFields = await listRelatedListFilterableFields(
-      option.relatedCollection,
-      toListFilterRelatedListRef(option),
+    const resolved = await resolveFilterableFieldPath(
+      host,
+      condition.field,
+      condition.relatedList,
     )
-    const paletteFields = [
-      relatedListRecordsField(option),
-      ...nextFields,
-    ]
-    relatedListFieldsByOptionId.value = {
-      ...relatedListFieldsByOptionId.value,
-      [option.id]: paletteFields,
-    }
-    relatedListFields.value = paletteFields
+    if (resolved) return resolved
   } catch {
-    relatedListFields.value = []
-  } finally {
-    relatedListFieldsLoading.value = false
+    // Fall through to the in-memory palette cache.
   }
+  return resolveConditionFieldMeta(condition)
+}
+
+async function addFilterableField(field: FilterableField): Promise<void> {
+  const draftField: DraggableFilterField = {
+    ...field,
+    id: field.relatedList
+      ? `related_${field.relatedList.collection}_${field.field}`
+      : `field_${field.field}`,
+    operator: '_eq',
+    value: '',
+  }
+  const condition = cloneField(draftField)
+  conditions.value.push(condition)
+  await syncRuntimeFieldMetadata([field])
+  if (isAutoCompleteCondition(condition)) {
+    await syncAutoCompleteSelections([condition])
+  }
+}
+
+async function addFilterFieldFromTreeNode(
+  node: RelatedFieldTreeNode,
+  relatedList?: ListFilterRelatedListRef,
+): Promise<void> {
+  const host = relatedList?.collection?.trim() || props.collection
+  if (!host) return
+  try {
+    const meta = await resolveFilterableFieldPath(host, node.value, relatedList)
+    if (!meta) return
+    await addFilterableField({
+      ...meta,
+      label: node.labelPath || meta.label,
+    })
+  } catch {
+    // Ignore fields that cannot be resolved for filtering.
+  }
+}
+
+function onPaletteTreeDragStart(
+  node: RelatedFieldTreeNode,
+  relatedList?: ListFilterRelatedListRef,
+): void {
+  pendingPaletteDrag.value = { node, relatedList }
+  onFilterDragStart()
+}
+
+function onPaletteTreeDragEnd(): void {
+  pendingPaletteDrag.value = null
+  onFilterDragEnd()
+}
+
+function onPaletteDragOver(event: DragEvent): void {
+  if (!pendingPaletteDrag.value) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+}
+
+function onPaletteDrop(event: DragEvent): void {
+  const pending = pendingPaletteDrag.value
+  if (!pending) return
+  event.preventDefault()
+  pendingPaletteDrag.value = null
+  onFilterDragEnd()
+  void addFilterFieldFromTreeNode(pending.node, pending.relatedList)
 }
 
 function conditionRuntimeKey(condition: {
@@ -609,8 +705,7 @@ function resolveConditionFieldMeta(
   condition: ListFilterCondition,
 ): FilterableField | undefined {
   if (condition.relatedList?.collection) {
-    const cachedFields = Object.values(relatedListFieldsByOptionId.value).flat()
-    const match = [...relatedListFields.value, ...cachedFields].find(
+    const match = relatedListFields.value.find(
       (item) =>
         item.field === condition.field
         && item.relatedList?.collection === condition.relatedList?.collection
@@ -695,10 +790,22 @@ function onSetupFilterPanelToggle(collapsed: boolean): void {
 }
 
 watch(showDesigner, (open) => {
-  if (props.setupMode && !open) {
+  if (props.setupMode && !setupTabsMode.value && !open) {
     filterPanelCollapsed.value = true
   }
 })
+
+watch(
+  () => [setupTabsMode.value, props.setupTab, isSetupPredefinedView.value] as const,
+  ([tabsMode, tab, predefined]) => {
+    if (!tabsMode) return
+    if (predefined && tab === 'filter') {
+      emit('update:setupTab', 'fields')
+      return
+    }
+    if (tab === 'filter') expandSetupFilterDesigner()
+  },
+)
 
 function expandSetupFilterDesigner(): void {
   if (props.showBuilder === false || isSetupPredefinedView.value) return
@@ -784,6 +891,10 @@ async function saveView(): Promise<void> {
       saving.value = false
     }
     return
+  }
+
+  if (setupTabsMode.value && !showDesigner.value) {
+    expandSetupFilterDesigner()
   }
 
   if (props.setupMode && !showDesigner.value) {
@@ -884,7 +995,7 @@ async function saveView(): Promise<void> {
     error.value = t('view.enterName', 'Enter view name before saving.')
     return
   }
-  if (conditions.value.length === 0) {
+  if (conditions.value.length === 0 && !props.setupMode) {
     error.value = t('view.dragAtLeastOne', 'Drag at least one field into the view.')
     return
   }
@@ -1003,8 +1114,11 @@ async function hydrateDesignerConditions(
     }
   }
 
-  conditions.value = source.map((condition) => {
-    const field = resolveConditionFieldMeta(condition)
+  const resolvedFields = await Promise.all(
+    source.map((condition) => resolveDesignerFieldMeta(condition)),
+  )
+  conditions.value = source.map((condition, index) => {
+    const field = resolvedFields[index]
     const relatedList = condition.relatedList
     const defaultLabel = resolveListFilterConditionDefaultLabel(
       { field: condition.field, relatedList },
@@ -1029,13 +1143,14 @@ async function hydrateDesignerConditions(
   })
   syncDateValueModes(conditions.value)
   void syncRuntimeFieldMetadata(
-    conditions.value.map((condition) => ({
+    conditions.value.map((condition, index) => ({
       field: condition.field,
       label: condition.label,
       type: condition.type,
       component: condition.component,
       relatedCollection: condition.relatedCollection,
       relatedList: condition.relatedList,
+      schemaCollection: resolvedFields[index]?.schemaCollection,
     })),
   )
   void syncAutoCompleteSelections(conditions.value)
@@ -1274,18 +1389,15 @@ async function syncRuntimeFieldMetadata(
       field.relatedList?.collection?.trim() || props.collection
     let metadataCollection =
       field.schemaCollection?.trim() || owningCollection
-    let metadataField = field.field
-    if (field.field.includes('.')) {
+    let metadataField = leafFilterFieldName(field.field) || field.field
+    if (field.field.includes('.') && !field.schemaCollection?.trim()) {
       const parts = field.field.split('.').filter(Boolean)
-      metadataField = parts.slice(1).join('.') || parts[0]!
-      if (!field.schemaCollection?.trim()) {
-        const root = parts[0]!
-        const rootMeta = nextFields.find(
-          (item) => item.field === root && item.relatedCollection,
-        )
-        if (rootMeta?.relatedCollection) {
-          metadataCollection = rootMeta.relatedCollection
-        }
+      const root = parts[0]!
+      const rootMeta = nextFields.find(
+        (item) => item.field === root && item.relatedCollection,
+      )
+      if (rootMeta?.relatedCollection) {
+        metadataCollection = rootMeta.relatedCollection
       }
     }
     try {
@@ -1389,9 +1501,12 @@ async function syncAutoCompleteSelections(
 <template>
   <section
     class="rounded-lg"
-    :class="setupMode || props.showBuilder === false
-      ? 'list-view-filter-shell bg-transparent'
-      : 'mt-6 border border-line bg-panel p-4'"
+    :class="[
+      setupMode || props.showBuilder === false
+        ? 'list-view-filter-shell bg-transparent'
+        : 'mt-6 border border-line bg-panel p-4',
+      setupTabsMode ? 'list-view-filter-shell--tabs flex min-h-0 flex-1 flex-col gap-1' : '',
+    ]"
   >
     <div
       v-if="(props.showBuilder === true || loading) && !setupMode"
@@ -1545,13 +1660,43 @@ async function syncAutoCompleteSelections(
       </div>
     </div>
 
+    <Tabs
+      v-if="setupTabsMode"
+      :value="setupTab"
+      class="list-view-setup-tabs shrink-0"
+      @update:value="emit('update:setupTab', $event as 'fields' | 'filter' | 'barcode')"
+    >
+      <TabList>
+        <Tab value="fields">{{ t('tableSettings.tabFields', 'Fields') }}</Tab>
+        <Tab
+          v-if="!isSetupPredefinedView"
+          value="filter"
+        >
+          {{ t('datatable.filter', 'Filter') }}
+        </Tab>
+        <Tab value="barcode">{{ t('tableSettings.barcodeScan', 'Barcode scan') }}</Tab>
+      </TabList>
+    </Tabs>
+
+    <div
+      v-if="setupTabsMode"
+      v-show="setupTab !== 'filter'"
+      class="list-view-setup-tabs__pane flex min-h-0 flex-1 flex-col"
+    >
+      <slot />
+    </div>
+
     <div
       v-if="props.showBuilder !== false && !isSetupPredefinedView && (setupMode || showDesigner)"
+      v-show="!setupTabsMode || setupTab === 'filter'"
       class="list-filter-panel"
-      :class="{ 'list-filter-panel--collapsed': setupMode && filterPanelCollapsed }"
+      :class="{
+        'list-filter-panel--collapsed': setupMode && !setupTabsMode && filterPanelCollapsed,
+        'list-filter-panel--tab flex min-h-0 flex-1 flex-col': setupTabsMode,
+      }"
     >
       <button
-        v-if="setupMode"
+        v-if="setupMode && !setupTabsMode"
         type="button"
         class="list-filter-panel__header"
         :aria-expanded="!filterPanelCollapsed"
@@ -1565,12 +1710,20 @@ async function syncAutoCompleteSelections(
         />
       </button>
 
-      <div
-        v-show="!setupMode || (showDesigner && !filterPanelCollapsed)"
-        class="list-filter-designer grid grid-cols-[260px_1fr] gap-3 max-[900px]:grid-cols-1"
+      <Splitter
+        v-if="!setupMode || (setupTabsMode ? setupTab === 'filter' && showDesigner : showDesigner && !filterPanelCollapsed)"
+        class="list-filter-designer"
         :class="setupMode ? 'list-filter-panel__body' : 'mt-3'"
+        layout="horizontal"
+        state-key="crm.tableFilter.fieldsSplitter"
+        state-storage="local"
       >
-        <aside class="list-filter-designer__panel flex flex-col min-h-0">
+        <SplitterPanel
+          :size="28"
+          :min-size="16"
+          class="list-filter-designer__split-pane min-h-0 min-w-0"
+        >
+        <aside class="list-filter-designer__panel flex h-full min-h-0 flex-col">
           <SelectButton
             v-model="paletteTab"
             :options="paletteTabOptions"
@@ -1606,34 +1759,24 @@ async function syncAutoCompleteSelections(
                 :placeholder="t('filter.selectRelatedList', 'Select related list')"
                 @update:model-value="selectRelatedList(String($event ?? ''))"
               />
-              <p
-                v-if="relatedListFieldsLoading"
-                class="text-[0.8rem] text-surface-500 m-0 mb-2"
-              >
-                {{ t('common.loading', 'Loading…') }}
-              </p>
             </template>
           </template>
 
           <h3
-            v-if="paletteTab === 'fields' || selectedRelatedList"
+            v-if="paletteTab === 'fields'"
             class="list-filter-designer__title m-0 mb-2.5 shrink-0"
           >
-            {{
-              paletteTab === 'relatedLists' && selectedRelatedList
-                ? selectedRelatedList.label
-                : t('filter.fields', 'Fields')
-            }}
+            {{ t('filter.fields', 'Fields') }}
           </h3>
           <VueDraggableNext
-            v-if="paletteTab === 'fields' || selectedRelatedList"
+            v-if="paletteTab === 'relatedLists' && selectedRelatedList"
             :list="draggableFields"
             :group="{ name: 'filter-fields', pull: 'clone', put: false }"
             :sort="false"
             :clone="cloneField"
             item-key="id"
             v-bind="DIALOG_SORTABLE_ATTRS"
-            class="flex flex-col gap-1.5 min-h-[44px] max-h-[min(70vh,28rem)] overflow-y-auto pr-1 select-none"
+            class="flex flex-col gap-1.5 mb-2 shrink-0 select-none"
             @start="onFilterDragStart"
             @end="onFilterDragEnd"
           >
@@ -1646,9 +1789,41 @@ async function syncAutoCompleteSelections(
               <small class="list-filter-designer__meta shrink-0">{{ field.type }}</small>
             </div>
           </VueDraggableNext>
+          <RelatedFieldTreePanel
+            v-if="paletteTab === 'fields'"
+            :collection="collection"
+            :show-breadcrumbs="false"
+            :selectable="false"
+            filterable-only
+            draggable
+            fill
+            class="min-h-0 flex-1"
+            @add="addFilterFieldFromTreeNode($event)"
+            @drag-start="onPaletteTreeDragStart($event)"
+            @drag-end="onPaletteTreeDragEnd"
+          />
+          <RelatedFieldTreePanel
+            v-else-if="paletteTab === 'relatedLists' && selectedRelatedList"
+            :collection="selectedRelatedList.relatedCollection"
+            :show-breadcrumbs="false"
+            :selectable="false"
+            filterable-only
+            draggable
+            fill
+            class="min-h-0 flex-1"
+            @add="addFilterFieldFromTreeNode($event, relatedListPaletteRef)"
+            @drag-start="onPaletteTreeDragStart($event, relatedListPaletteRef)"
+            @drag-end="onPaletteTreeDragEnd"
+          />
         </aside>
+        </SplitterPanel>
 
-        <section class="list-filter-designer__panel">
+        <SplitterPanel
+          :size="72"
+          :min-size="36"
+          class="list-filter-designer__split-pane min-h-0 min-w-0"
+        >
+        <section class="list-filter-designer__panel h-full min-h-0 min-w-0">
           <div
             v-if="!setupMode"
             class="grid gap-[0.35rem] mb-[0.55rem]"
@@ -1679,6 +1854,8 @@ async function syncAutoCompleteSelections(
             :class="conditions.length === 0
               ? 'border-primary-300 bg-primary-50/40'
               : 'border-line bg-canvas/50'"
+            @dragover="onPaletteDragOver"
+            @drop="onPaletteDrop"
           >
             <p
               v-if="conditions.length === 0"
@@ -1694,6 +1871,7 @@ async function syncAutoCompleteSelections(
               handle=".list-filter-condition__drag"
               v-bind="DIALOG_SORTABLE_ATTRS"
               class="list-filter-conditions flex flex-col gap-[0.25rem] min-h-[10rem] p-2"
+              :style="{ '--filter-field-name-width': conditionFieldNameWidth }"
               @start="onFilterDragStart"
               @end="onFilterDragEnd"
             >
@@ -1718,6 +1896,11 @@ async function syncAutoCompleteSelections(
                   :aria-label="t('filter.conditionLabel', 'Label')"
                   @blur="restoreConditionLabel(condition)"
                 />
+                <code
+                  class="list-filter-condition__name"
+                  :title="condition.field"
+                  :aria-label="t('filter.conditionFieldName', 'Field name')"
+                >{{ condition.field }}</code>
                 <Select
                   v-model="condition.operator"
                   class="list-filter-condition__operator shrink-0"
@@ -1739,7 +1922,7 @@ async function syncAutoCompleteSelections(
                   <template v-else-if="isDateCondition(condition)">
                     <Select
                       :model-value="dateValueMode(condition)"
-                      class="list-filter-condition__date-mode shrink-0"
+                      class="list-filter-condition__date-mode"
                       :options="dateValueModeOptions"
                       option-label="label"
                       option-value="value"
@@ -1768,7 +1951,7 @@ async function syncAutoCompleteSelections(
                   <template v-else-if="isLocationCondition(condition)">
                     <Select
                       :model-value="locationValueMode(condition)"
-                      class="list-filter-condition__date-mode shrink-0"
+                      class="list-filter-condition__date-mode"
                       :options="locationValueModeOptions"
                       option-label="label"
                       option-value="value"
@@ -1779,7 +1962,7 @@ async function syncAutoCompleteSelections(
                     <InputText
                       v-if="locationValueMode(condition) === 'session'"
                       :model-value="t('view.dynamicValue.sessionLocationToken', '$CURRENT_LOCATION')"
-                      class="min-w-0 flex-1"
+                      class="min-w-[9.5rem] flex-1"
                       size="small"
                       disabled
                     />
@@ -1929,7 +2112,8 @@ async function syncAutoCompleteSelections(
             />
           </div>
         </section>
-      </div>
+        </SplitterPanel>
+      </Splitter>
     </div>
   </section>
 </template>
@@ -1945,6 +2129,14 @@ async function syncAutoCompleteSelections(
   padding: 0;
   border: 0;
   background: transparent;
+}
+
+.list-view-filter-shell--tabs {
+  flex: 1 1 auto;
+  flex-shrink: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
 }
 
 /* Salesforce-style list view name: bold label, no chrome. */
@@ -2064,13 +2256,96 @@ async function syncAutoCompleteSelections(
   border-radius: 8px;
 }
 
+.list-view-setup-tabs :deep(.p-tablist) {
+  background: transparent;
+}
+
+.list-view-setup-tabs :deep(.p-tab) {
+  font-size: 1rem;
+  padding: 0.5rem 0.85rem;
+}
+
+.list-filter-panel--tab {
+  border: 0;
+  background: transparent;
+}
+
+.list-filter-panel--tab .list-filter-panel__body,
+.list-filter-panel--tab .list-filter-designer {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.list-filter-panel--tab .list-filter-designer {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.list-filter-panel--tab .list-filter-designer__panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.list-filter-panel--tab .list-filter-designer__panel > .related-field-picker {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .list-filter-designer {
   font-family: Inter, system-ui, sans-serif;
   color: var(--app-text, var(--p-text-color));
+  min-height: 18rem;
+  border: 0;
+  background: transparent;
+}
+
+.list-filter-designer.p-splitter {
+  border: 0;
+  background: transparent;
+}
+
+.list-filter-designer :deep(.p-splitter-panel) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.list-filter-designer__split-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.list-filter-designer :deep(.p-splitter-gutter) {
+  width: 6px;
+  margin: 0 0.15rem;
+  background: transparent;
+  transition: background-color 0.12s;
+}
+
+.list-filter-designer :deep(.p-splitter-gutter:hover),
+.list-filter-designer :deep(.p-splitter-gutter-resizing) {
+  background: rgba(143, 163, 168, 0.45);
+}
+
+.list-filter-designer :deep(.p-splitter-gutter-handle) {
+  height: 2.5rem;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--app-border, var(--p-content-border-color));
 }
 
 .list-filter-conditions {
   container-type: inline-size;
+  overflow-x: auto;
 }
 
 .list-filter-designer__panel {
@@ -2078,6 +2353,8 @@ async function syncAutoCompleteSelections(
   border-radius: 8px;
   background: var(--app-canvas, var(--p-content-background));
   padding: 0.75rem 0.65rem;
+  min-height: 0;
+  overflow: auto;
 }
 
 .list-filter-panel .list-filter-designer__panel {
@@ -2123,11 +2400,12 @@ async function syncAutoCompleteSelections(
   grid-template-columns:
     1.15rem
     minmax(7.25rem, 9.75rem)
+    max-content
     minmax(6.75rem, 8.25rem)
-    minmax(12rem, 1fr)
+    minmax(11.25rem, 1fr)
     auto;
   align-items: center;
-  gap: 0.3rem 0.4rem;
+  gap: 0.3rem 0.3rem;
   padding: 0.28rem 0.4rem;
 }
 
@@ -2138,13 +2416,22 @@ async function syncAutoCompleteSelections(
   color: var(--app-text, var(--p-text-color));
 }
 
+.list-filter-condition__name {
+  min-width: var(--filter-field-name-width, max-content);
+  color: var(--app-text-muted, var(--p-text-muted-color));
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
 .list-filter-condition__operator {
   width: 100%;
 }
 
 .list-filter-condition__date-mode {
   width: 11.25rem;
-  min-width: 11.25rem;
+  min-width: 7.5rem;
+  max-width: 11.25rem;
+  flex: 0 1 11.25rem;
 }
 
 .list-filter-condition__value {
@@ -2161,11 +2448,12 @@ async function syncAutoCompleteSelections(
   display: none;
 }
 
-@container (max-width: 52rem) {
+@container (max-width: 68rem) {
   .list-filter-condition {
     grid-template-columns:
       1.15rem
       minmax(7rem, 1fr)
+      max-content
       minmax(6.5rem, 8.25rem)
       auto;
   }
@@ -2176,7 +2464,7 @@ async function syncAutoCompleteSelections(
   }
 
   .list-filter-condition__actions {
-    grid-column: 4;
+    grid-column: 5;
     grid-row: 1;
     justify-content: flex-end;
   }

@@ -282,10 +282,20 @@ const sortFieldOptions = computed(() => [
   ...itemFieldOptions.value,
 ])
 
-const sortOrderOptions = computed(() => [
-  { label: t('tableSettings.ascending', 'Ascending'), value: 1 },
-  { label: t('tableSettings.descending', 'Descending'), value: -1 },
-])
+function sortOrderIcon(order: number): string {
+  return order === -1 ? 'pi pi-sort-amount-down' : 'pi pi-sort-amount-up'
+}
+
+function sortOrderLabel(order: number): string {
+  return order === -1
+    ? t('tableSettings.descending', 'Descending')
+    : t('tableSettings.ascending', 'Ascending')
+}
+
+function toggleMainSortOrder(): void {
+  if (!mainSortField.value) return
+  mainSortOrder.value = mainSortOrder.value === -1 ? 1 : -1
+}
 
 const mainSortField = computed({
   get: () => settings.value.main.sort?.field ?? '',
@@ -360,151 +370,165 @@ async function saveSettings(): Promise<void> {
     </Message>
 
     <section class="tree-settings-panel">
-      <h3 class="tree-settings-panel__title m-0">{{ t('treeSettings.group', 'Group') }}</h3>
-      <div class="tree-settings-panel__grid">
-        <label class="tree-settings-field">
-          {{ t('treeSettings.groupCollection', 'Group collection') }}
+      <h3 class="tree-settings-panel__title m-0">
+        <i class="pi pi-sitemap tree-settings-panel__title-icon" aria-hidden="true" />
+        {{ t('treeSettings.group', 'Group') }}
+      </h3>
+      <div class="tree-settings-panel__row">
+        <div class="tree-settings-chip">
+          <i class="pi pi-database tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.groupCollection', 'Group collection') }}</span>
           <Select
             :model-value="settings.group.collection"
+            class="tree-settings-chip__select tree-settings-chip__select--wide"
             :options="collections"
             option-label="label"
             option-value="value"
             :placeholder="t('common.selectCollection', 'Select collection')"
-            fluid
             @update:model-value="updateGroupSettings({ collection: String($event) })"
           />
-        </label>
+        </div>
 
-        <label class="tree-settings-field">
-          {{ t('treeSettings.groupPrimaryKey', 'Group primary key') }}
+        <div class="tree-settings-chip">
+          <i class="pi pi-key tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.groupPrimaryKey', 'Group primary key') }}</span>
           <Select
             :model-value="settings.group.primaryKey"
+            class="tree-settings-chip__select"
             :options="groupFieldOptions"
             option-label="label"
             option-value="value"
-            fluid
             @update:model-value="updateGroupSettings({ primaryKey: String($event) })"
           />
-        </label>
+        </div>
 
-        <label class="tree-settings-field">
-          {{ t('treeSettings.groupLabelField', 'Group label field') }}
+        <div class="tree-settings-chip">
+          <i class="pi pi-tag tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.groupLabelField', 'Group label field') }}</span>
           <Select
             :model-value="settings.group.labelField"
+            class="tree-settings-chip__select"
             :options="groupFieldOptions"
             option-label="label"
             option-value="value"
-            fluid
             @update:model-value="updateGroupSettings({ labelField: String($event) })"
           />
-        </label>
+        </div>
 
-        <label class="tree-settings-field">
-          {{ t('treeSettings.groupParentField', 'Group parent field') }}
+        <div class="tree-settings-chip">
+          <i class="pi pi-share-alt tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.groupParentField', 'Group parent field') }}</span>
           <Select
             :model-value="settings.group.parentField ?? ''"
+            class="tree-settings-chip__select"
             :options="optionalGroupParentOptions"
             option-label="label"
             option-value="value"
-            fluid
             @update:model-value="
               updateGroupSettings({ parentField: $event ? String($event) : null })
             "
           />
-        </label>
+        </div>
       </div>
     </section>
 
     <section class="tree-settings-panel">
-      <h3 class="tree-settings-panel__title m-0">{{ t('treeSettings.main', 'Main') }}</h3>
-      <div class="tree-settings-panel__grid">
-        <label
+      <h3 class="tree-settings-panel__title m-0">
+        <i class="pi pi-list tree-settings-panel__title-icon" aria-hidden="true" />
+        {{ t('treeSettings.main', 'Main') }}
+      </h3>
+      <div class="tree-settings-panel__row">
+        <div
           v-if="!collection"
-          class="tree-settings-field"
+          class="tree-settings-chip"
         >
-          {{ t('treeSettings.mainCollection', 'Main collection') }}
+          <i class="pi pi-database tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.mainCollection', 'Main collection') }}</span>
           <Select
             :model-value="settings.main.collection"
+            class="tree-settings-chip__select tree-settings-chip__select--wide"
             :options="collections"
             option-label="label"
             option-value="value"
             :placeholder="t('common.selectCollection', 'Select collection')"
-            fluid
             @update:model-value="updateMainSettings({ collection: String($event) })"
           />
-        </label>
+        </div>
 
-        <label class="tree-settings-field">
-          <span class="inline-flex items-center gap-1">
-            {{ t('treeSettings.mainGroupField', 'Main group FK field') }}
-            <button
-              type="button"
-              class="tree-settings-hint"
-              v-tooltip.bottom="hintTooltip(t(
-                'treeSettings.mainGroupFieldHint',
-                'Field on the main object that points at the group collection. Use a nested path when the link goes through another M2O (e.g. Item / Item group → item.item_group).',
-              ))"
-              :aria-label="t('common.moreInfo', 'More information')"
-            />
-          </span>
+        <div class="tree-settings-chip">
+          <i class="pi pi-link tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.mainGroupField', 'Main group FK field') }}</span>
+          <button
+            type="button"
+            class="tree-settings-hint"
+            v-tooltip.bottom="hintTooltip(t(
+              'treeSettings.mainGroupFieldHint',
+              'Field on the main object that points at the group collection. Use a nested path when the link goes through another M2O (e.g. Item / Item group → item.item_group).',
+            ))"
+            :aria-label="t('common.moreInfo', 'More information')"
+          />
           <Select
             :model-value="settings.main.groupField"
+            class="tree-settings-chip__select tree-settings-chip__select--wide"
             :options="mainGroupFieldOptions"
             option-label="label"
             option-value="value"
             filter
-            fluid
             @update:model-value="updateMainSettings({ groupField: String($event) })"
           />
-        </label>
+        </div>
 
-        <label class="tree-settings-field">
-          {{ t('treeSettings.mainPrimaryKey', 'Main primary key') }}
+        <div class="tree-settings-chip">
+          <i class="pi pi-key tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.mainPrimaryKey', 'Main primary key') }}</span>
           <Select
             :model-value="settings.main.primaryKey"
+            class="tree-settings-chip__select"
             :options="itemFieldOptions"
             option-label="label"
             option-value="value"
-            fluid
             @update:model-value="updateMainSettings({ primaryKey: String($event) })"
           />
-        </label>
+        </div>
 
-        <label class="tree-settings-field tree-settings-field--wide">
-          {{ t('treeSettings.mainDisplayFields', 'Main display fields') }}
+        <div class="tree-settings-chip tree-settings-chip--grow">
+          <i class="pi pi-eye tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.mainDisplayFields', 'Main display fields') }}</span>
           <MultiSelect
             :model-value="settings.main.labelFields"
+            class="tree-settings-chip__select tree-settings-chip__select--grow"
             :options="itemFieldOptions"
             option-label="label"
             option-value="value"
             display="chip"
-            fluid
             @update:model-value="updateMainDisplayFields"
           />
-        </label>
+        </div>
+      </div>
 
-        <label class="tree-settings-field tree-settings-field--wide">
-          {{ t('treeSettings.mainDefaultSort', 'Default item sort') }}
-          <div class="flex items-center gap-2 min-w-0">
-            <Select
-              v-model="mainSortField"
-              class="flex-1 min-w-0"
-              :options="sortFieldOptions"
-              option-label="label"
-              option-value="value"
-              :placeholder="t('tableSettings.sortField', 'Sort field')"
-              fluid
-            />
-            <Select
-              v-model="mainSortOrder"
-              class="w-[8.5rem] flex-shrink-0"
-              :options="sortOrderOptions"
-              option-label="label"
-              option-value="value"
-              :disabled="!mainSortField"
-            />
-          </div>
-        </label>
+      <div class="tree-settings-panel__row">
+        <div class="tree-settings-chip">
+          <i class="pi pi-sort-alt tree-settings-chip__icon" aria-hidden="true" />
+          <span class="tree-settings-chip__label">{{ t('treeSettings.mainDefaultSort', 'Default item sort') }}</span>
+          <Select
+            v-model="mainSortField"
+            class="tree-settings-chip__select"
+            :options="sortFieldOptions"
+            option-label="label"
+            option-value="value"
+            :placeholder="t('tableSettings.sortField', 'Sort field')"
+          />
+          <Button
+            :icon="sortOrderIcon(mainSortOrder)"
+            severity="secondary"
+            text
+            rounded
+            :disabled="!mainSortField"
+            :aria-label="sortOrderLabel(mainSortOrder)"
+            v-tooltip.bottom="sortOrderLabel(mainSortOrder)"
+            @click="toggleMainSortOrder"
+          />
+        </div>
       </div>
     </section>
 
@@ -552,37 +576,80 @@ async function saveSettings(): Promise<void> {
 }
 
 .tree-settings-panel__title {
-  font-size: 0.88rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 1rem;
   font-weight: 600;
   color: var(--tree-ink);
 }
 
-.tree-settings-panel__grid {
-  display: grid;
-  gap: 0.5rem 0.65rem;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.tree-settings-field {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-  font-size: 0.75rem;
-  font-weight: 500;
+.tree-settings-panel__title-icon {
+  font-size: 0.95rem;
   color: var(--tree-ink-muted);
 }
 
-.tree-settings-field--wide {
-  grid-column: 1 / -1;
+.tree-settings-panel__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  min-width: 0;
 }
 
-.tree-settings-field :deep(.p-select),
-.tree-settings-field :deep(.p-dropdown),
-.tree-settings-field :deep(.p-inputtext),
-.tree-settings-field :deep(.p-multiselect) {
+.tree-settings-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tree-settings-chip--grow {
+  flex: 1 1 100%;
+  min-width: min(100%, 16rem);
+}
+
+.tree-settings-chip__icon {
+  flex: 0 0 auto;
+  font-size: 1rem;
+  color: var(--tree-ink-muted);
+}
+
+.tree-settings-chip__label {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--tree-ink-muted);
+  white-space: nowrap;
+}
+
+.tree-settings-chip__select {
+  width: 11.5rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.tree-settings-chip__select--wide {
+  width: 14rem;
+}
+
+.tree-settings-chip__select--grow {
+  flex: 1 1 12rem;
+  width: auto;
+  min-width: 12rem;
+}
+
+.tree-settings-chip :deep(.p-select),
+.tree-settings-chip :deep(.p-dropdown),
+.tree-settings-chip :deep(.p-inputtext),
+.tree-settings-chip :deep(.p-multiselect),
+.tree-settings-chip :deep(.p-select-label),
+.tree-settings-chip :deep(.p-multiselect-label) {
   background: var(--tree-card);
   border-color: var(--tree-line);
   color: var(--tree-ink);
+  font-size: 1rem;
 }
 
 .tree-settings-hint {

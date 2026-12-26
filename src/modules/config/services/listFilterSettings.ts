@@ -205,6 +205,20 @@ export async function saveListFilters(
   })
 }
 
+export function isFilterableSchemaField(
+  collection: string,
+  field: FieldDefinition,
+  relations: RelationDefinition[],
+): boolean {
+  if (!field.field) return false
+  if (field.meta?.hidden) return false
+  if (field.type === 'alias') return false
+  if (isExcludedFilterField(collection, field.field)) return false
+  if (['user_updated', 'date_updated'].includes(field.field)) return false
+  const relation = findRelationForField(field, relations)
+  return Boolean(mapFieldTypeToComponent(field, relation))
+}
+
 export async function listFilterableFields(
   collection: string,
 ): Promise<FilterableField[]> {
@@ -224,14 +238,9 @@ export async function listFilterableFields(
         component: mapFieldTypeToComponent(field, relation),
       }
     })
-    .filter((item) => {
-      const { field, component } = item
-      if (field.meta?.hidden) return false
-      if (field.type === 'alias') return false
-      if (isExcludedFilterField(collection, field.field)) return false
-      if (['user_updated', 'date_updated'].includes(field.field)) return false
+    .filter(({ field, component }) => {
       if (!component) return false
-      return true
+      return isFilterableSchemaField(collection, field, relations)
     })
     .map(({ field, relation, component }) => {
       const options = field.meta?.options
@@ -260,6 +269,78 @@ export async function listFilterableFields(
   )
 
   return translatedFields.sort((a, b) => a.label.localeCompare(b.label))
+}
+
+export function resolveFilterableFieldPathFromCollections(
+  path: string,
+  rootCollection: string,
+  fieldsByCollection: Record<string, FilterableField[]>,
+  relatedList?: ListFilterRelatedListRef,
+): FilterableField | undefined {
+  const parts = path.split('.').map((part) => part.trim()).filter(Boolean)
+  if (!parts.length || !rootCollection.trim()) return undefined
+
+  let owning = rootCollection.trim()
+  const labels: string[] = []
+  let leaf: FilterableField | undefined
+
+  for (let index = 0; index < parts.length; index += 1) {
+    const fields =
+      fieldsByCollection[owning]
+      ?? fieldsByCollection[owning.toLowerCase()]
+      ?? []
+    const match = fields.find((item) => item.field === parts[index])
+    if (!match) return undefined
+    labels.push(match.label)
+    leaf = match
+    if (index < parts.length - 1) {
+      const next = match.relatedCollection?.trim()
+      if (!next) return undefined
+      owning = next
+    }
+  }
+
+  if (!leaf) return undefined
+  return {
+    ...leaf,
+    field: parts.join('.'),
+    label: labels.join(' / '),
+    schemaCollection: owning,
+    ...(relatedList ? { relatedList } : {}),
+  }
+}
+
+/**
+ * Resolve a filter field, including dotted M2O paths such as `destination.name`.
+ */
+export async function resolveFilterableFieldPath(
+  collection: string,
+  path: string,
+  relatedList?: ListFilterRelatedListRef,
+): Promise<FilterableField | undefined> {
+  const parts = path.split('.').map((part) => part.trim()).filter(Boolean)
+  if (!parts.length) return undefined
+
+  const fieldsByCollection: Record<string, FilterableField[]> = {}
+  let owning = collection.trim()
+  for (let index = 0; index < parts.length; index += 1) {
+    if (!owning) return undefined
+    if (!fieldsByCollection[owning]) {
+      fieldsByCollection[owning] = await listFilterableFields(owning)
+    }
+    if (index === parts.length - 1) break
+    const match = fieldsByCollection[owning].find((item) => item.field === parts[index])
+    const next = match?.relatedCollection?.trim()
+    if (!next) return undefined
+    owning = next
+  }
+
+  return resolveFilterableFieldPathFromCollections(
+    parts.join('.'),
+    collection,
+    fieldsByCollection,
+    relatedList,
+  )
 }
 
 /**
@@ -569,6 +650,14 @@ function humanizeFieldName(name: string): string {
 
 function isExcludedFilterField(collection: string, field: string): boolean {
   return EXCLUDED_FILTER_FIELDS_BY_COLLECTION[collection]?.includes(field) ?? false
+}
+
+export function leafFilterFieldName(path: string): string {
+  const parts = String(path || '')
+    .split('.')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  return parts[parts.length - 1] || String(path || '').trim()
 }
 
 export const DEFAULT_FILTER_FIELD_WIDTH = 4

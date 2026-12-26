@@ -36,6 +36,9 @@ const confirm = useConfirm()
 
 const loading = ref(false)
 const saving = ref(false)
+const uniqueGroupsPanel = ref<{
+  saveGroups: (options?: { silent?: boolean }) => Promise<boolean>
+} | null>(null)
 /** Last persisted share flag — used to confirm enable/disable before save. */
 const persistedShareAcrossRegions = ref(false)
 
@@ -65,8 +68,6 @@ const form = reactive({
   rowLevelFilterByUserRegion: false,
   /** Maps to backend_config.shareAcrossLocations — skip location ACL; keep Location. */
   shareAcrossLocations: false,
-  /** Read-only status; edit under EngineConsole → Archive admin. */
-  archiveEnabled: false,
 })
 
 const fieldOptions = ref<Array<{ label: string; value: string }>>([])
@@ -139,7 +140,6 @@ async function load(): Promise<void> {
     form.rowLevelFilterByUserRegion = Boolean(data.rowLevelFilterByUserRegion)
     form.shareAcrossLocations = Boolean(data.shareAcrossLocations)
     persistedShareAcrossRegions.value = Boolean(data.shareAcrossLocations)
-    form.archiveEnabled = Boolean(data.archive?.enabled)
     fieldOptions.value = data.fields
       .filter((f) => f.apiName !== 'id' && f.type.toUpperCase() !== 'ALIAS')
       .map((f) => ({
@@ -238,6 +238,12 @@ function requestSave(): void {
 async function doSave(): Promise<void> {
   saving.value = true
   try {
+    const uniqueGroupsSaved = await uniqueGroupsPanel.value?.saveGroups({
+      silent: true,
+    })
+    if (uniqueGroupsSaved === false) {
+      return
+    }
     await updateEntityMeta(props.collection, {
       label: form.label.trim() || form.apiName,
       note: form.note.trim() || null,
@@ -263,7 +269,6 @@ async function doSave(): Promise<void> {
         ? form.rowLevelFilterByUserRegion
         : false,
       shareAcrossLocations: form.shareAcrossLocations,
-      // Cold-archive rules are edited in EngineConsole Archive admin (not here).
     })
     clearMetadataCache()
     toast.add({
@@ -740,55 +745,14 @@ onMounted(() => {
           <ToggleSwitch v-model="form.rowLevelFilterByUserRegion" />
         </div>
       </div>
-
-      <Divider />
-
-      <div class="flex flex-col gap-2">
-        <label class="inline-flex items-center gap-1 m-0 font-semibold">
-          {{
-            t(
-              'setup.entityParameters.archiveTitle',
-              'ArchiveEngine (cold archive)',
-            )
-          }}
-          <button
-            type="button"
-            class="setup-entity-parameters__hint"
-            v-tooltip.bottom="
-              hintTooltip(
-                t(
-                  'setup.entityParameters.archiveMovedHint',
-                  'Cold-archive rules (when, retention, includes) are configured in EngineConsole → ArchiveEngine API → Archive admin. Soft-delete purge stays under Recycle Bin.',
-                ),
-              )
-            "
-            :aria-label="t('common.moreInfo', 'More information')"
-          />
-        </label>
-        <div class="flex align-items-center justify-content-between gap-2 flex-wrap">
-          <Tag
-            :severity="form.archiveEnabled ? 'success' : 'secondary'"
-            :value="
-              form.archiveEnabled
-                ? t('common.enabled', 'Enabled')
-                : t('common.disabled', 'Disabled')
-            "
-          />
-          <span class="text-color-secondary text-sm">
-            {{
-              t(
-                'setup.entityParameters.archiveOpenSetup',
-                'Edit in EngineConsole Archive admin',
-              )
-            }}
-          </span>
-        </div>
-      </div>
     </div>
 
     <Divider />
 
-    <SetupUniqueGroupsPanel :collection="collection" />
+    <SetupUniqueGroupsPanel
+      ref="uniqueGroupsPanel"
+      :collection="collection"
+    />
   </section>
 </template>
 

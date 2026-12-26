@@ -20,16 +20,11 @@ import type {
   RelatedTransferSettings,
 } from '@/interfaces'
 import { useTranslation } from '@/core/translation'
-import {
-  buildFieldTreeNodes,
-  collectExpandedTreeKeys,
-  filterFieldTreeNodes,
-  filterRequestOnlySystemFieldTreeNodes,
-  flattenFieldTreeOptions,
-  MAX_NESTED_FIELD_TREE_DEPTH,
-  pruneSelectedFieldTreeNodes,
-} from '@/core/fieldOptions'
 import { resolveColumnFieldPath } from '@/core/dataTableFieldPath'
+import {
+  createRelatedFieldTreeSession,
+  type RelatedFieldTreeNode,
+} from '@/core/relatedFieldTree'
 import {
   keysEqual,
   relatedCollectionForCollectionField,
@@ -67,6 +62,8 @@ import { isDateComponent } from '@/core/dateFormatting'
 import { supportsInlineCellEditor } from '@/core/inlineCellEdit'
 import { DIALOG_SORTABLE_ATTRS } from '../utils/dialogSortable'
 import BulkInsertBuilder from './BulkInsertBuilder.vue'
+import RelatedFieldPickerDialog from './RelatedFieldPickerDialog.vue'
+import RelatedFieldTreePanel from './RelatedFieldTreePanel.vue'
 import SetupLayoutEditorDialog from './setup/SetupLayoutEditorDialog.vue'
 
 const props = defineProps<{
@@ -80,6 +77,8 @@ const props = defineProps<{
   listViewConditions?: ListFilterCondition[] | null
   /** List layout / view id — used to reload Filter conditions when opening Template. */
   listViewId?: string | null
+  /** Setup list view tabs: fields keeps columns/sort; barcode shows scan settings. */
+  pane?: 'all' | 'fields' | 'barcode'
   modelValue: DataTableSettings
 }>()
 const { t } = useTranslation()
@@ -99,24 +98,13 @@ const bulkInsertValid = ref(false)
 const fixedTargetParentField = ref('')
 const loading = ref(false)
 const error = ref<string | null>(null)
-const availableFieldSearch = ref('')
-/** When false, system fields are hidden in Available fields except Name. */
-const showSystemFields = ref(false)
-const expandedTreeKeys = ref<Record<string, boolean>>({})
 const listActionsCollapsed = ref(true)
+const showFieldsPane = computed(() => props.pane !== 'barcode')
+const showBarcodePane = computed(() => props.pane !== 'fields')
+const fieldsControlSize = computed(() => (props.pane === 'fields' ? undefined : 'small'))
 
 /** Envelope / PK fields — not useful as related-list columns (record link uses Id separately). */
-const HIDDEN_FROM_AVAILABLE_FIELDS = new Set(['id', 'is_deleted', 'is_archived'])
-
-function isHiddenFromAvailableFields(fieldApiName: string): boolean {
-  return HIDDEN_FROM_AVAILABLE_FIELDS.has(String(fieldApiName || '').trim().toLowerCase())
-}
-
-function withoutHiddenAvailableFields(
-  fields: FieldDefinition[],
-): FieldDefinition[] {
-  return fields.filter((field) => !isHiddenFromAvailableFields(field.field))
-}
+const HIDDEN_FROM_AVAILABLE_FIELDS = ['id', 'is_deleted', 'is_archived']
 
 const selectedColumns = computed(() =>
   localColumns.value.filter((column) => column.enabled !== false),
@@ -127,57 +115,17 @@ const selectedColumnsModel = computed({
     reorderColumns(columns)
   },
 })
+const selectedFieldNameWidth = computed(() => {
+  let longest = 1
+  for (const column of selectedColumns.value) {
+    longest = Math.max(longest, column.field.length)
+  }
+  return `${longest + 1}ch`
+})
 const selectedFieldSet = computed(
   () => new Set(selectedColumns.value.map((column) => column.field)),
 )
-const relatedCollectionForField = (
-  field: FieldDefinition,
-  owningCollection = props.collection,
-): string =>
-  relatedCollectionForCollectionField(
-    relationDefinitions.value,
-    owningCollection,
-    field.field,
-  ) || field.schema?.foreign_key_table || ''
-
-const availableTreeNodes = computed(() => {
-  const nestedFiltered = Object.fromEntries(
-    Object.entries(nestedFieldsByCollection.value).map(([collection, fields]) => [
-      collection,
-      withoutHiddenAvailableFields(fields),
-    ]),
-  )
-  const tree = buildFieldTreeNodes(
-    withoutHiddenAvailableFields(schemaFields.value),
-    nestedFiltered,
-    relatedCollectionForField,
-    {
-      owningCollection: props.collection,
-      maxDepth: MAX_NESTED_FIELD_TREE_DEPTH,
-    },
-  )
-  return pruneSelectedFieldTreeNodes(tree, selectedFieldSet.value)
-})
-
-const filteredAvailableTreeNodes = computed(() => {
-  const withoutRequestOnly = filterRequestOnlySystemFieldTreeNodes(
-    availableTreeNodes.value,
-    {
-      showSystemFields: showSystemFields.value,
-      searchQuery: availableFieldSearch.value,
-    },
-  )
-  return filterFieldTreeNodes(withoutRequestOnly, availableFieldSearch.value)
-})
-
-watch(
-  [filteredAvailableTreeNodes, availableFieldSearch],
-  ([nodes, query]) => {
-    if (query.trim()) {
-      expandedTreeKeys.value = collectExpandedTreeKeys(nodes)
-    }
-  },
-)
+const selectedFieldPaths = computed(() => Array.from(selectedFieldSet.value))
 const sortOptions = computed(() => {
   const options: Array<{ label: string; value: string }> = [
     { label: t('tableSettings.noDefaultSort', 'No default sort'), value: '' },
@@ -296,10 +244,25 @@ const canAddThenSort = computed(() => {
   if (sortThen.value.length >= MAX_DATA_TABLE_SORT_LEVELS - 1) return false
   return unusedThenSortField() !== ''
 })
-const sortOrderOptions = [
-  { label: t('tableSettings.ascending', 'Ascending'), value: 1 },
-  { label: t('tableSettings.descending', 'Descending'), value: -1 },
-]
+function sortOrderIcon(order: number): string {
+  return order === -1 ? 'pi pi-sort-amount-down' : 'pi pi-sort-amount-up'
+}
+
+function sortOrderLabel(order: number): string {
+  return order === -1
+    ? t('tableSettings.descending', 'Descending')
+    : t('tableSettings.ascending', 'Ascending')
+}
+
+function togglePrimarySortOrder(): void {
+  if (!sortField.value) return
+  sortOrder.value = sortOrder.value === -1 ? 1 : -1
+}
+
+function toggleThenSortOrder(index: number): void {
+  const current = sortThen.value[index]?.order === -1 ? -1 : 1
+  updateThenSortOrder(index, current === -1 ? 1 : -1)
+}
 
 function usedSortFields(exceptThenIndex = -1): Set<string> {
   const used = new Set<string>()
@@ -469,6 +432,12 @@ const barcodeScanField = computed({
   },
 })
 
+const barcodeLookupPickerVisible = ref(false)
+const barcodeLookupDisplay = ref('')
+const barcodeSetFieldPickerVisible = ref(false)
+const barcodeSetFieldPickerIndex = ref(0)
+const barcodeSetFieldDisplays = ref<string[]>([])
+
 const barcodeScanMatchMode = computed({
   get: () => props.modelValue.barcodeScan?.matchMode ?? 'open-or-filter',
   set: (matchMode: BarcodeScanMatchMode) => {
@@ -550,40 +519,76 @@ const barcodeFieldOptions = computed(() =>
     })),
 )
 
-const barcodeLookupFieldOptions = computed(() => {
-  const nestedFiltered = Object.fromEntries(
-    Object.entries(nestedFieldsByCollection.value).map(([collection, fields]) => [
-      collection,
-      withoutHiddenAvailableFields(fields).filter((field) => !field.meta?.hidden),
-    ]),
-  )
-  const tree = buildFieldTreeNodes(
-    withoutHiddenAvailableFields(schemaFields.value).filter(
-      (field) => field.field && !field.meta?.hidden,
-    ),
-    nestedFiltered,
-    relatedCollectionForField,
-    {
-      owningCollection: props.collection,
-      maxDepth: MAX_NESTED_FIELD_TREE_DEPTH,
-    },
-  )
-  const nested = flattenFieldTreeOptions(tree)
-    .filter((option) => option.value.includes('.'))
-    .map((option) => ({
-      label: option.value,
-      value: option.value,
-    }))
-  const seen = new Set(barcodeFieldOptions.value.map((option) => option.value))
-  return [
-    ...barcodeFieldOptions.value,
-    ...nested.filter((option) => {
-      if (seen.has(option.value)) return false
-      seen.add(option.value)
-      return true
-    }),
-  ]
-})
+watch(
+  () =>
+    [
+      props.collection,
+      barcodeSetFieldRows.value.map((row) => row.field).join('\0'),
+    ] as const,
+  async ([collection]) => {
+    const rows = barcodeSetFieldRows.value
+    if (!collection) {
+      barcodeSetFieldDisplays.value = rows.map((row) => row.field)
+      return
+    }
+    try {
+      const session = createRelatedFieldTreeSession({
+        collection,
+        writableOnly: true,
+      })
+      const displays: string[] = []
+      for (const row of rows) {
+        const path = String(row.field || '').trim()
+        if (!path) {
+          displays.push('')
+          continue
+        }
+        await session.ensurePath(path)
+        displays.push(session.labelForPath(path) || path)
+      }
+      barcodeSetFieldDisplays.value = displays
+    } catch {
+      barcodeSetFieldDisplays.value = rows.map((row) => row.field)
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [props.collection, barcodeScanField.value] as const,
+  async ([collection, field]) => {
+    const path = String(field || '').trim()
+    if (!collection || !path) {
+      barcodeLookupDisplay.value = path
+      return
+    }
+    try {
+      const session = createRelatedFieldTreeSession({ collection })
+      await session.ensurePath(path)
+      barcodeLookupDisplay.value = session.labelForPath(path) || path
+    } catch {
+      barcodeLookupDisplay.value = path
+    }
+  },
+  { immediate: true },
+)
+
+function onBarcodeLookupSelect(path: string): void {
+  barcodeScanField.value = path
+}
+
+function openBarcodeSetFieldPicker(index: number): void {
+  barcodeSetFieldPickerIndex.value = index
+  barcodeSetFieldPickerVisible.value = true
+}
+
+function onBarcodeSetFieldSelect(path: string): void {
+  updateBarcodeSetFieldRow(barcodeSetFieldPickerIndex.value, { field: path })
+}
+
+const barcodeSetFieldPickerValue = computed(
+  () => barcodeSetFieldRows.value[barcodeSetFieldPickerIndex.value]?.field ?? '',
+)
 
 function patchBarcodeScan(patch: Partial<BarcodeScanSettings>): void {
   const current = props.modelValue.barcodeScan
@@ -1412,63 +1417,8 @@ async function loadFields(collection: string): Promise<void> {
     fields.value = tableFields
     schemaFields.value = collectionFields as unknown as FieldDefinition[]
     relationDefinitions.value = relations as unknown as RelationDefinition[]
-
-    // BFS-load related entity fields for nested expandable paths
-    // (e.g. contact → account → price_group).
-    const nestedMap: Record<string, FieldDefinition[]> = {}
-    let frontier: Array<{ collection: string; fields: FieldDefinition[] }> = [
-      {
-        collection,
-        fields: collectionFields as unknown as FieldDefinition[],
-      },
-    ]
-    for (let depth = 0; depth < MAX_NESTED_FIELD_TREE_DEPTH; depth += 1) {
-      const nextCollections = new Set<string>()
-      for (const level of frontier) {
-        for (const field of level.fields) {
-          const related =
-            relatedCollectionForCollectionField(
-              relationDefinitions.value,
-              level.collection,
-              field.field,
-            ) ||
-            field.schema?.foreign_key_table ||
-            ''
-          if (related && !nestedMap[related]) nextCollections.add(related)
-        }
-      }
-      if (!nextCollections.size) break
-      const nestedEntries = await Promise.all(
-        Array.from(nextCollections).map(async (relatedCollection) => {
-          const relatedFields = (await getCachedCollectionFields(
-            relatedCollection,
-          )) as unknown as FieldDefinition[]
-          return [relatedCollection, relatedFields] as const
-        }),
-      )
-      const nextFrontier: Array<{
-        collection: string
-        fields: FieldDefinition[]
-      }> = []
-      for (const [relatedCollection, relatedFields] of nestedEntries) {
-        nestedMap[relatedCollection] = relatedFields
-        nextFrontier.push({
-          collection: relatedCollection,
-          fields: relatedFields,
-        })
-      }
-      frontier = nextFrontier
-    }
-    nestedFieldsByCollection.value = nestedMap
-    const templateEntries = await Promise.all(
-      Object.keys(nestedMap).map(async (relatedCollection) => {
-        const template = await fetchCollectionDisplayTemplate(relatedCollection)
-        return [relatedCollection, template?.trim() || ''] as const
-      }),
-    )
-    relatedDisplayTemplates.value = Object.fromEntries(
-      templateEntries.filter(([, template]) => Boolean(template)),
-    )
+    nestedFieldsByCollection.value = {}
+    relatedDisplayTemplates.value = {}
   } catch (err) {
     fields.value = []
     schemaFields.value = []
@@ -1491,6 +1441,34 @@ function relatedColumnTemplatePlaceholder(column: DataTableColumnConfig): string
   }
   return t('tableSettings.displayTemplateExample', '{{name}}')
 }
+
+watch(
+  () =>
+    selectedColumns.value
+      .map((column) => column.relatedCollection?.trim() || '')
+      .filter(Boolean)
+      .join('\0'),
+  (relatedKey) => {
+    for (const related of relatedKey.split('\0').filter(Boolean)) {
+      void ensureDisplayTemplate(related)
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => actionDraftBulkSourceM2o.value,
+  (m2o) => {
+    if (!m2o) return
+    const related =
+      relatedCollectionForCollectionField(
+        relationDefinitions.value,
+        props.collection,
+        m2o,
+      )?.trim() || ''
+    if (related) void ensureRelatedCollectionFields(related)
+  },
+)
 
 async function resolveFixedTargetParentField(): Promise<void> {
   if (!props.collection) {
@@ -1532,10 +1510,81 @@ async function resolveFixedTargetParentField(): Promise<void> {
     : (candidates[0] ? relationField(candidates[0]) : '')
 }
 
-function addColumnFromTreeNode(node: { data?: unknown }): void {
-  const option = node.data as { label: string; value: string } | undefined
-  if (!option?.value) return
-  addColumn(option)
+async function ensureRelatedCollectionFields(collection: string): Promise<void> {
+  const key = collection.trim()
+  if (!key || nestedFieldsByCollection.value[key]) return
+  const relatedFields = (await getCachedCollectionFields(
+    key,
+  )) as unknown as FieldDefinition[]
+  nestedFieldsByCollection.value = {
+    ...nestedFieldsByCollection.value,
+    [key]: relatedFields,
+  }
+}
+
+async function ensureDisplayTemplate(collection: string): Promise<void> {
+  const key = collection.trim()
+  if (!key || relatedDisplayTemplates.value[key]) return
+  const template = await fetchCollectionDisplayTemplate(key)
+  const trimmed = template?.trim() || ''
+  if (!trimmed) return
+  relatedDisplayTemplates.value = {
+    ...relatedDisplayTemplates.value,
+    [key]: trimmed,
+  }
+}
+
+async function ensureNestedFieldsForPath(path: string): Promise<void> {
+  const parts = path.split('.').map((part) => part.trim()).filter(Boolean)
+  if (parts.length < 2) {
+    const rootField = schemaFields.value.find((field) =>
+      keysEqual(field.field, parts[0] ?? ''),
+    )
+    const related = rootField
+      ? relatedCollectionForCollectionField(
+          relationDefinitions.value,
+          props.collection,
+          rootField.field,
+        ) ||
+        rootField.schema?.foreign_key_table ||
+        ''
+      : ''
+    if (related) {
+      await ensureRelatedCollectionFields(related)
+      await ensureDisplayTemplate(related)
+    }
+    return
+  }
+
+  let owningCollection = props.collection
+  let levelFields = schemaFields.value
+  for (let index = 0; index < parts.length; index += 1) {
+    const segment = parts[index]
+    const definition = levelFields.find((field) => keysEqual(field.field, segment))
+    if (!definition) return
+    const related =
+      relatedCollectionForCollectionField(
+        relationDefinitions.value,
+        owningCollection,
+        definition.field,
+      ) ||
+      definition.schema?.foreign_key_table ||
+      ''
+    if (!related) return
+    await ensureRelatedCollectionFields(related)
+    await ensureDisplayTemplate(related)
+    owningCollection = related
+    levelFields = nestedFieldsByCollection.value[related] ?? []
+  }
+}
+
+async function addColumnFromTreeNode(node: RelatedFieldTreeNode): Promise<void> {
+  if (!node.value || selectedFieldSet.value.has(node.value)) return
+  await ensureNestedFieldsForPath(node.value)
+  addColumn({
+    label: node.labelPath || node.label,
+    value: node.value,
+  })
 }
 
 function addColumn(option: { label: string; value: string }): void {
@@ -1618,6 +1667,14 @@ function enableRelatedTransfer(): void {
 function disableRelatedTransfer(): void {
   relatedTransferSettings.value = null
   bulkInsertDialogVisible.value = false
+}
+
+function onBatchInsertEnabledChange(enabled: boolean): void {
+  if (enabled) {
+    enableRelatedTransfer()
+    return
+  }
+  disableRelatedTransfer()
 }
 
 function openBulkInsertBuilder(
@@ -1746,7 +1803,7 @@ const batchInsertHint = computed(() =>
   relatedTransferSettings.value
     ? t(
         'relatedTransferSettings.enabledHint',
-        'Batch insert is enabled. Open Configure to edit source and destination mappings.',
+        'Batch insert is enabled. Open the configure icon to edit source and destination mappings.',
       )
     : t(
         'relatedTransferSettings.disabledHint',
@@ -1756,7 +1813,10 @@ const batchInsertHint = computed(() =>
 </script>
 
 <template>
-  <div class="table-settings-designer flex min-h-0 flex-1 flex-col gap-1">
+  <div
+    class="table-settings-designer flex min-h-0 flex-1 flex-col gap-1"
+    :class="{ 'table-settings-designer--standard': props.pane === 'fields' }"
+  >
     <div v-if="loading" class="table-settings-designer__loading flex items-center gap-3 text-muted-color">
       <ProgressSpinner stroke-width="4" />
       <span>{{ t('tableSettings.loadingFields', 'Loading table fields...') }}</span>
@@ -1772,6 +1832,7 @@ const batchInsertHint = computed(() =>
 
     <template v-else>
       <section
+        v-if="showFieldsPane"
         class="table-settings-collapse"
         :class="{ 'table-settings-collapse--collapsed': listActionsCollapsed }"
       >
@@ -1841,14 +1902,14 @@ const batchInsertHint = computed(() =>
                 <Button
                   v-if="action.behavior === 'openDocument' && action.document?.templateId?.trim()"
                   :label="t('tableSettings.openListActionTemplate', 'Template')"
-                  size="small"
+                  :size="fieldsControlSize"
                   severity="secondary"
                   text
                   @click="openListActionTemplate(action)"
                 />
                 <Button
                   icon="pi pi-times"
-                  size="small"
+                  :size="fieldsControlSize"
                   severity="danger"
                   text
                   rounded
@@ -1860,26 +1921,10 @@ const batchInsertHint = computed(() =>
             <Button
               class="table-settings-actions-add shrink-0"
               :label="t('tableSettings.addListFlowAction', '+ Action')"
-              size="small"
+              :size="fieldsControlSize"
               severity="secondary"
               text
               @click="openAddListAction('flow')"
-            />
-            <Button
-              class="table-settings-actions-add shrink-0"
-              :label="t('tableSettings.addListAction', '+ Document report')"
-              size="small"
-              severity="secondary"
-              text
-              @click="openAddListAction('openDocument')"
-            />
-            <Button
-              class="table-settings-actions-add shrink-0"
-              :label="t('tableSettings.addListBulkAction', '+ Bulk update')"
-              size="small"
-              severity="secondary"
-              text
-              @click="openAddListAction('bulkUpdate')"
             />
           </div>
           <div
@@ -1897,35 +1942,29 @@ const batchInsertHint = computed(() =>
                 :aria-label="t('common.moreInfo', 'More information')"
               />
             </div>
+            <ToggleSwitch
+              :model-value="Boolean(relatedTransferSettings) || bulkInsertDialogVisible"
+              input-id="batch-insert-enabled"
+              :aria-label="t('relatedTransferSettings.batchInsert', 'Batch insert')"
+              @update:model-value="onBatchInsertEnabledChange($event === true)"
+            />
             <Button
-              v-if="!relatedTransferSettings"
-              :label="t('relatedTransferSettings.enable', 'Enable')"
-              size="small"
+              v-if="relatedTransferSettings"
+              icon="pi pi-cog"
+              :size="fieldsControlSize"
               severity="secondary"
               text
-              @click="enableRelatedTransfer"
+              rounded
+              :aria-label="t('relatedTransferSettings.configure', 'Configure')"
+              v-tooltip.bottom="t('relatedTransferSettings.configure', 'Configure')"
+              @click="openBulkInsertBuilder()"
             />
-            <template v-else>
-              <Button
-                :label="t('relatedTransferSettings.configure', 'Configure')"
-                size="small"
-                severity="secondary"
-                text
-                @click="openBulkInsertBuilder()"
-              />
-              <Button
-                :label="t('relatedTransferSettings.disable', 'Disable')"
-                size="small"
-                severity="danger"
-                text
-                @click="disableRelatedTransfer"
-              />
-            </template>
           </div>
         </div>
       </section>
 
       <Splitter
+        v-if="showFieldsPane"
         class="table-settings-designer__panels"
         layout="horizontal"
         state-key="crm.tableSettings.fieldsSplitter"
@@ -1936,55 +1975,22 @@ const batchInsertHint = computed(() =>
           :min-size="22"
           class="table-settings-designer__split-pane min-h-0 min-w-0"
         >
-        <div class="table-settings-panel table-settings-panel--available grid min-h-0 grid-rows-[auto_auto_auto_minmax(0,1fr)] gap-1.5">
+        <div class="table-settings-panel table-settings-panel--available grid min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-1.5">
           <h3 class="table-settings-panel__title m-0">
             {{ t('tableSettings.availableFields', 'Available fields') }}
           </h3>
-          <label class="table-settings-panel__system-toggle inline-flex align-items-center gap-2 shrink-0">
-            <ToggleSwitch
-              v-model="showSystemFields"
-              input-id="table-settings-show-system"
+          <div class="table-settings-panel__body min-h-0">
+            <RelatedFieldTreePanel
+              :collection="collection"
+              :exclude-fields="HIDDEN_FROM_AVAILABLE_FIELDS"
+              :exclude-paths="selectedFieldPaths"
+              :show-breadcrumbs="false"
+              :selectable="false"
+              fill
+              :compact="props.pane !== 'fields'"
+              :empty-message="t('tableSettings.allFieldsSelected', 'All available fields are selected.')"
+              @add="addColumnFromTreeNode"
             />
-            <span>{{ t('tableSettings.showSystemFields', 'Show system fields') }}</span>
-          </label>
-          <IconField class="table-settings-panel__search shrink-0">
-            <InputIcon class="pi pi-search" />
-            <InputText
-              v-model="availableFieldSearch"
-              size="small"
-              fluid
-              :placeholder="t('tableSettings.searchFields', 'Search fields...')"
-            />
-          </IconField>
-          <div class="table-settings-panel__body">
-            <Tree
-              v-if="filteredAvailableTreeNodes.length > 0"
-              :value="filteredAvailableTreeNodes"
-              v-model:expanded-keys="expandedTreeKeys"
-              class="table-settings-tree border-0 p-0"
-            >
-              <template #default="{ node }">
-                <div class="table-settings-field-card flex items-center justify-between gap-2 w-full min-w-0">
-                  <span class="truncate">{{ node.label }}</span>
-                  <Button
-                    icon="pi pi-plus"
-                    size="small"
-                    text
-                    rounded
-                    severity="secondary"
-                    :aria-label="t('common.add', 'Add')"
-                    @click.stop="addColumnFromTreeNode(node)"
-                  />
-                </div>
-              </template>
-            </Tree>
-            <p v-else class="table-settings-panel__empty m-0">
-              {{
-                availableTreeNodes.length === 0
-                  ? t('tableSettings.allFieldsSelected', 'All available fields are selected.')
-                  : t('tableSettings.noMatchingFields', 'No matching fields.')
-              }}
-            </p>
           </div>
         </div>
         </SplitterPanel>
@@ -1994,7 +2000,10 @@ const batchInsertHint = computed(() =>
           :min-size="30"
           class="table-settings-designer__split-pane min-h-0 min-w-0"
         >
-        <div class="table-settings-panel table-settings-panel--selected grid min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-1.5">
+        <div
+          class="table-settings-panel table-settings-panel--selected grid min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-1.5"
+          :style="{ '--selected-field-name-width': selectedFieldNameWidth }"
+        >
           <h3 class="table-settings-panel__title m-0">
             {{ t('tableSettings.selectedFields', 'Selected fields') }}
           </h3>
@@ -2010,7 +2019,7 @@ const batchInsertHint = computed(() =>
             <div
               v-for="column in selectedColumnsModel"
               :key="column.field"
-              class="table-settings-selected-row grid items-center gap-2 grid-cols-[auto_minmax(120px,1fr)_minmax(90px,140px)_minmax(120px,1fr)_auto_auto]"
+              class="table-settings-selected-row grid items-center gap-2"
             >
               <button
                 type="button"
@@ -2027,7 +2036,7 @@ const batchInsertHint = computed(() =>
                   updateColumn(column.field, { header: String($event) })
                 "
               />
-              <code class="table-settings-selected-row__field truncate">{{ column.field }}</code>
+              <code class="table-settings-selected-row__field">{{ column.field }}</code>
               <InputText
                 v-if="isDateColumn(column)"
                 :model-value="column.format ?? ''"
@@ -2072,7 +2081,7 @@ const batchInsertHint = computed(() =>
               />
               <Button
                 icon="pi pi-times"
-                size="small"
+                :size="fieldsControlSize"
                 severity="danger"
                 text
                 rounded
@@ -2088,163 +2097,64 @@ const batchInsertHint = computed(() =>
         </SplitterPanel>
       </Splitter>
 
-      <section class="table-settings-inline-options">
-        <div class="table-settings-inline-options__item">
-          <div class="table-settings-inline-options__label-row">
-            <label class="table-settings-inline-options__label">{{ t('tableSettings.groupBy', 'Group by') }}</label>
-            <button
-              type="button"
-              class="table-settings-hint"
-              v-tooltip.bottom="hintTooltip(optionsSectionHint)"
-              :aria-label="t('common.moreInfo', 'More information')"
-            />
-          </div>
-          <Select
-            v-model="groupByField"
-            class="w-full"
-            :options="groupByOptions"
-            option-label="label"
-            option-value="value"
-            :placeholder="t('tableSettings.groupByField', 'Group field')"
-            :disabled="disableGrouping"
-          />
-        </div>
-
-        <div class="table-settings-inline-options__item table-settings-inline-options__item--toggle">
-          <label class="table-settings-inline-options__label" for="table-group-expandable">
-            {{ t('tableSettings.expandableGroups', 'Expandable groups') }}
-          </label>
-          <ToggleSwitch
-            v-model="groupByExpandable"
-            :disabled="disableGrouping || !groupByField"
-            input-id="table-group-expandable"
-          />
-        </div>
-
-        <div class="table-settings-inline-options__item">
-          <label class="table-settings-inline-options__label">{{ t('tableSettings.recordLinkField', 'Record link column') }}</label>
-          <Select
-            v-model="recordLinkField"
-            class="w-full"
-            :options="recordLinkFieldOptions"
-            option-label="label"
-            option-value="value"
-            :placeholder="t('tableSettings.recordLinkPrimaryKey', 'Primary key (Id)')"
-          />
-        </div>
-
-        <div class="table-settings-inline-options__item table-settings-inline-options__item--sort">
-          <div class="table-settings-inline-options__label-row">
-            <label class="table-settings-inline-options__label">{{ t('tableSettings.defaultSort', 'Default sort') }}</label>
-            <button
-              type="button"
-              class="table-settings-hint"
-              v-tooltip.bottom="
-                hintTooltip(
-                  t(
-                    'tableSettings.defaultSortHint',
-                    'Sort by up to 3 fields. Later fields break ties from earlier ones.',
-                  ),
-                )
-              "
-              :aria-label="t('common.moreInfo', 'More information')"
-            />
-          </div>
-          <div class="table-settings-inline-options__sort-stack">
-            <div class="table-settings-inline-options__sort">
-              <Select
-                v-model="sortField"
-                class="table-settings-inline-options__sort-field"
-                :options="sortOptions"
-                option-label="label"
-                option-value="value"
-                :placeholder="t('tableSettings.sortField', 'Sort field')"
-              />
-              <Select
-                v-model="sortOrder"
-                class="table-settings-inline-options__sort-order"
-                :options="sortOrderOptions"
-                option-label="label"
-                option-value="value"
-                :disabled="!sortField"
-              />
-            </div>
-            <div
-              v-for="(level, index) in sortThen"
-              :key="`then-sort-${index}`"
-              class="table-settings-inline-options__sort"
-            >
-              <span class="table-settings-inline-options__then-label">
-                {{ t('tableSettings.thenBy', 'Then by') }}
-              </span>
-              <Select
-                :model-value="level.field"
-                class="table-settings-inline-options__sort-field"
-                :options="thenSortOptions(index)"
-                option-label="label"
-                option-value="value"
-                :placeholder="t('tableSettings.sortField', 'Sort field')"
-                @update:model-value="updateThenSortField(index, String($event ?? ''))"
-              />
-              <Select
-                :model-value="level.order"
-                class="table-settings-inline-options__sort-order"
-                :options="sortOrderOptions"
-                option-label="label"
-                option-value="value"
-                @update:model-value="updateThenSortOrder(index, $event === -1 ? -1 : 1)"
-              />
-              <Button
-                icon="pi pi-times"
-                size="small"
-                severity="danger"
-                text
-                rounded
-                :aria-label="t('tableSettings.removeThenSort', 'Remove sort field')"
-                @click="removeThenSort(index)"
-              />
-            </div>
-            <Button
-              v-if="canAddThenSort"
-              type="button"
-              icon="pi pi-plus"
-              size="small"
-              severity="secondary"
-              text
-              class="table-settings-inline-options__add-then"
-              :label="t('tableSettings.addThenSort', 'Add sort field')"
-              @click="addThenSort"
-            />
-          </div>
-        </div>
-
+      <section
+        class="table-settings-option-blocks"
+        :class="{ 'table-settings-option-blocks--barcode': props.pane === 'barcode' }"
+      >
         <div
-          v-if="parentCollection"
-          class="table-settings-inline-options__item"
+          v-if="showFieldsPane"
+          class="table-settings-option-block"
+          :class="{ 'table-settings-option-block--standard': props.pane === 'fields' }"
         >
-          <label class="table-settings-inline-options__label" for="table-row-limit">
-            {{ t('tableSettings.rowLimit', 'Row limit') }}
-          </label>
-          <InputNumber
-            v-model="rowLimit"
-            class="w-full"
-            :min="1"
-            :max="100"
-            :use-grouping="false"
-            show-buttons
-            input-id="table-row-limit"
-          />
-        </div>
-
-        <div
-          class="table-settings-inline-options__item"
-          :class="{ 'table-settings-inline-options__item--pair': inlineEditRefresh === 'fields' }"
-        >
-          <div class="table-settings-inline-options__field">
-            <div class="table-settings-inline-options__label-row">
-              <label class="table-settings-inline-options__label">
-                {{ t('tableSettings.inlineEditRefresh', 'After inline edit') }}
+          <div class="table-settings-option-block__row">
+            <div class="table-settings-option-chip">
+              <i class="pi pi-objects-column table-settings-option-chip__icon" aria-hidden="true" />
+              <span class="table-settings-inline-options__label">{{ t('tableSettings.groupBy', 'Group by') }}</span>
+              <button
+                type="button"
+                class="table-settings-hint"
+                v-tooltip.bottom="hintTooltip(optionsSectionHint)"
+                :aria-label="t('common.moreInfo', 'More information')"
+              />
+              <Select
+                v-model="groupByField"
+                :size="fieldsControlSize"
+                class="table-settings-option-chip__select"
+                :options="groupByOptions"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('tableSettings.groupByField', 'Group field')"
+                :disabled="disableGrouping"
+              />
+              <ToggleSwitch
+                v-model="groupByExpandable"
+                :disabled="disableGrouping || !groupByField"
+                input-id="table-group-expandable"
+              />
+              <label class="table-settings-option-chip__toggle-label" for="table-group-expandable">
+                {{ t('tableSettings.expandableGroups', 'Expandable groups') }}
               </label>
+            </div>
+
+            <div class="table-settings-option-chip">
+              <i class="pi pi-link table-settings-option-chip__icon" aria-hidden="true" />
+              <span class="table-settings-inline-options__label">{{ t('tableSettings.recordLinkField', 'Record link column') }}</span>
+              <Select
+                v-model="recordLinkField"
+                :size="fieldsControlSize"
+                class="table-settings-option-chip__select"
+                :options="recordLinkFieldOptions"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('tableSettings.recordLinkPrimaryKey', 'Primary key (Id)')"
+              />
+            </div>
+
+            <div class="table-settings-option-chip">
+              <i class="pi pi-refresh table-settings-option-chip__icon" aria-hidden="true" />
+              <span class="table-settings-inline-options__label">
+                {{ t('tableSettings.inlineEditRefresh', 'After inline edit') }}
+              </span>
               <button
                 type="button"
                 class="table-settings-hint"
@@ -2258,191 +2168,316 @@ const batchInsertHint = computed(() =>
                 "
                 :aria-label="t('common.moreInfo', 'More information')"
               />
+              <Select
+                v-model="inlineEditRefresh"
+                :size="fieldsControlSize"
+                class="table-settings-option-chip__select table-settings-option-chip__select--refresh"
+                :options="inlineEditRefreshOptions"
+                option-label="label"
+                option-value="value"
+              />
             </div>
-            <Select
-              v-model="inlineEditRefresh"
-              class="w-full"
-              :options="inlineEditRefreshOptions"
-              option-label="label"
-              option-value="value"
-            />
+
+            <div
+              v-if="parentCollection"
+              class="table-settings-option-chip"
+            >
+              <i class="pi pi-list table-settings-option-chip__icon" aria-hidden="true" />
+              <label class="table-settings-inline-options__label" for="table-row-limit">
+                {{ t('tableSettings.rowLimit', 'Row limit') }}
+              </label>
+              <InputNumber
+                v-model="rowLimit"
+                :size="fieldsControlSize"
+                class="table-settings-option-chip__number"
+                :min="1"
+                :max="100"
+                :use-grouping="false"
+                show-buttons
+                input-id="table-row-limit"
+              />
+            </div>
           </div>
 
           <div
             v-if="inlineEditRefresh === 'fields'"
-            class="table-settings-inline-options__field"
+            class="table-settings-option-block__row"
           >
-            <label class="table-settings-inline-options__label">
-              {{ t('tableSettings.inlineEditRefreshFields', 'Fields to refresh') }}
-            </label>
-            <MultiSelect
-              v-model="inlineEditRefreshFields"
-              class="w-full"
-              :options="selectedColumns"
-              option-label="header"
-              option-value="field"
-              display="chip"
-              filter
-              :placeholder="t('tableSettings.inlineEditRefreshFieldsPlaceholder', 'Select fields…')"
-            />
+            <div class="table-settings-option-chip table-settings-option-chip--grow">
+              <span class="table-settings-inline-options__label">
+                {{ t('tableSettings.inlineEditRefreshFields', 'Fields to refresh') }}
+              </span>
+              <MultiSelect
+                v-model="inlineEditRefreshFields"
+                :size="fieldsControlSize"
+                class="table-settings-option-chip__select table-settings-option-chip__select--wide"
+                :options="selectedColumns"
+                option-label="header"
+                option-value="field"
+                display="chip"
+                filter
+                :placeholder="t('tableSettings.inlineEditRefreshFieldsPlaceholder', 'Select fields…')"
+              />
+            </div>
+          </div>
+
+          <div class="table-settings-option-block__row">
+            <div class="table-settings-option-chip">
+              <i class="pi pi-sort-alt table-settings-option-chip__icon" aria-hidden="true" />
+              <span class="table-settings-inline-options__label">{{ t('tableSettings.defaultSort', 'Default sort') }}</span>
+              <button
+                type="button"
+                class="table-settings-hint"
+                v-tooltip.bottom="
+                  hintTooltip(
+                    t(
+                      'tableSettings.defaultSortHint',
+                      'Sort by up to 3 fields. Later fields break ties from earlier ones.',
+                    ),
+                  )
+                "
+                :aria-label="t('common.moreInfo', 'More information')"
+              />
+              <Select
+                v-model="sortField"
+                :size="fieldsControlSize"
+                class="table-settings-option-chip__select"
+                :options="sortOptions"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('tableSettings.sortField', 'Sort field')"
+              />
+              <Button
+                :icon="sortOrderIcon(sortOrder)"
+                :size="fieldsControlSize"
+                severity="secondary"
+                text
+                rounded
+                :disabled="!sortField"
+                :aria-label="sortOrderLabel(sortOrder)"
+                v-tooltip.bottom="sortOrderLabel(sortOrder)"
+                @click="togglePrimarySortOrder"
+              />
+              <Button
+                v-if="canAddThenSort"
+                type="button"
+                icon="pi pi-plus"
+                :size="fieldsControlSize"
+                severity="secondary"
+                text
+                rounded
+                :aria-label="t('tableSettings.addThenSort', 'Add sort field')"
+                v-tooltip.bottom="t('tableSettings.addThenSort', 'Add sort field')"
+                @click="addThenSort"
+              />
+            </div>
+            <div
+              v-for="(level, index) in sortThen"
+              :key="`then-sort-${index}`"
+              class="table-settings-option-chip"
+            >
+              <span class="table-settings-inline-options__then-label">
+                {{ t('tableSettings.thenBy', 'Then by') }}
+              </span>
+              <Select
+                :model-value="level.field"
+                :size="fieldsControlSize"
+                class="table-settings-option-chip__select"
+                :options="thenSortOptions(index)"
+                option-label="label"
+                option-value="value"
+                :placeholder="t('tableSettings.sortField', 'Sort field')"
+                @update:model-value="updateThenSortField(index, String($event ?? ''))"
+              />
+              <Button
+                :icon="sortOrderIcon(level.order)"
+                :size="fieldsControlSize"
+                severity="secondary"
+                text
+                rounded
+                :aria-label="sortOrderLabel(level.order)"
+                v-tooltip.bottom="sortOrderLabel(level.order)"
+                @click="toggleThenSortOrder(index)"
+              />
+              <Button
+                icon="pi pi-times"
+                :size="fieldsControlSize"
+                severity="danger"
+                text
+                rounded
+                :aria-label="t('tableSettings.removeThenSort', 'Remove sort field')"
+                @click="removeThenSort(index)"
+              />
+            </div>
           </div>
         </div>
 
-        <div class="table-settings-inline-options__item col-span-full">
-          <div class="table-settings-inline-options__label-row">
-            <label class="table-settings-inline-options__label">
-              {{ t('tableSettings.barcodeScan', 'Barcode scan') }}
-            </label>
-            <button
-              type="button"
-              class="table-settings-hint"
-              v-tooltip.bottom="
-                hintTooltip(
-                  t(
-                    'tableSettings.barcodeScanHint',
-                    'Adds a Scan toolbar: HID scanner capture (Scan mode), manual entry, optional field updates on unique match, and a toast when nothing is found.',
-                  ),
-                )
-              "
-              :aria-label="t('common.moreInfo', 'More information')"
-            />
-          </div>
-          <div class="flex flex-col gap-2">
-            <div class="flex items-center gap-2">
+        <div
+          v-if="showBarcodePane"
+          class="table-settings-option-block table-settings-option-block--standard"
+        >
+          <div class="table-settings-option-block__row">
+            <div class="table-settings-option-chip">
+              <i class="pi pi-barcode table-settings-option-chip__icon" aria-hidden="true" />
+              <span class="table-settings-inline-options__label">
+                {{ t('tableSettings.barcodeScan', 'Barcode scan') }}
+              </span>
+              <button
+                type="button"
+                class="table-settings-hint"
+                v-tooltip.bottom="
+                  hintTooltip(
+                    t(
+                      'tableSettings.barcodeScanHint',
+                      'Adds a Scan toolbar: HID scanner capture (Scan mode), manual entry, optional field updates on unique match, and a toast when nothing is found.',
+                    ),
+                  )
+                "
+                :aria-label="t('common.moreInfo', 'More information')"
+              />
               <ToggleSwitch v-model="barcodeScanEnabled" input-id="barcode-scan-enabled" />
-              <label for="barcode-scan-enabled" class="text-[0.85rem]">
+              <label class="table-settings-option-chip__toggle-label" for="barcode-scan-enabled">
                 {{ t('tableSettings.barcodeScanEnable', 'Enable barcode scan') }}
               </label>
             </div>
 
             <template v-if="barcodeScanEnabled">
-              <div class="flex flex-wrap gap-2">
-                <div class="flex flex-col gap-0.5 min-w-[10rem] flex-1">
-                  <div class="table-settings-inline-options__label-row">
-                    <label class="text-[0.75rem] text-muted-color">
-                      {{ t('tableSettings.barcodeLookupField', 'Lookup field') }}
-                    </label>
-                    <button
-                      type="button"
-                      class="table-settings-hint"
-                      v-tooltip.bottom="
-                        hintTooltip(
-                          t(
-                            'tableSettings.barcodeLookupFieldHint',
-                            'Match a field on this object, or a related path such as item.specimen_id.',
-                          ),
-                        )
-                      "
-                      :aria-label="t('common.moreInfo', 'More information')"
-                    />
-                  </div>
-                  <Select
-                    v-model="barcodeScanField"
-                    class="w-full"
-                    :options="barcodeLookupFieldOptions"
-                    option-label="label"
-                    option-value="value"
-                    filter
-                    :placeholder="t('tableSettings.barcodeLookupFieldPlaceholder', 'Select field')"
-                  />
-                </div>
-                <div class="flex flex-col gap-0.5 min-w-[12rem] flex-1">
-                  <label class="text-[0.75rem] text-muted-color">
-                    {{ t('tableSettings.barcodeMatchMode', 'On match') }}
-                  </label>
-                  <Select
-                    v-model="barcodeScanMatchMode"
-                    class="w-full"
-                    :options="barcodeMatchModeOptions"
-                    option-label="label"
-                    option-value="value"
-                  />
-                </div>
-                <div class="flex flex-col gap-0.5 min-w-[10rem] flex-1">
-                  <label class="text-[0.75rem] text-muted-color">
-                    {{ t('tableSettings.barcodeUpdateField', 'Also update field') }}
-                  </label>
-                  <Select
-                    v-model="barcodeScanUpdateField"
-                    class="w-full"
-                    :options="barcodeFieldOptions"
-                    option-label="label"
-                    option-value="value"
-                    show-clear
-                    filter
-                    :placeholder="t('tableSettings.barcodeUpdateFieldPlaceholder', 'Optional')"
-                  />
-                </div>
+              <div class="table-settings-option-chip">
+                <ToggleSwitch v-model="barcodeScanDefaultOn" input-id="barcode-scan-default-on" />
+                <label class="table-settings-option-chip__toggle-label" for="barcode-scan-default-on">
+                  {{ t('tableSettings.barcodeDefaultScanMode', 'Start in Scan mode') }}
+                </label>
               </div>
-
-              <div class="flex flex-wrap items-center gap-4">
-                <div class="flex items-center gap-2">
-                  <ToggleSwitch v-model="barcodeScanDefaultOn" input-id="barcode-scan-default-on" />
-                  <label for="barcode-scan-default-on" class="text-[0.85rem]">
-                    {{ t('tableSettings.barcodeDefaultScanMode', 'Start in Scan mode') }}
-                  </label>
-                </div>
-                <div class="flex items-center gap-2">
-                  <ToggleSwitch
-                    v-model="barcodeScanConfirmUpdate"
-                    input-id="barcode-scan-confirm"
-                  />
-                  <label for="barcode-scan-confirm" class="text-[0.85rem]">
-                    {{ t('tableSettings.barcodeConfirmUpdate', 'Confirm before update') }}
-                  </label>
-                </div>
+              <div class="table-settings-option-chip">
+                <ToggleSwitch
+                  v-model="barcodeScanConfirmUpdate"
+                  input-id="barcode-scan-confirm"
+                />
+                <label class="table-settings-option-chip__toggle-label" for="barcode-scan-confirm">
+                  {{ t('tableSettings.barcodeConfirmUpdate', 'Confirm before update') }}
+                </label>
               </div>
-
-              <div class="flex flex-col gap-1.5">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-[0.85rem] font-medium">
-                    {{ t('tableSettings.barcodeSetFields', 'Set fields on match') }}
-                  </span>
-                  <Button
-                    :label="t('tableSettings.barcodeAddSetField', '+ Field')"
-                    size="small"
-                    severity="secondary"
-                    text
-                    @click="addBarcodeSetFieldRow"
-                  />
-                </div>
-                <p class="text-[0.75rem] text-muted-color m-0">
-                  {{ barcodeSetFieldsHintText }}
-                </p>
-                <div
-                  v-for="(row, index) in barcodeSetFieldRows"
-                  :key="`barcode-set-${index}`"
-                  class="flex flex-wrap items-center gap-2"
-                >
-                  <Select
-                    :model-value="row.field"
-                    class="min-w-[10rem] flex-1"
-                    :options="barcodeFieldOptions"
-                    option-label="label"
-                    option-value="value"
-                    filter
-                    :placeholder="t('tableSettings.barcodeSetFieldPlaceholder', 'Field')"
-                    @update:model-value="updateBarcodeSetFieldRow(index, { field: $event ?? '' })"
-                  />
-                  <InputText
-                    :model-value="row.value"
-                    class="min-w-[8rem] flex-1"
-                    :placeholder="t('tableSettings.barcodeSetValuePlaceholder', 'base_price + 2')"
-                    @update:model-value="updateBarcodeSetFieldRow(index, { value: $event ?? '' })"
-                  />
-                  <Button
-                    icon="pi pi-times"
-                    size="small"
-                    severity="danger"
-                    text
-                    rounded
-                    :aria-label="t('common.remove', 'Remove')"
-                    @click="removeBarcodeSetFieldRow(index)"
-                  />
-                </div>
+              <div class="table-settings-option-chip">
+                <span class="table-settings-inline-options__label">
+                  {{ t('tableSettings.barcodeSetFields', 'Set fields on match') }}
+                </span>
+                <button
+                  type="button"
+                  class="table-settings-hint"
+                  v-tooltip.bottom="hintTooltip(barcodeSetFieldsHintText)"
+                  :aria-label="t('common.moreInfo', 'More information')"
+                />
+                <Button
+                  icon="pi pi-plus"
+                  severity="secondary"
+                  text
+                  rounded
+                  :aria-label="t('tableSettings.barcodeAddSetField', '+ Field')"
+                  v-tooltip.bottom="t('tableSettings.barcodeAddSetField', '+ Field')"
+                  @click="addBarcodeSetFieldRow"
+                />
               </div>
             </template>
           </div>
+
+          <template v-if="barcodeScanEnabled">
+            <div class="table-settings-option-block__row">
+              <div class="table-settings-option-chip">
+                <span class="table-settings-inline-options__label">
+                  {{ t('tableSettings.barcodeLookupField', 'Lookup field') }}
+                </span>
+                <button
+                  type="button"
+                  class="table-settings-hint"
+                  v-tooltip.bottom="
+                    hintTooltip(
+                      t(
+                        'tableSettings.barcodeLookupFieldHint',
+                        'Match a field on this object, or a related path such as item.specimen_id.',
+                      ),
+                    )
+                  "
+                  :aria-label="t('common.moreInfo', 'More information')"
+                />
+                <InputText
+                  class="table-settings-option-chip__select"
+                  :model-value="barcodeLookupDisplay || barcodeScanField"
+                  readonly
+                  :placeholder="t('tableSettings.barcodeLookupFieldPlaceholder', 'Select field')"
+                />
+                <Button
+                  label="..."
+                  severity="secondary"
+                  :aria-label="t('tableSettings.barcodeLookupChoose', 'Choose')"
+                  @click="barcodeLookupPickerVisible = true"
+                />
+              </div>
+
+              <div class="table-settings-option-chip">
+                <span class="table-settings-inline-options__label">
+                  {{ t('tableSettings.barcodeMatchMode', 'On match') }}
+                </span>
+                <Select
+                  v-model="barcodeScanMatchMode"
+                  class="table-settings-option-chip__select"
+                  :options="barcodeMatchModeOptions"
+                  option-label="label"
+                  option-value="value"
+                />
+              </div>
+
+              <div class="table-settings-option-chip">
+                <span class="table-settings-inline-options__label">
+                  {{ t('tableSettings.barcodeUpdateField', 'Also update field') }}
+                </span>
+                <Select
+                  v-model="barcodeScanUpdateField"
+                  class="table-settings-option-chip__select"
+                  :options="barcodeFieldOptions"
+                  option-label="label"
+                  option-value="value"
+                  show-clear
+                  filter
+                  :placeholder="t('tableSettings.barcodeUpdateFieldPlaceholder', 'Optional')"
+                />
+              </div>
+            </div>
+
+            <div
+              v-for="(row, index) in barcodeSetFieldRows"
+              :key="`barcode-set-${index}`"
+              class="table-settings-option-block__row"
+            >
+              <div class="table-settings-option-chip table-settings-option-chip--grow">
+                <InputText
+                  class="table-settings-option-chip__select"
+                  :model-value="barcodeSetFieldDisplays[index] || row.field"
+                  readonly
+                  :placeholder="t('tableSettings.barcodeSetFieldPlaceholder', 'Field')"
+                />
+                <Button
+                  label="..."
+                  severity="secondary"
+                  :aria-label="t('tableSettings.barcodeLookupChoose', 'Choose')"
+                  @click="openBarcodeSetFieldPicker(index)"
+                />
+                <InputText
+                  :model-value="row.value"
+                  class="table-settings-option-chip__select table-settings-option-chip__select--wide"
+                  :placeholder="t('tableSettings.barcodeSetValuePlaceholder', 'base_price + 2')"
+                  @update:model-value="updateBarcodeSetFieldRow(index, { value: $event ?? '' })"
+                />
+                <Button
+                  icon="pi pi-times"
+                  severity="danger"
+                  text
+                  rounded
+                  :aria-label="t('common.remove', 'Remove')"
+                  @click="removeBarcodeSetFieldRow(index)"
+                />
+              </div>
+            </div>
+          </template>
         </div>
       </section>
 
@@ -2699,7 +2734,7 @@ const batchInsertHint = computed(() =>
                     v-for="preset in LIST_BULK_FORMULA_PRESETS"
                     :key="preset.value"
                     :label="preset.label"
-                    size="small"
+                    :size="fieldsControlSize"
                     text
                     type="button"
                     @click="applyListBulkFormulaPreset(preset.value)"
@@ -2840,8 +2875,6 @@ const batchInsertHint = computed(() =>
           />
           <Button
             :label="t('common.apply', 'Apply')"
-            severity="secondary"
-            text
             :disabled="!bulkInsertValid"
             @click="applyBulkInsertBuilder"
           />
@@ -2855,6 +2888,21 @@ const batchInsertHint = computed(() =>
         :layout-id="templateEditorLayoutId"
         force-list-payload-sample
         :list-source-context="templateEditorListContext"
+      />
+
+      <RelatedFieldPickerDialog
+        v-model:visible="barcodeLookupPickerVisible"
+        :collection="collection"
+        :model-value="barcodeScanField"
+        @select="onBarcodeLookupSelect"
+      />
+      <RelatedFieldPickerDialog
+        v-model:visible="barcodeSetFieldPickerVisible"
+        :collection="collection"
+        :model-value="barcodeSetFieldPickerValue"
+        writable-only
+        :header="t('tableSettings.relatedFieldPickerSetTitle', 'Choose field')"
+        @select="onBarcodeSetFieldSelect"
       />
     </template>
   </div>
@@ -2961,7 +3009,7 @@ const batchInsertHint = computed(() =>
 
 .table-settings-designer__panels.p-splitter {
   height: 100%;
-  min-height: 0;
+  min-height: 16rem;
 }
 
 .table-settings-designer__panels :deep(.p-splitter-panel) {
@@ -3040,6 +3088,17 @@ const batchInsertHint = computed(() =>
   -webkit-overflow-scrolling: touch;
 }
 
+.table-settings-panel--available .table-settings-panel__body {
+  display: flex;
+  overflow: hidden;
+}
+
+.table-settings-panel--available .table-settings-panel__body > * {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+
 .table-settings-panel__empty {
   font-size: 0.85rem;
   color: var(--list-ink-muted);
@@ -3082,7 +3141,12 @@ const batchInsertHint = computed(() =>
   background: rgba(55, 53, 47, 0.06);
 }
 
+.table-settings-panel--selected .table-settings-panel__body {
+  overflow-x: auto;
+}
+
 .table-settings-selected-row {
+  grid-template-columns: auto minmax(120px, 1fr) var(--selected-field-name-width, max-content) minmax(120px, 1fr) auto auto;
   padding: 0.4rem 0.5rem;
   border: 1px solid rgba(55, 53, 47, 0.1);
   border-radius: 8px;
@@ -3092,73 +3156,151 @@ const batchInsertHint = computed(() =>
 .table-settings-selected-row__field {
   font-size: 0.75rem;
   color: var(--list-ink-muted);
+  white-space: nowrap;
 }
 
-.table-settings-inline-options {
-  display: grid;
+.table-settings-option-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
   flex-shrink: 0;
   width: 100%;
-  box-sizing: border-box;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.45rem 1rem;
-  align-items: end;
-  border-radius: 8px;
-  background: var(--list-wash);
-  padding: 0.5rem;
   margin-bottom: 0.25rem;
 }
 
-.table-settings-inline-options--features {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+.table-settings-option-blocks--barcode {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
 }
 
-.table-settings-inline-options__item {
-  display: grid;
-  gap: 0.35rem;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.table-settings-inline-options__item :deep(.p-inputnumber),
-.table-settings-inline-options__item :deep(.p-inputnumber-input),
-.table-settings-inline-options__item:not(.table-settings-inline-options__item--sort) :deep(.p-select),
-.table-settings-inline-options__item :deep(.p-multiselect) {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-}
-
-.table-settings-inline-options__item--sort {
-  grid-column: 1 / -1;
-}
-
-.table-settings-inline-options__item--pair {
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
-  gap: 0.45rem 1rem;
-  align-items: end;
-}
-
-.table-settings-inline-options__field {
-  display: grid;
-  gap: 0.35rem;
-  min-width: 0;
-}
-
-.table-settings-inline-options__sort-stack {
+.table-settings-option-block {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.3rem;
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--list-wash);
+  padding: 0.4rem 0.5rem;
+}
+
+.table-settings-option-block--standard {
+  gap: 0.65rem;
+  padding: 0.75rem 0.85rem;
+}
+
+.table-settings-option-block--standard .table-settings-option-block__row {
+  gap: 0.55rem 0.85rem;
+}
+
+.table-settings-option-block--standard .table-settings-option-chip {
+  gap: 0.45rem;
+}
+
+.table-settings-option-block--standard .table-settings-option-chip__icon,
+.table-settings-option-block--standard .table-settings-inline-options__label,
+.table-settings-option-block--standard .table-settings-option-chip__toggle-label {
+  font-size: 1rem;
+}
+
+.table-settings-option-block--standard .table-settings-option-chip__select {
+  width: 14rem;
+}
+
+.table-settings-option-block--standard .table-settings-option-chip__select--refresh {
+  width: 16rem;
+}
+
+.table-settings-option-block--standard .table-settings-inline-options__then-label {
+  font-size: 1rem;
+}
+
+.table-settings-designer--standard .table-settings-panel__title,
+.table-settings-designer--standard .table-settings-collapse__title,
+.table-settings-designer--standard .table-settings-selected-row {
+  font-size: 1rem;
+}
+
+.table-settings-designer--standard :deep(.related-field-picker),
+.table-settings-designer--standard :deep(.related-field-picker label),
+.table-settings-designer--standard :deep(.related-field-picker__select),
+.table-settings-designer--standard :deep(.p-inputtext),
+.table-settings-designer--standard :deep(.p-select-label) {
+  font-size: 1rem;
+}
+
+.table-settings-designer--standard .table-settings-selected-row__field,
+.table-settings-designer--standard :deep(.related-field-picker__api),
+.table-settings-designer--standard .table-settings-action-card__name {
+  font-size: 1rem;
+}
+
+.table-settings-designer--standard .table-settings-option-chip__icon {
+  font-size: 1rem;
+}
+
+.table-settings-option-block__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
   min-width: 0;
 }
 
-.table-settings-inline-options__sort {
-  display: flex;
+.table-settings-option-chip {
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.3rem;
   min-width: 0;
+  max-width: 100%;
+}
+
+.table-settings-option-chip--grow {
+  flex: 1 1 16rem;
+  min-width: min(100%, 16rem);
+}
+
+.table-settings-option-chip__icon {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+  color: var(--list-ink-muted);
+}
+
+.table-settings-option-chip__select {
+  width: 9.75rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.table-settings-option-chip__select--wide {
+  flex: 1 1 12rem;
+  width: auto;
+  min-width: 12rem;
+}
+
+.table-settings-option-chip__select--refresh {
+  width: 13.5rem;
+}
+
+.table-settings-option-chip__number {
+  width: 6.5rem;
+}
+
+.table-settings-option-chip__toggle-label {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--list-ink);
+  white-space: nowrap;
+}
+
+.table-settings-option-chip :deep(.p-select),
+.table-settings-option-chip :deep(.p-multiselect),
+.table-settings-option-chip :deep(.p-inputtext),
+.table-settings-option-chip :deep(.p-inputnumber),
+.table-settings-option-chip :deep(.p-inputnumber-input) {
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .table-settings-inline-options__then-label {
@@ -3168,27 +3310,10 @@ const batchInsertHint = computed(() =>
   white-space: nowrap;
 }
 
-.table-settings-inline-options__add-then {
-  align-self: flex-start;
-}
-
-.table-settings-inline-options__sort-field {
-  flex: 1 1 auto;
-  width: auto;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.table-settings-inline-options__sort-order {
-  flex: 0 0 8.5rem;
-  width: 8.5rem;
-  max-width: 8.5rem;
-}
-
-.table-settings-inline-options__item--toggle {
-  align-content: end;
-  justify-items: start;
-  gap: 0.5rem;
+.table-settings-inline-options--features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 1rem;
 }
 
 .table-settings-inline-options__item--action {
@@ -3262,21 +3387,14 @@ const batchInsertHint = computed(() =>
   color: var(--list-ink);
 }
 
-@media (max-width: 1100px) {
-  .table-settings-inline-options {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 640px) {
-  .table-settings-inline-options,
   .table-settings-inline-options--features {
     grid-template-columns: 1fr;
   }
 
-  .table-settings-inline-options__item--pair {
-    grid-column: 1 / -1;
-    grid-template-columns: 1fr;
+  .table-settings-option-chip__select,
+  .table-settings-option-chip__number {
+    width: 100%;
   }
 }
 </style>

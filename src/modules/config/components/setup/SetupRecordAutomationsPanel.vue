@@ -621,7 +621,6 @@ onMounted(() => {
       :rule="editingRule"
       :set-field-rows="editingSetFieldRows"
       :field-options="fieldOptions"
-      :set-field-options="setFieldOptions"
       :collection="collection"
       @apply="applyEditor"
     />

@@ -9,22 +9,15 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useToast } from 'openvue/usetoast'
 import { useTranslation } from '@/core/translation'
 import {
-  createAppUser,
-  fetchAppRolesAdmin,
   fetchAppUsersAdmin,
   setAppUserPassword,
   transferOwnedRecords,
-  updateAppUser,
-  type AppRoleAdminDto,
   type AppUserAdminDto,
 } from '@/core/graphql/userAdminApi'
-import {
-  fetchAppLocationsAdmin,
-  type AppLocationAdminDto,
-} from '@/core/graphql/locationAdminApi'
 import { readCurrentUserBridge } from '@/core/graphql/currentUserApi'
 import { formatUserLabel } from '@/modules/entities/utils/recordDisplay'
 import SetupPageHeader from './SetupPageHeader.vue'
+import SetupUserEditorDialog from './SetupUserEditorDialog.vue'
 
 const { t } = useTranslation()
 const toast = useToast()
@@ -33,49 +26,20 @@ const loading = ref(false)
 const saving = ref(false)
 const isAdmin = ref(false)
 const users = ref<AppUserAdminDto[]>([])
-const roles = ref<AppRoleAdminDto[]>([])
-const regions = ref<AppLocationAdminDto[]>([])
 const searchQuery = ref('')
 const includeInactive = ref(true)
 const dialogVisible = ref(false)
 const passwordDialogVisible = ref(false)
 const transferDialogVisible = ref(false)
-const editingId = ref<string | null>(null)
+const editingUser = ref<AppUserAdminDto | null>(null)
 const passwordUserId = ref<string | null>(null)
 const transferFromUser = ref<AppUserAdminDto | null>(null)
 const transferToUserId = ref<string | null>(null)
-
-const form = reactive({
-  email: '',
-  firstName: '',
-  lastName: '',
-  roleId: null as string | null,
-  locationId: null as string | null,
-  accessAllLocations: false,
-  password: '',
-  isActive: true,
-})
 
 const passwordForm = reactive({
   password: '',
   confirm: '',
 })
-
-const roleOptions = computed(() =>
-  roles.value.map((role) => ({
-    label: role.isAdmin ? `${role.name} (Admin)` : role.name,
-    value: role.id,
-  })),
-)
-
-const regionOptions = computed(() =>
-  regions.value
-    .filter((region) => region.isActive)
-    .map((region) => ({
-      label: region.name,
-      value: region.id,
-    })),
-)
 
 const transferToOptions = computed(() => {
   const fromId = transferFromUser.value?.id
@@ -130,21 +94,12 @@ async function load(): Promise<void> {
     isAdmin.value = Boolean(me.adminAccess || me.roleAdminAccess)
     if (!isAdmin.value) {
       users.value = []
-      roles.value = []
-      regions.value = []
       return
     }
-    const [nextUsers, nextRoles, nextRegions] = await Promise.all([
-      fetchAppUsersAdmin({
-        search: null,
-        includeInactive: includeInactive.value,
-      }),
-      fetchAppRolesAdmin(),
-      fetchAppLocationsAdmin(),
-    ])
-    users.value = nextUsers
-    roles.value = nextRoles
-    regions.value = nextRegions
+    users.value = await fetchAppUsersAdmin({
+      search: null,
+      includeInactive: includeInactive.value,
+    })
   } catch (err) {
     showError(err, t('setup.users.loadError', 'Failed to load users'))
   } finally {
@@ -153,28 +108,12 @@ async function load(): Promise<void> {
 }
 
 function openCreate(): void {
-  editingId.value = null
-  form.email = ''
-  form.firstName = ''
-  form.lastName = ''
-  form.roleId = roles.value[0]?.id ?? null
-  form.locationId = null
-  form.accessAllLocations = false
-  form.password = ''
-  form.isActive = true
+  editingUser.value = null
   dialogVisible.value = true
 }
 
 function openEdit(user: AppUserAdminDto): void {
-  editingId.value = user.id
-  form.email = user.email || ''
-  form.firstName = user.firstName || ''
-  form.lastName = user.lastName || ''
-  form.roleId = user.roleId
-  form.accessAllLocations = Boolean(user.accessAllLocations)
-  form.locationId = form.accessAllLocations ? null : user.locationId || null
-  form.password = ''
-  form.isActive = user.isActive
+  editingUser.value = user
   dialogVisible.value = true
 }
 
@@ -226,53 +165,6 @@ async function confirmTransfer(): Promise<void> {
     })
   } catch (err) {
     showError(err, t('setup.users.transferError', 'Failed to transfer records'))
-  } finally {
-    saving.value = false
-  }
-}
-
-async function save(): Promise<void> {
-  if (!form.email.trim()) return
-  saving.value = true
-  try {
-    const accessAllLocations = Boolean(form.accessAllLocations)
-    const locationId = accessAllLocations ? null : form.locationId?.trim() || null
-    if (editingId.value) {
-      await updateAppUser(editingId.value, {
-        email: form.email.trim(),
-        firstName: form.firstName.trim() || null,
-        lastName: form.lastName.trim() || null,
-        roleId: form.roleId,
-        locationId,
-        accessAllLocations,
-        isActive: form.isActive,
-      })
-    } else {
-      if (form.password && form.password.length < 8) {
-        throw new Error(
-          t('setup.users.passwordTooShort', 'Password must be at least 8 characters'),
-        )
-      }
-      await createAppUser({
-        email: form.email.trim(),
-        firstName: form.firstName.trim() || null,
-        lastName: form.lastName.trim() || null,
-        roleId: form.roleId,
-        locationId,
-        accessAllLocations,
-        password: form.password || null,
-        isActive: form.isActive,
-      })
-    }
-    dialogVisible.value = false
-    toast.add({
-      severity: 'success',
-      summary: t('setup.users.saved', 'User saved'),
-      life: 3000,
-    })
-    await load()
-  } catch (err) {
-    showError(err, t('setup.users.saveError', 'Failed to save user'))
   } finally {
     saving.value = false
   }
@@ -493,163 +385,11 @@ data.accessAllLocations
       </Column>
     </DataTable>
 
-    <Dialog
+    <SetupUserEditorDialog
       v-model:visible="dialogVisible"
-      modal
-      :header="
-        editingId
-          ? t('setup.users.edit', 'Edit user')
-          : t('setup.users.new', 'New user')
-      "
-      :style="{ width: 'min(32rem, 95vw)' }"
-      :dismissable-mask="true"
-    >
-      <div class="flex flex-col gap-3">
-        <div class="grid gap-3"
-          style="grid-template-columns: 1fr 1fr"
-        >
-          <div class="flex flex-col gap-1">
-            <label>{{ t('setup.users.firstName', 'First name') }}</label>
-            <InputText
-              v-model="form.firstName"
-              class="w-full"
-              autocomplete="off"
-            />
-          </div>
-          <div class="flex flex-col gap-1">
-            <label>{{ t('setup.users.lastName', 'Last name') }}</label>
-            <InputText
-              v-model="form.lastName"
-              class="w-full"
-              autocomplete="off"
-            />
-          </div>
-        </div>
-        <div class="flex flex-col gap-1">
-          <label>{{ t('setup.users.columnEmail', 'Email') }}</label>
-          <InputText
-            v-model="form.email"
-            class="w-full"
-            type="email"
-            autocomplete="off"
-          />
-        </div>
-        <div class="flex flex-col gap-1">
-          <label>{{ t('setup.users.columnRole', 'Role') }}</label>
-          <Select
-            v-model="form.roleId"
-            :options="roleOptions"
-            option-label="label"
-            option-value="value"
-            show-clear
-            class="w-full"
-            :placeholder="t('setup.users.selectRole', 'Select role')"
-          />
-        </div>
-        <div class="flex align-items-center justify-content-between gap-2">
-          <label class="inline-flex items-center gap-1">
-            {{ t('setup.users.accessAllLocations', 'Access all locations') }}
-            <button
-              type="button"
-              class="p-0 border-none bg-transparent text-muted-color cursor-help"
-              v-tooltip.bottom="
-                t(
-                  'setup.users.accessAllLocationsHint',
-                  'Explicit grant to skip location stamp/filter. Not implied by admin. Audited when changed. Without this or a home location, location-scoped objects deny access.',
-                )
-              "
-              :aria-label="t('common.moreInfo', 'More information')"
-            >
-              i
-            </button>
-          </label>
-          <ToggleSwitch
-            v-model="form.accessAllLocations"
-            @update:model-value="
-              (v: boolean) => {
-                if (v) form.locationId = null
-              }
-            "
-          />
-        </div>
-        <div
-          v-if="!form.accessAllLocations"
-          class="flex flex-col gap-1"
-        >
-          <label class="inline-flex items-center gap-1">
-            {{ t('setup.users.columnLocation', 'Location') }}
-            <button
-              type="button"
-              class="p-0 border-none bg-transparent text-muted-color cursor-help"
-              v-tooltip.bottom="
-                t(
-                  'setup.users.locationHint',
-                  'Home location from verified identity. Used to stamp and filter location_id. Required unless Access all locations is on.',
-                )
-              "
-              :aria-label="t('common.moreInfo', 'More information')"
-            >
-              i
-            </button>
-          </label>
-          <Select
-            v-model="form.locationId"
-            :options="regionOptions"
-            option-label="label"
-            option-value="value"
-            show-clear
-            class="w-full"
-            :placeholder="t('setup.users.selectLocation', 'Select location')"
-          />
-        </div>
-        <div
-          v-if="!editingId"
-          class="flex flex-col gap-1"
-        >
-          <label>{{ t('setup.users.password', 'Password') }}</label>
-          <Password
-            v-model="form.password"
-            class="w-full"
-            input-class="w-full"
-            :feedback="false"
-            toggle-mask
-            autocomplete="new-password"
-          />
-          <small class="text-muted-color">
-            {{
-              t(
-                'setup.users.passwordOptional',
-                'Optional on create. Minimum 8 characters.',
-              )
-            }}
-          </small>
-        </div>
-        <div class="flex items-center gap-2">
-          <Checkbox
-            v-model="form.isActive"
-            binary
-            input-id="user-is-active"
-          />
-          <label for="user-is-active">
-            {{ t('setup.users.active', 'Active') }}
-          </label>
-        </div>
-      </div>
-      <template #footer>
-        <Button
-          :label="t('common.cancel', 'Cancel')"
-          severity="secondary"
-          text
-          @click="dialogVisible = false"
-        />
-        <Button
-          :label="t('common.save', 'Save')"
-          :loading="saving"
-          :disabled="!form.email.trim()"
-          @click="save"
-        />
-      </template>
-    </Dialog>
+      :user="editingUser"
+      @saved="load"
+    />
 
     <Dialog
       v-model:visible="passwordDialogVisible"

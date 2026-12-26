@@ -13,11 +13,13 @@ import {
   createAppRole,
   deleteAppRole,
   fetchAppRolesAdmin,
+  fetchAppUsersAdmin,
   fetchPermissionEntities,
   fetchRolePermissions,
   replaceRolePermissions,
   updateAppRole,
   type AppRoleAdminDto,
+  type AppUserAdminDto,
   type PermissionEntityDto,
   type RolePermissionDto,
 } from '@/core/graphql/userAdminApi'
@@ -29,6 +31,7 @@ import {
   SENSITIVITY_NONE,
 } from '@/core/fieldSensitivity'
 import SetupPageHeader from './SetupPageHeader.vue'
+import SetupUserEditorDialog from './SetupUserEditorDialog.vue'
 
 type PermissionFlag =
   | 'canCreate'
@@ -80,6 +83,12 @@ const permissionFilter = ref('')
 const dialogVisible = ref(false)
 const editingId = ref<string | null>(null)
 const matrix = ref<PermissionMatrixRow[]>([])
+const dialogTab = ref<'permissions' | 'users'>('permissions')
+const roleUsers = ref<AppUserAdminDto[]>([])
+const usersLoading = ref(false)
+const userFilter = ref('')
+const userDialogVisible = ref(false)
+const editingUser = ref<AppUserAdminDto | null>(null)
 
 const form = reactive({
   name: '',
@@ -102,6 +111,55 @@ const filteredMatrix = computed(() => {
       || row.entityApiName.toLowerCase().includes(q),
   )
 })
+
+const filteredRoleUsers = computed(() => {
+  const q = userFilter.value.trim().toLowerCase()
+  if (!q) return roleUsers.value
+  return roleUsers.value.filter((user) => {
+    const label = userDisplayName(user).toLowerCase()
+    return (
+      label.includes(q)
+      || (user.email || '').toLowerCase().includes(q)
+      || (user.locationName || '').toLowerCase().includes(q)
+    )
+  })
+})
+
+function userDisplayName(user: AppUserAdminDto): string {
+  const fullName = [user.firstName, user.lastName]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .join(' ')
+    .trim()
+  return fullName || user.email || user.id
+}
+
+function openUserEdit(user: AppUserAdminDto): void {
+  editingUser.value = user
+  userDialogVisible.value = true
+}
+
+async function onUserSaved(): Promise<void> {
+  try {
+    roles.value = await fetchAppRolesAdmin()
+  } catch (err) {
+    showError(err, t('setup.roles.loadError', 'Failed to load roles'))
+  }
+  if (editingId.value) await loadRoleUsers(editingId.value)
+}
+
+async function loadRoleUsers(roleId: string | null): Promise<void> {
+  roleUsers.value = []
+  if (!roleId) return
+  usersLoading.value = true
+  try {
+    const users = await fetchAppUsersAdmin({ includeInactive: true })
+    roleUsers.value = users.filter((user) => user.roleId === roleId)
+  } catch (err) {
+    showError(err, t('setup.roles.usersLoadError', 'Failed to load related users'))
+  } finally {
+    usersLoading.value = false
+  }
+}
 
 function showError(err: unknown, summary?: string): void {
   toast.add({
@@ -214,6 +272,9 @@ function openCreate(): void {
   form.isAdmin = false
   form.canAuthorReports = false
   permissionFilter.value = ''
+  userFilter.value = ''
+  dialogTab.value = 'permissions'
+  roleUsers.value = []
   matrix.value = buildMatrix(entities.value, [])
   // New roles get full access by default (matches BFF seed on create).
   for (const row of matrix.value) {
@@ -240,10 +301,15 @@ async function openEdit(role: AppRoleAdminDto): Promise<void> {
   form.isAdmin = role.isAdmin
   form.canAuthorReports = Boolean(role.canAuthorReports && !role.isAdmin)
   permissionFilter.value = ''
+  userFilter.value = ''
+  dialogTab.value = 'permissions'
   dialogVisible.value = true
   saving.value = true
   try {
-    const permissions = await fetchRolePermissions(role.id)
+    const [permissions] = await Promise.all([
+      fetchRolePermissions(role.id),
+      loadRoleUsers(role.id),
+    ])
     matrix.value = buildMatrix(entities.value, permissions)
   } catch (err) {
     showError(err, t('setup.roles.permissionsLoadError', 'Failed to load permissions'))
@@ -620,6 +686,22 @@ onMounted(() => {
           </template>
         </div>
 
+        <Tabs
+          v-model:value="dialogTab"
+          class="setup-roles-dialog__tabs"
+        >
+          <TabList>
+            <Tab value="permissions">
+              {{ t('setup.roles.permissions', 'Permissions') }}
+            </Tab>
+            <Tab value="users">
+              {{ t('setup.roles.columnUsers', 'Users') }}
+              <span v-if="editingId"> ({{ roleUsers.length }})</span>
+            </Tab>
+          </TabList>
+          <TabPanels>
+            <TabPanel value="permissions">
+              <div class="setup-roles-dialog__tab-panel">
         <Message
           v-if="form.isAdmin"
           severity="info"
@@ -648,10 +730,7 @@ onMounted(() => {
 
         <template v-if="!form.isAdmin">
           <div class="setup-roles-dialog__permissions flex flex-col gap-2 min-h-0 flex-1">
-          <div class="flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <label class="font-semibold">
-              {{ t('setup.roles.permissions', 'Permissions') }}
-            </label>
+          <div class="flex flex-wrap items-center justify-end gap-2 shrink-0">
             <div class="flex flex-wrap gap-2">
               <IconField>
                 <InputIcon class="pi pi-search" />
@@ -1110,6 +1189,92 @@ onMounted(() => {
           </DataTable>
           </div>
         </template>
+              </div>
+            </TabPanel>
+            <TabPanel value="users">
+              <div class="setup-roles-dialog__tab-panel setup-roles-dialog__users">
+                <div class="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                  <IconField>
+                    <InputIcon class="pi pi-search" />
+                    <InputText
+                      v-model="userFilter"
+                      :placeholder="t('setup.roles.filterUsers', 'Filter users…')"
+                    />
+                  </IconField>
+                </div>
+                <div
+                  v-if="usersLoading"
+                  class="page-loading"
+                >
+                  <ProgressSpinner stroke-width="4" />
+                  <span>{{ t('setup.users.loading', 'Loading users...') }}</span>
+                </div>
+                <DataTable
+                  v-else
+                  :value="filteredRoleUsers"
+                  class="setup-roles-dialog__users-table"
+                  striped-rows
+                  size="small"
+                  scrollable
+                  scroll-height="flex"
+                >
+                  <template #empty>
+                    {{ t('setup.roles.usersEmpty', 'No users assigned to this role.') }}
+                  </template>
+                  <Column
+                    :header="t('setup.users.columnName', 'Name')"
+                    sortable
+                    sort-field="firstName"
+                  >
+                    <template #body="{ data }">
+                      <button
+                        type="button"
+                        class="setup-link setup-link--button"
+                        @click="openUserEdit(data)"
+                      >
+                        {{ userDisplayName(data) }}
+                      </button>
+                    </template>
+                  </Column>
+                  <Column
+                    field="email"
+                    :header="t('setup.users.columnEmail', 'Email')"
+                    sortable
+                  />
+                  <Column
+                    field="locationName"
+                    :header="t('setup.users.columnLocation', 'Location')"
+                    sortable
+                  >
+                    <template #body="{ data }">
+                      {{
+                        data.accessAllLocations
+                          ? t('setup.users.allLocations', 'All locations')
+                          : data.locationName || '—'
+                      }}
+                    </template>
+                  </Column>
+                  <Column
+                    field="isActive"
+                    :header="t('setup.users.columnActive', 'Active')"
+                    sortable
+                  >
+                    <template #body="{ data }">
+                      <Tag
+                        :severity="data.isActive ? 'success' : 'secondary'"
+                        :value="
+                          data.isActive
+                            ? t('setup.users.active', 'Active')
+                            : t('setup.users.inactive', 'Inactive')
+                        "
+                      />
+                    </template>
+                  </Column>
+                </DataTable>
+              </div>
+            </TabPanel>
+          </TabPanels>
+        </Tabs>
       </div>
 
       <template #footer>
@@ -1127,6 +1292,12 @@ onMounted(() => {
         />
       </template>
     </Dialog>
+
+    <SetupUserEditorDialog
+      v-model:visible="userDialogVisible"
+      :user="editingUser"
+      @saved="onUserSaved"
+    />
   </section>
 </template>
 
@@ -1153,16 +1324,57 @@ onMounted(() => {
 }
 
 .setup-roles-dialog__body {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   flex: 1 1 auto;
+  height: 100%;
+}
+
+.setup-roles-dialog__tabs {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.setup-roles-dialog__tabs :deep(.p-tablist),
+.setup-roles-dialog__tabs :deep(.p-tablist-content),
+.setup-roles-dialog__tabs :deep(.p-tablist-viewport),
+.setup-roles-dialog__tabs :deep(.p-tablist-tab-list) {
+  flex: 0 0 auto;
+  min-height: auto;
+  overflow: visible;
+}
+
+.setup-roles-dialog__tabs :deep(.p-tabpanels),
+.setup-roles-dialog__tabs :deep(.p-tabpanel) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.setup-roles-dialog__tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  flex: 1 1 auto;
+  height: 100%;
 }
 
 .setup-roles-dialog__permissions {
   flex: 1 1 auto;
 }
 
-.setup-roles-dialog__matrix {
+.setup-roles-dialog__matrix,
+.setup-roles-dialog__users-table {
   flex: 1 1 auto;
+  min-height: 18rem;
+}
+
+.setup-roles-dialog__users {
   min-height: 18rem;
 }
 
@@ -1207,13 +1419,17 @@ onMounted(() => {
 }
 
 .setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__body,
-.setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__permissions {
+.setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__tabs,
+.setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__tab-panel,
+.setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__permissions,
+.setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__users {
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
 }
 
-.setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__matrix {
+.setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__matrix,
+.setup-roles-dialog.p-dialog-maximized .setup-roles-dialog__users-table {
   flex: 1 1 auto;
   min-height: 0;
 }

@@ -10,8 +10,11 @@ import {
 } from '@/core/listFilterUtils'
 import {
   RELATED_LIST_FILTER_KEY,
+  leafFilterFieldName,
   normalizeListFilterCondition,
+  resolveFilterableFieldPathFromCollections,
   resolveListFilterConditionLabel,
+  type FilterableField,
 } from '@/modules/config/services/listFilterSettings'
 
 describe('boolean list filters', () => {
@@ -310,5 +313,70 @@ describe('list filter condition labels', () => {
       value: null,
       label: 'Analyzer',
     })
+  })
+})
+
+describe('nested filterable field paths', () => {
+  const destination: FilterableField = {
+    field: 'destination',
+    label: 'Destination',
+    type: 'uuid',
+    component: 'AutoComplete',
+    relatedCollection: 'location',
+  }
+  const locationName: FilterableField = {
+    field: 'name',
+    label: 'Name',
+    type: 'string',
+    component: 'InputText',
+  }
+  const locationRole: FilterableField = {
+    field: 'role_id',
+    label: 'Role',
+    type: 'uuid',
+    component: 'AutoComplete',
+    relatedCollection: 'role',
+  }
+  const roleName: FilterableField = {
+    field: 'name',
+    label: 'Name',
+    type: 'string',
+    component: 'InputText',
+  }
+
+  it('resolves a dotted lookup path to the leaf field metadata', () => {
+    expect(
+      resolveFilterableFieldPathFromCollections(
+        'destination.name',
+        'work_order_item',
+        {
+          work_order_item: [destination],
+          location: [locationName, locationRole],
+        },
+      ),
+    ).toEqual({
+      ...locationName,
+      field: 'destination.name',
+      label: 'Destination / Name',
+      schemaCollection: 'location',
+    })
+  })
+
+  it('resolves a second lookup hop', () => {
+    expect(
+      resolveFilterableFieldPathFromCollections(
+        'destination.role_id.name',
+        'work_order_item',
+        {
+          work_order_item: [destination],
+          location: [locationName, locationRole],
+          role: [roleName],
+        },
+      )?.schemaCollection,
+    ).toBe('role')
+  })
+
+  it('returns the leaf api name from a dotted path', () => {
+    expect(leafFilterFieldName('destination.role_id.name')).toBe('name')
   })
 })

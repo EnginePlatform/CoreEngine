@@ -14,18 +14,16 @@ import type {
   EntityActionCreateRecordFieldMapping,
   EntityLayoutSchema,
   EntityRecordAutomationCondition,
-  FieldDefinition,
   LayoutFieldMetadata,
   LayoutGroup,
   LayoutSection,
   CloneRelatedFromSettings,
   RelationDefinition,
+  FieldDefinition,
 } from '@/interfaces'
 import type { PaletteItem } from '@/modules/entities/utils/fieldPalette'
 import PaletteSkeleton from './PaletteSkeleton.vue'
-import CompactPaletteFieldTree, {
-  type CompactPaletteTreeNode,
-} from './CompactPaletteFieldTree.vue'
+import RelatedFieldTreePanel from './RelatedFieldTreePanel.vue'
 import FilesSettingsDesigner from './FilesSettingsDesigner.vue'
 import M2ASettingsDesigner from './M2ASettingsDesigner.vue'
 import LayoutShowIfEditor from './LayoutShowIfEditor.vue'
@@ -58,13 +56,21 @@ import { resolvePrimeVueComponent } from '@/core/primevue'
 import { isDateComponent } from '@/core/dateFormatting'
 import {
   buildLivePalette,
-  buildNestedParentPalette,
   buildRelatedObjectPalette,
   collectionExistsInRegistry,
   getCachedCollectionFields,
   getCachedRelations,
   listUserCollections,
 } from '@/modules/entities/services/collectionSchema'
+import {
+  buildPaletteItemFromField,
+  findRelationForField,
+  mapFieldTypeToComponent,
+} from '@/modules/entities/utils/fieldMapper'
+import { isUsersLayoutExcludedField } from '@/core/usersField'
+import { isFilesAssetCollection } from '@/core/filesField'
+import { keysEqual } from '@/core/utils/object'
+import type { RelatedFieldTreeNode } from '@/core/relatedFieldTree'
 import { DIALOG_SORTABLE_ATTRS } from '../utils/dialogSortable'
 import { FILES_ASSET_COLLECTION } from '@/core/filesField'
 import {
@@ -149,8 +155,7 @@ function onBuilderSplitterResizeEnd(): void {
 /** Full field list from registry schema (clone source for unassigned fields). */
 const allPaletteItems = ref<PaletteItem[]>([])
 const allRelatedObjectItems = ref<PaletteItem[]>([])
-/** Compact layouts only — one-hop M2O nested fields (e.g. Delivery / Name). */
-const allNestedParentItems = ref<PaletteItem[]>([])
+const compactDragNode = ref<RelatedFieldTreeNode | null>(null)
 const customPaletteItems = computed<PaletteItem[]>(() => [
   {
     id: `attachments-${collectionName.value}`,
@@ -364,20 +369,54 @@ function matchesPaletteQuery(item: PaletteItem): boolean {
 /** Compact layout palette: Blocks + Fields only (no Custom / related objects). */
 const isCompactLayoutBuilder = computed(() => props.showBlockLayoutsPalette)
 
-const COMPACT_HIDDEN_AVAILABLE_FIELDS = new Set([
-  'id',
-  'is_deleted',
-  'is_archived',
+const COMPACT_HIDDEN_AVAILABLE_FIELDS = ['id', 'is_deleted', 'is_archived'] as const
+
+const COMPACT_NESTED_HIDDEN_FIELDS = new Set<string>(COMPACT_HIDDEN_AVAILABLE_FIELDS)
+
+/** Nested compact highlights skip related lists, files, and other non-text blocks. */
+const COMPACT_NESTED_EXCLUDED_COMPONENTS = new Set([
+  'Files',
+  'DataTable',
+  'M2ABuilder',
+  'M2MMultiSelect',
+  'CrmTreeTable',
+  'CrmScheduler',
+  'CrmActivityLog',
+  'CrmDocEngine',
+  'BlockLayout',
 ])
 
-const compactRegisterFields = computed(() =>
-  allPaletteItems.value.filter(
-    (item) =>
-      !COMPACT_HIDDEN_AVAILABLE_FIELDS.has(
-        String(item.fieldKey || '').trim().toLowerCase(),
-      ),
-  ),
-)
+const compactAssignedFieldPaths = computed(() => [...assignedFieldKeys.value])
+
+function isCompactRootFilesField(field: FieldDefinition, relations: RelationDefinition[]): boolean {
+  const item = buildPaletteItemFromField(field, relations)
+  return Boolean(item && item.component === 'Files' && item.multiple === false)
+}
+
+/** Full compact field list: layout fields plus system fields from the shared picker. */
+function includeCompactAvailableField(
+  field: FieldDefinition,
+  collection: string,
+  relations: RelationDefinition[],
+): boolean {
+  if (isUsersLayoutExcludedField(collection, field.field)) return false
+  const relation = findRelationForField(field, relations)
+  const component = mapFieldTypeToComponent(field, relation)
+  if (!component) return false
+
+  const isRoot = keysEqual(collection, collectionName.value)
+  if (!isRoot) {
+    if (COMPACT_NESTED_HIDDEN_FIELDS.has(String(field.field || '').trim().toLowerCase())) {
+      return false
+    }
+    if (COMPACT_NESTED_EXCLUDED_COMPONENTS.has(String(component))) return false
+    if (isFilesAssetCollection(String(relation?.related_collection || ''))) return false
+    return true
+  }
+
+  if (component === 'Files') return isCompactRootFilesField(field, relations)
+  return true
+}
 
 const paletteSections = computed(() => {
   const sections: Array<{ id: string; label: string; items: PaletteItem[] }> = []
@@ -390,8 +429,7 @@ const paletteSections = computed(() => {
     sections.push({
       id: 'fields',
       label: t('formBuilder.fields', 'Fields'),
-      // Root register fields only — nested M2O paths render as expandable tree.
-      items: compactRegisterFields.value,
+      items: allPaletteItems.value,
     })
     return sections
   }
@@ -419,106 +457,6 @@ const paletteSections = computed(() => {
   return sections
 })
 
-const compactExpandedKeys = ref<Record<string, boolean>>({})
-
-const compactAssignedFieldItems = computed(() => {
-  if (!isCompactLayoutBuilder.value) return [] as PaletteItem[]
-  const keys = assignedFieldKeys.value
-  return [
-    ...compactRegisterFields.value.filter((item) => keys.has(item.fieldKey)),
-    ...allNestedParentItems.value.filter((item) => keys.has(item.fieldKey)),
-  ].filter(matchesPaletteQuery)
-})
-
-function compactShortLabel(item: PaletteItem): string {
-  const fromLabel = String(item.label || '')
-    .split(' / ')
-    .map((part) => part.trim())
-    .filter(Boolean)
-  if (fromLabel.length) return fromLabel[fromLabel.length - 1] ?? item.label
-  const fromKey = String(item.fieldKey || '')
-    .split('.')
-    .filter(Boolean)
-  return fromKey[fromKey.length - 1] ?? item.label
-}
-
-function compactNestedMatchesQuery(item: PaletteItem): boolean {
-  if (matchesPaletteQuery(item)) return true
-  const prefix = `${item.fieldKey}.`
-  return allNestedParentItems.value.some(
-    (other) =>
-      other.fieldKey.startsWith(prefix) && matchesPaletteQuery(other),
-  )
-}
-
-/** Direct child nodes under parentPath, recursively nested (related-list style). */
-function buildCompactChildNodes(
-  parentPath: string,
-  nestedItems: PaletteItem[],
-  assigned: ReadonlySet<string>,
-): CompactPaletteTreeNode[] {
-  const prefix = `${parentPath}.`
-  const direct = new Map<string, PaletteItem>()
-  for (const item of nestedItems) {
-    if (!item.fieldKey.startsWith(prefix)) continue
-    const rest = item.fieldKey.slice(prefix.length)
-    if (!rest || rest.includes('.')) continue
-    direct.set(item.fieldKey, item)
-  }
-
-  const nodes: CompactPaletteTreeNode[] = []
-  for (const item of direct.values()) {
-    const children = buildCompactChildNodes(item.fieldKey, nestedItems, assigned)
-    const isAssigned = assigned.has(item.fieldKey)
-    if (isAssigned && children.length === 0) continue
-    nodes.push({
-      key: item.fieldKey,
-      item,
-      shortLabel: compactShortLabel(item),
-      assigned: isAssigned,
-      children,
-    })
-  }
-  return nodes.sort((left, right) =>
-    left.shortLabel.localeCompare(right.shortLabel),
-  )
-}
-
-const compactFieldTreeNodes = computed<CompactPaletteTreeNode[]>(() => {
-  if (!isCompactLayoutBuilder.value) return []
-  const assigned = assignedFieldKeys.value
-  const nestedItems = allNestedParentItems.value.filter(compactNestedMatchesQuery)
-
-  return compactRegisterFields.value
-    .map((root) => {
-      const children = buildCompactChildNodes(
-        root.fieldKey,
-        nestedItems,
-        assigned,
-      )
-      const isAssigned = assigned.has(root.fieldKey)
-      return {
-        key: root.fieldKey,
-        item: root,
-        shortLabel: compactShortLabel(root),
-        assigned: isAssigned,
-        children,
-      } satisfies CompactPaletteTreeNode
-    })
-    .filter((node) => {
-      if (node.children.length > 0) return true
-      if (node.assigned) return false
-      return matchesPaletteQuery(node.item)
-    })
-})
-
-function toggleCompactFieldExpand(key: string): void {
-  compactExpandedKeys.value = {
-    ...compactExpandedKeys.value,
-    [key]: !compactExpandedKeys.value[key],
-  }
-}
-
 /** Stacked Notion sections: assigned (grey) then available (white cards). */
 const visiblePaletteSections = computed(() =>
   paletteSections.value
@@ -539,12 +477,7 @@ const visiblePaletteSections = computed(() =>
       }
     })
     .filter((section) => {
-      if (
-        isCompactLayoutBuilder.value &&
-        section.id === 'fields' &&
-        (compactAssignedFieldItems.value.length > 0 ||
-          compactFieldTreeNodes.value.length > 0)
-      ) {
+      if (isCompactLayoutBuilder.value && section.id === 'fields') {
         return true
       }
       return section.assigned.length > 0 || section.available.length > 0
@@ -590,8 +523,6 @@ watch(
     if (enabled) {
       void loadBlockLayouts(collectionName.value)
       void loadFieldPalette(collectionName.value)
-    } else {
-      allNestedParentItems.value = []
     }
   },
 )
@@ -608,12 +539,9 @@ async function loadFieldPalette(collection: string): Promise<void> {
   paletteLoading.value = true
   paletteError.value = null
   try {
-    const [fields, relatedObjects, nestedParents] = await Promise.all([
+    const [fields, relatedObjects] = await Promise.all([
       buildLivePalette(collection),
       buildRelatedObjectPalette(collection),
-      props.showBlockLayoutsPalette
-        ? buildNestedParentPalette(collection)
-        : Promise.resolve([] as PaletteItem[]),
     ])
     // Shared multi-file Attachments live under Custom. Single-file Image
     // fields (file-image / multiple:false) stay in Available fields.
@@ -625,7 +553,6 @@ async function loadFieldPalette(collection: string): Promise<void> {
     allRelatedObjectItems.value = relatedObjects.filter(
       (item) => item.component !== 'Files',
     )
-    allNestedParentItems.value = nestedParents
   } catch (err) {
     paletteError.value =
       err instanceof Error
@@ -633,7 +560,6 @@ async function loadFieldPalette(collection: string): Promise<void> {
         : t('formBuilder.loadSchemaError', 'Failed to load collection schema from the registry.')
     allPaletteItems.value = []
     allRelatedObjectItems.value = []
-    allNestedParentItems.value = []
   } finally {
     paletteLoading.value = false
   }
@@ -2350,6 +2276,100 @@ function clonePaletteItem(item: PaletteItem): LayoutFieldMetadata {
   }
 }
 
+async function paletteItemForCompactPath(
+  path: string,
+  labelPath: string,
+): Promise<PaletteItem | null> {
+  const parts = path.split('.').filter(Boolean)
+  if (!parts.length) return null
+
+  const relations = (await getCachedRelations()) as RelationDefinition[]
+  let owningCollection = collectionName.value
+
+  for (let index = 0; index < parts.length; index += 1) {
+    const fields = await getCachedCollectionFields(owningCollection)
+    const definition = fields.find((field) => keysEqual(field.field, parts[index]))
+    if (!definition) return null
+
+    if (index === parts.length - 1) {
+      const item = buildPaletteItemFromField(definition, relations)
+      if (!item) return null
+      return {
+        ...item,
+        id: `palette-compact-${path.replace(/\./g, '-')}`,
+        fieldKey: path,
+        label: labelPath || item.label,
+      }
+    }
+
+    const relation = findRelationForField(definition, relations)
+    owningCollection =
+      String(relation?.related_collection || definition.schema?.foreign_key_table || '').trim()
+    if (!owningCollection) return null
+  }
+
+  return null
+}
+
+function compactTargetGroupId(): string | null {
+  if (selectedGroupId.value) return selectedGroupId.value
+  if (selectedFieldGroupId.value) return selectedFieldGroupId.value
+  const groups = activeSection.value.groups
+  return groups[groups.length - 1]?.id ?? null
+}
+
+async function addCompactFieldFromTreeNode(node: RelatedFieldTreeNode): Promise<void> {
+  const path = String(node.value || '').trim()
+  if (!path || assignedFieldKeys.value.has(path)) return
+
+  const item = await paletteItemForCompactPath(path, node.labelPath || node.label)
+  if (!item) return
+
+  let groupId = compactTargetGroupId()
+  if (!groupId) {
+    addGroup()
+    groupId = selectedGroupId.value
+  }
+  if (!groupId) return
+
+  const group = activeSection.value.groups.find((entry) => entry.id === groupId)
+  if (!group) return
+  patchGroupFields(groupId, [...group.fields, clonePaletteItem(item)])
+}
+
+function onCompactTreeDragStart(node: RelatedFieldTreeNode): void {
+  compactDragNode.value = node
+}
+
+function onCompactTreeDragEnd(): void {
+  compactDragNode.value = null
+}
+
+async function onCompactCanvasDrop(event: DragEvent, groupId: string): Promise<void> {
+  if (!isCompactLayoutBuilder.value) return
+  const node = compactDragNode.value
+  const path = String(event.dataTransfer?.getData('text/plain') || node?.value || '').trim()
+  compactDragNode.value = null
+  if (!path) return
+  event.preventDefault()
+  selectGroup(groupId)
+  await addCompactFieldFromTreeNode(
+    node ?? {
+      key: path,
+      label: path,
+      labelPath: path,
+      value: path,
+      field: path.split('.').pop() || path,
+      owningCollection: collectionName.value,
+      relatedCollection: null,
+      expandable: false,
+      readonly: true,
+      childrenLoaded: true,
+      children: [],
+    },
+  )
+}
+
 function paletteIcon(item: Pick<PaletteItem, 'component' | 'multiple' | 'allowedMimeTypes'>): string {
   if (
     item.component === 'Files' &&
@@ -2873,7 +2893,10 @@ function hintTooltip(value: string) {
         />
       </IconField>
 
-      <div class="palette-body flex-1 min-h-0 overflow-y-auto overscroll-contain">
+      <div
+        class="palette-body flex-1 min-h-0 overscroll-contain"
+        :class="isCompactLayoutBuilder ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'"
+      >
       <div v-if="paletteLoading" class="flex flex-col items-stretch gap-3 py-2 text-muted-color text-[0.85rem]">
         <ProgressSpinner
           class="self-center w-9 h-9"
@@ -2918,37 +2941,30 @@ function hintTooltip(value: string) {
           v-for="section in visiblePaletteSections"
           :key="section.id"
           class="palette-section"
+          :class="{
+            'palette-section--fields': isCompactLayoutBuilder && section.id === 'fields',
+          }"
         >
           <p class="palette-section-label">{{ section.label }}</p>
 
-          <!-- Compact Fields: related-list style expandable M2O tree -->
-          <template v-if="isCompactLayoutBuilder && section.id === 'fields'">
-            <div
-              v-if="compactAssignedFieldItems.length > 0"
-              class="flex flex-col gap-1.5 mb-1.5"
-            >
-              <div
-                v-for="element in compactAssignedFieldItems"
-                :key="element.id"
-                class="palette-card palette-card--assigned"
-                :title="element.fieldKey"
-              >
-                <span class="palette-card__drag palette-card__drag--muted" aria-hidden="true">⠿</span>
-                <i class="palette-card__icon pi" :class="paletteIcon(element)" aria-hidden="true" />
-                <span class="flex-1 min-w-0 truncate text-[0.84rem] leading-tight">
-                  {{ element.label }}
-                </span>
-              </div>
-            </div>
-
-            <CompactPaletteFieldTree
-              :nodes="compactFieldTreeNodes"
-              :expanded-keys="compactExpandedKeys"
-              :palette-icon="paletteIcon"
-              :clone-palette-item="clonePaletteItem"
-              @toggle="toggleCompactFieldExpand"
-            />
-          </template>
+          <!-- Compact Fields: shared full field list with nested M2O expand -->
+          <RelatedFieldTreePanel
+            v-if="isCompactLayoutBuilder && section.id === 'fields'"
+            :collection="collectionName"
+            :exclude-fields="[...COMPACT_HIDDEN_AVAILABLE_FIELDS]"
+            :exclude-paths="compactAssignedFieldPaths"
+            :include-field="includeCompactAvailableField"
+            :show-breadcrumbs="false"
+            :show-api-name="false"
+            :selectable="false"
+            :compact="false"
+            fill
+            draggable
+            :empty-message="t('tableSettings.allFieldsSelected', 'All available fields are selected.')"
+            @add="addCompactFieldFromTreeNode"
+            @drag-start="onCompactTreeDragStart"
+            @drag-end="onCompactTreeDragEnd"
+          />
 
           <template v-else>
             <div v-if="section.assigned.length > 0" class="flex flex-col gap-1.5 mb-1.5">
@@ -3171,6 +3187,8 @@ function hintTooltip(value: string) {
             chosen-class="canvas-field--chosen"
             v-bind="DIALOG_SORTABLE_ATTRS"
             @change="patchGroupFields(group.id, group.fields)"
+            @dragover.prevent
+            @drop="onCompactCanvasDrop($event, group.id)"
           >
             <div
               v-for="element in group.fields"
@@ -4625,6 +4643,19 @@ function hintTooltip(value: string) {
 
 .palette-section {
   margin-bottom: 0.85rem;
+}
+
+.palette-section--fields {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: 0;
+}
+
+.palette-section--fields :deep(.related-field-picker) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .palette-section-label {

@@ -43,6 +43,7 @@ const { t } = useTranslation()
 const dataTableDraft = ref<DataTableSettings>({ columns: [], sort: null, groupBy: null })
 const treeTableDraft = ref<TreeTableSettings | null>(null)
 const schedulerDraft = ref<SchedulerSettings | null>(null)
+const settingsTab = ref<'fields' | 'barcode'>('fields')
 
 const dialogVisible = computed({
   get: () => props.visible,
@@ -131,6 +132,7 @@ watch(
   () => [props.visible, props.field?.id] as const,
   ([visible]) => {
     if (!visible) return
+    settingsTab.value = 'fields'
     resetDrafts()
   },
 )
@@ -183,17 +185,30 @@ function applySettings(): void {
   >
     <p
       v-if="relatedCollection"
-      class="related-field-settings-dialog__meta m-0 shrink-0 text-[0.85rem] text-muted-color"
+      class="related-field-settings-dialog__meta m-0 shrink-0 text-base text-muted-color"
     >
       {{ t('formBuilder.relatedCollection', 'Related collection') }}:
       <code>{{ relatedCollection }}</code>
     </p>
+
+    <Tabs
+      v-if="isDataTable && relatedCollection"
+      :value="settingsTab"
+      class="related-field-settings-dialog__tabs mt-2 shrink-0"
+      @update:value="settingsTab = $event === 'barcode' ? 'barcode' : 'fields'"
+    >
+      <TabList>
+        <Tab value="fields">{{ t('tableSettings.tabFields', 'Fields') }}</Tab>
+        <Tab value="barcode">{{ t('tableSettings.barcodeScan', 'Barcode scan') }}</Tab>
+      </TabList>
+    </Tabs>
 
     <DataTableSettingsDesigner
       v-if="isDataTable && relatedCollection"
       v-model="dataTableDraft"
       :collection="relatedCollection"
       :parent-collection="parentCollection"
+      :pane="settingsTab"
       class="related-field-settings-dialog__designer mt-3 min-h-0 flex-1"
     />
 
@@ -265,6 +280,15 @@ function applySettings(): void {
   min-height: 0;
   height: auto;
   overflow: hidden;
+}
+
+.related-field-settings-dialog__tabs .p-tablist {
+  background: transparent;
+}
+
+.related-field-settings-dialog__tabs .p-tab {
+  font-size: 1rem;
+  padding: 0.5rem 0.85rem;
 }
 
 .related-field-settings-dialog .p-dialog-footer {

@@ -9,6 +9,8 @@ import { computed, reactive, ref, watch } from 'vue'
 import {
   listFilterableFields,
   listRelatedListFilterableFields,
+  resolveFilterableFieldPath,
+  leafFilterFieldName,
   resolveListFilterConditionLabel,
   type FilterableField,
   type ListFilterCondition,
@@ -173,8 +175,18 @@ async function loadFieldMetadata(
         field = relatedFieldsByKey
           .get(relatedKey)
           ?.find((item) => item.field === condition.field)
+        if (!field) {
+          field = await resolveFilterableFieldPath(
+            condition.relatedList.collection,
+            condition.field,
+            condition.relatedList,
+          )
+        }
       } else {
         field = parentFields.find((item) => item.field === condition.field)
+        if (!field && condition.field.includes('.')) {
+          field = await resolveFilterableFieldPath(collection, condition.field)
+        }
       }
       if (!field) continue
 
@@ -195,10 +207,7 @@ async function loadFieldMetadata(
         field.schemaCollection?.trim()
         || condition.relatedList?.collection?.trim()
         || collection
-      let metadataField = field.field
-      if (field.field.includes('.') && field.schemaCollection) {
-        metadataField = field.field.slice(field.field.indexOf('.') + 1)
-      }
+      const metadataField = leafFilterFieldName(field.field) || field.field
       try {
         const metadata = await fetchFieldRuntimeMetadata(
           owningCollection,

@@ -121,7 +121,26 @@ function removeGroup(index: number): void {
   groups.value.splice(index, 1)
 }
 
-async function saveGroups(): Promise<void> {
+async function waitUntilLoaded(): Promise<void> {
+  if (!loading.value) return
+  await new Promise<void>((resolve) => {
+    const stop = watch(loading, (isLoading) => {
+      if (!isLoading) {
+        stop()
+        resolve()
+      }
+    })
+    if (!loading.value) {
+      stop()
+      resolve()
+    }
+  })
+}
+
+async function saveGroups(options?: { silent?: boolean }): Promise<boolean> {
+  if (!props.collection) return false
+  await waitUntilLoaded()
+  if (!props.collection) return false
   saving.value = true
   try {
     const prepared = groups.value.map((g) => ({
@@ -141,24 +160,27 @@ async function saveGroups(): Promise<void> {
         ),
         life: 5000,
       })
-      saving.value = false
-      return
+      return false
     }
     const cleaned = prepared.filter((g) => g.fields.length >= 2)
     groups.value = await upsertEntityUniqueGroups(props.collection, cleaned, true)
     clearMetadataCache()
-    toast.add({
-      severity: 'success',
-      summary: t('setup.uniqueGroups.saved', 'Unique groups saved'),
-      detail: t(
-        'setup.uniqueGroups.savedDetail',
-        'UNIQUE indexes applied on crm_schema (non-archived rows).',
-      ),
-      life: 4000,
-    })
+    if (!options?.silent) {
+      toast.add({
+        severity: 'success',
+        summary: t('setup.uniqueGroups.saved', 'Unique groups saved'),
+        detail: t(
+          'setup.uniqueGroups.savedDetail',
+          'UNIQUE indexes applied on crm_schema (non-archived rows).',
+        ),
+        life: 4000,
+      })
+    }
     await load()
+    return true
   } catch (err) {
     showError(err, t('setup.uniqueGroups.saveError', 'Failed to save unique groups'))
+    return false
   } finally {
     saving.value = false
   }
@@ -205,6 +227,10 @@ watch(
 
 onMounted(() => {
   void load()
+})
+
+defineExpose({
+  saveGroups,
 })
 </script>
 
@@ -313,12 +339,6 @@ onMounted(() => {
           outlined
           :disabled="saving"
           @click="addGroup"
-        />
-        <Button
-          :label="t('setup.uniqueGroups.save', 'Save unique groups')"
-          icon="pi pi-check"
-          :loading="saving"
-          @click="saveGroups"
         />
       </div>
     </template>

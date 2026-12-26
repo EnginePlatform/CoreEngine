@@ -83,6 +83,8 @@ const tableSettings = ref<DataTableSettings>({ columns: [], sort: null, groupBy:
 
 const tableLoading = ref(false)
 
+const setupTab = ref<'fields' | 'filter' | 'barcode'>('fields')
+
 const layoutRoleId = ref<string | null>(null)
 
 const roleOptions = ref<AppRoleOption[]>([])
@@ -486,47 +488,78 @@ watch(layoutRoleId, async () => {
 
       :setup-mode="setupMode"
 
+      :class="setupMode ? 'min-h-0 flex-1' : undefined"
+
+      :setup-layout="setupMode ? 'tabs' : 'collapse'"
+
+      :setup-tab="setupTab"
+
       :lock-predefined-view="Boolean(lockedPredefinedViewId)"
 
       @update:role-id="layoutRoleId = $event"
+
+      @update:setup-tab="setupTab = $event"
 
       @view-selected="handleViewSelected"
       @filter-conditions="handleFilterConditions"
       @view-saved="handleViewSaved"
 
-    />
-
-    <Message
-      v-if="showRecentlyViewedHint && setupMode"
-      severity="secondary"
-      :closable="false"
     >
-      {{ t('setup.recentlyViewedColumnsHint', 'Last Viewed At column is added automatically at runtime and is not configured here.') }}
-    </Message>
+      <Message
+        v-if="showRecentlyViewedHint && setupMode"
+        severity="secondary"
+        :closable="false"
+      >
+        {{ t('setup.recentlyViewedColumnsHint', 'Last Viewed At column is added automatically at runtime and is not configured here.') }}
+      </Message>
 
-    <div
+      <div
+        v-if="tableLoading"
+        class="page-loading"
+      >
+        <ProgressSpinner stroke-width="4" />
+        <span>{{ t('builder.loadingTableSettings', 'Loading table settings...') }}</span>
+      </div>
 
-      v-if="tableLoading"
+      <DataTableSettingsDesigner
+        v-else-if="setupMode"
+        v-model="tableSettings"
+        :collection="collection"
+        :list-view-id="activeViewId"
+        :list-view-conditions="activeListViewConditions"
+        :pane="setupTab === 'barcode' ? 'barcode' : 'fields'"
+        hide-batch-insert
+        class="min-h-0 flex-1"
+      />
+    </DataTableFilter>
 
-      class="page-loading"
+    <template v-if="!setupMode">
+      <Message
+        v-if="showRecentlyViewedHint"
+        severity="secondary"
+        :closable="false"
+      >
+        {{ t('setup.recentlyViewedColumnsHint', 'Last Viewed At column is added automatically at runtime and is not configured here.') }}
+      </Message>
 
-    >
+      <div
+        v-if="tableLoading"
+        class="page-loading"
+      >
+        <ProgressSpinner stroke-width="4" />
+        <span>{{ t('builder.loadingTableSettings', 'Loading table settings...') }}</span>
+      </div>
 
-      <ProgressSpinner stroke-width="4" />
-
-      <span>{{ t('builder.loadingTableSettings', 'Loading table settings...') }}</span>
-
-    </div>
-
-    <DataTableSettingsDesigner
-      v-else
-      v-model="tableSettings"
-      :collection="collection"
-      :list-view-id="activeViewId"
-      :list-view-conditions="activeListViewConditions"
-      hide-batch-insert
-      class="min-h-0 flex-1"
-    />
+      <DataTableSettingsDesigner
+        v-else
+        v-model="tableSettings"
+        :collection="collection"
+        :list-view-id="activeViewId"
+        :list-view-conditions="activeListViewConditions"
+        hide-batch-insert
+        class="min-h-0 flex-1"
+      />
+    </template>
 
   </div>
 

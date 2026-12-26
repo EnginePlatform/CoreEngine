@@ -5,7 +5,7 @@ export default {
 </script>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useTranslation } from '@/core/translation'
 import {
   fetchFlowTriggers,
@@ -36,7 +36,9 @@ import { resolvePrimeVueComponent } from '@/core/primevue'
 import { isAutomationExpressionValue } from '@/modules/config/utils/automationExpressionValue'
 import { splitAutomationSetFieldPath } from '@/modules/config/services/automationSetFieldOptions'
 import { relatedCollectionForCollectionField } from '@/core/relationHelpers'
+import { createRelatedFieldTreeSession } from '@/core/relatedFieldTree'
 import type { PrimeVueComponentType, RelationDefinition } from '@/interfaces'
+import RelatedFieldPickerDialog from '../RelatedFieldPickerDialog.vue'
 
 export type AutomationSetFieldRow = { field: string; value: string }
 
@@ -59,7 +61,6 @@ const props = defineProps<{
   rule: EntityRecordAutomationDto | null
   setFieldRows: AutomationSetFieldRow[]
   fieldOptions: AutomationFieldOption[]
-  setFieldOptions?: AutomationFieldOption[]
   collection: string
 }>()
 
@@ -75,6 +76,57 @@ const emit = defineEmits<{
 
 const { t } = useTranslation()
 
+const DIALOG_SIZE_STORAGE_KEY = 'coreengine:automation-editor-dialog-size'
+const DIALOG_MIN_WIDTH = 28 * 16
+const DIALOG_MIN_HEIGHT = 22 * 16
+
+interface AutomationDialogSize {
+  width: number
+  height: number
+}
+
+function viewportDialogLimit(): { maxWidth: number; maxHeight: number } {
+  return {
+    maxWidth: Math.max(DIALOG_MIN_WIDTH, Math.floor(window.innerWidth * 0.96)),
+    maxHeight: Math.max(DIALOG_MIN_HEIGHT, Math.floor(window.innerHeight * 0.92)),
+  }
+}
+
+function clampDialogSize(size: AutomationDialogSize): AutomationDialogSize {
+  const limit = viewportDialogLimit()
+  return {
+    width: Math.min(limit.maxWidth, Math.max(DIALOG_MIN_WIDTH, Math.round(size.width))),
+    height: Math.min(limit.maxHeight, Math.max(DIALOG_MIN_HEIGHT, Math.round(size.height))),
+  }
+}
+
+function loadDialogSize(): AutomationDialogSize | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(DIALOG_SIZE_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<AutomationDialogSize>
+    if (!Number.isFinite(parsed.width) || !Number.isFinite(parsed.height)) return null
+    return clampDialogSize({
+      width: Number(parsed.width),
+      height: Number(parsed.height),
+    })
+  } catch {
+    return null
+  }
+}
+
+function saveDialogSize(size: AutomationDialogSize): void {
+  if (typeof localStorage === 'undefined') return
+  localStorage.setItem(DIALOG_SIZE_STORAGE_KEY, JSON.stringify(clampDialogSize(size)))
+}
+
+const dialogSize = ref<AutomationDialogSize | null>(
+  typeof window === 'undefined' ? null : loadDialogSize(),
+)
+let resizeMove: ((event: PointerEvent) => void) | null = null
+let resizeUp: (() => void) | null = null
+
 const draft = ref<EntityRecordAutomationDto | null>(null)
 const draftSetRows = ref<AutomationSetFieldRow[]>([])
 const connections = ref<GraphQlFlowTrigger[]>([])
@@ -85,6 +137,15 @@ const autoCompleteSuggestions = reactive<Record<number, SelectOption[]>>({})
 const autoCompleteSelections = reactive<Record<number, SelectOption | null>>({})
 const setAutoCompleteSuggestions = reactive<Record<number, SelectOption[]>>({})
 const setAutoCompleteSelections = reactive<Record<number, SelectOption | null>>({})
+const setFieldPickerVisible = ref(false)
+const setFieldPickerIndex = ref(0)
+const setFieldDisplays = ref<string[]>([])
+const setFieldExcludeIds = ['id']
+const conditionFieldPickerVisible = ref(false)
+const conditionPickerIndex = ref(0)
+const conditionPickerKind = ref<'field' | 'compare'>('field')
+const conditionFieldDisplays = ref<string[]>([])
+const compareFieldDisplays = ref<string[]>([])
 
 const operatorOptions = computed(() => [
   { label: t('setup.automations.opEq', 'Equals'), value: '_eq' },
@@ -115,10 +176,6 @@ const notifySeverityOptions = computed(() => [
   { label: t('setup.automations.notifyWarn', 'Alarm'), value: 'warn' },
 ])
 
-const setFieldSelectOptions = computed(() =>
-  props.setFieldOptions?.length ? props.setFieldOptions : props.fieldOptions,
-)
-
 const connectionOptions = computed(() => {
   const options = connections.value.map((entry) => ({
     label: entry.enabled
@@ -147,6 +204,34 @@ const noValueOperators = new Set(['_null', '_nnull'])
 const dialogVisible = computed({
   get: () => props.visible,
   set: (value: boolean) => emit('update:visible', value),
+})
+
+const dialogStyle = computed(() => {
+  if (!dialogSize.value) {
+    return {
+      width: 'min(48rem, 96vw)',
+      maxWidth: '96vw',
+      maxHeight: '92vh',
+    }
+  }
+  return {
+    width: `${dialogSize.value.width}px`,
+    height: `${dialogSize.value.height}px`,
+    maxWidth: '96vw',
+    maxHeight: '92vh',
+  }
+})
+
+const setFieldPickerValue = computed(
+  () => draftSetRows.value[setFieldPickerIndex.value]?.field ?? '',
+)
+
+const conditionPickerValue = computed(() => {
+  const condition = draft.value?.conditions[conditionPickerIndex.value]
+  if (!condition) return ''
+  return conditionPickerKind.value === 'compare'
+    ? String(condition.compareField ?? '')
+    : String(condition.field ?? '')
 })
 
 const dialogHeader = computed(() => {
@@ -243,6 +328,22 @@ function onConditionFieldChange(
   condition.field = field
   condition.value = null
   condition.compareField = null
+}
+
+function openConditionFieldPicker(index: number, kind: 'field' | 'compare'): void {
+  conditionPickerIndex.value = index
+  conditionPickerKind.value = kind
+  conditionFieldPickerVisible.value = true
+}
+
+function onConditionPickerSelect(path: string): void {
+  const condition = draft.value?.conditions[conditionPickerIndex.value]
+  if (!condition) return
+  if (conditionPickerKind.value === 'compare') {
+    condition.compareField = path
+    return
+  }
+  onConditionFieldChange(condition, path)
 }
 
 async function loadConditionFieldMetadata(): Promise<void> {
@@ -431,6 +532,17 @@ function onSetFieldChange(row: AutomationSetFieldRow, field: string): void {
   void loadConditionFieldMetadata()
 }
 
+function openSetFieldPicker(index: number): void {
+  setFieldPickerIndex.value = index
+  setFieldPickerVisible.value = true
+}
+
+function onSetFieldSelect(path: string): void {
+  const row = draftSetRows.value[setFieldPickerIndex.value]
+  if (!row) return
+  onSetFieldChange(row, path)
+}
+
 function serializeSetFieldValue(value: unknown): string {
   if (value === null || value === undefined) return ''
   if (value instanceof Date) return value.toISOString()
@@ -549,6 +661,41 @@ function removeAction(index: number): void {
   draft.value?.actions.splice(index, 1)
 }
 
+function automationDialogElement(): HTMLElement | null {
+  return document.querySelector('.setup-automation-editor-dialog')
+}
+
+function stopDialogResize(): void {
+  if (resizeMove) window.removeEventListener('pointermove', resizeMove)
+  if (resizeUp) window.removeEventListener('pointerup', resizeUp)
+  resizeMove = null
+  resizeUp = null
+}
+
+function startDialogResize(event: PointerEvent): void {
+  const dialog = automationDialogElement()
+  if (!dialog) return
+  event.preventDefault()
+  stopDialogResize()
+  const rect = dialog.getBoundingClientRect()
+  const startX = event.clientX
+  const startY = event.clientY
+  const startWidth = rect.width
+  const startHeight = rect.height
+  resizeMove = (moveEvent: PointerEvent) => {
+    dialogSize.value = clampDialogSize({
+      width: startWidth + (moveEvent.clientX - startX),
+      height: startHeight + (moveEvent.clientY - startY),
+    })
+  }
+  resizeUp = () => {
+    stopDialogResize()
+    if (dialogSize.value) saveDialogSize(dialogSize.value)
+  }
+  window.addEventListener('pointermove', resizeMove)
+  window.addEventListener('pointerup', resizeUp)
+}
+
 function close(): void {
   dialogVisible.value = false
 }
@@ -575,11 +722,32 @@ async function loadConnections(): Promise<void> {
 }
 
 watch(
+  () => props.visible,
+  async (visible) => {
+    if (!visible) {
+      stopDialogResize()
+      return
+    }
+    dialogSize.value = loadDialogSize()
+    await nextTick()
+  },
+)
+
+onBeforeUnmount(() => {
+  stopDialogResize()
+})
+
+watch(
   () => [props.visible, props.rule] as const,
   ([visible, rule]) => {
     if (!visible || !rule) {
       draft.value = null
       draftSetRows.value = []
+      setFieldDisplays.value = []
+      setFieldPickerVisible.value = false
+      conditionFieldDisplays.value = []
+      compareFieldDisplays.value = []
+      conditionFieldPickerVisible.value = false
       fieldMetaByName.value = new Map()
       for (const key of Object.keys(setAutoCompleteSelections)) {
         delete setAutoCompleteSelections[Number(key)]
@@ -613,6 +781,98 @@ watch(
   },
   { immediate: true },
 )
+
+watch(
+  () =>
+    [
+      props.visible,
+      props.collection,
+      draftSetRows.value.map((row) => row.field).join('\0'),
+    ] as const,
+  async ([visible, collection]) => {
+    const rows = draftSetRows.value
+    if (!visible || !collection) {
+      setFieldDisplays.value = rows.map((row) => row.field)
+      return
+    }
+    try {
+      const session = createRelatedFieldTreeSession({
+        collection,
+        maxDepth: 1,
+        writableOnly: true,
+        excludeFields: setFieldExcludeIds,
+      })
+      const displays: string[] = []
+      for (const row of rows) {
+        const path = String(row.field || '').trim()
+        if (!path) {
+          displays.push('')
+          continue
+        }
+        await session.ensurePath(path)
+        displays.push(session.labelForPath(path) || path)
+      }
+      setFieldDisplays.value = displays
+    } catch {
+      setFieldDisplays.value = rows.map((row) => row.field)
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () =>
+    [
+      props.visible,
+      props.collection,
+      (draft.value?.conditions ?? [])
+        .map((condition) => `${condition.field}\0${condition.compareField ?? ''}`)
+        .join('|'),
+    ] as const,
+  async ([visible, collection]) => {
+    const conditions = draft.value?.conditions ?? []
+    if (!visible || !collection) {
+      conditionFieldDisplays.value = conditions.map((condition) => condition.field)
+      compareFieldDisplays.value = conditions.map(
+        (condition) => String(condition.compareField ?? ''),
+      )
+      return
+    }
+    try {
+      const session = createRelatedFieldTreeSession({
+        collection,
+        maxDepth: 0,
+        excludeFields: setFieldExcludeIds,
+      })
+      const fieldDisplays: string[] = []
+      const compareDisplays: string[] = []
+      for (const condition of conditions) {
+        const fieldPath = String(condition.field || '').trim()
+        const comparePath = String(condition.compareField || '').trim()
+        if (fieldPath) {
+          await session.ensurePath(fieldPath)
+          fieldDisplays.push(session.labelForPath(fieldPath) || fieldPath)
+        } else {
+          fieldDisplays.push('')
+        }
+        if (comparePath) {
+          await session.ensurePath(comparePath)
+          compareDisplays.push(session.labelForPath(comparePath) || comparePath)
+        } else {
+          compareDisplays.push('')
+        }
+      }
+      conditionFieldDisplays.value = fieldDisplays
+      compareFieldDisplays.value = compareDisplays
+    } catch {
+      conditionFieldDisplays.value = conditions.map((condition) => condition.field)
+      compareFieldDisplays.value = conditions.map(
+        (condition) => String(condition.compareField ?? ''),
+      )
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -621,7 +881,12 @@ watch(
     modal
     :header="dialogHeader"
     class="setup-automation-editor-dialog"
-    :style="{ width: 'min(48rem, 96vw)' }"
+    :style="dialogStyle"
+    :content-style="{
+      minWidth: 0,
+      overflowX: 'hidden',
+      overflowY: 'auto',
+    }"
     :dismissable-mask="true"
   >
     <div
@@ -745,16 +1010,20 @@ watch(
           :key="`${draft.id}-c-${cIndex}`"
           class="setup-automation-row"
         >
-          <Select
-            :model-value="condition.field"
-            :options="fieldOptions"
-            option-label="label"
-            option-value="value"
-            filter
-            class="setup-automation-row__field"
-            :placeholder="t('setup.automations.field', 'Field')"
-            @update:model-value="onConditionFieldChange(condition, String($event ?? ''))"
-          />
+          <div class="setup-automation-row__field setup-automation-row__picker">
+            <InputText
+              :model-value="conditionFieldDisplays[cIndex] || condition.field"
+              readonly
+              class="setup-automation-row__picker-input"
+              :placeholder="t('setup.automations.field', 'Field')"
+            />
+            <Button
+              label="..."
+              severity="secondary"
+              :aria-label="t('tableSettings.barcodeLookupChoose', 'Choose')"
+              @click="openConditionFieldPicker(cIndex, 'field')"
+            />
+          </div>
           <Select
             v-model="condition.operator"
             :options="operatorOptions"
@@ -774,16 +1043,23 @@ watch(
                 ensureConditionDefaults(condition)
               "
             />
-            <Select
+            <div
               v-if="condition.valueSource === 'field'"
-              v-model="condition.compareField"
-              :options="fieldOptions"
-              option-label="label"
-              option-value="value"
-              filter
-              class="setup-automation-row__value"
-              :placeholder="t('setup.automations.compareField', 'Compare to field')"
-            />
+              class="setup-automation-row__value setup-automation-row__picker"
+            >
+              <InputText
+                :model-value="compareFieldDisplays[cIndex] || condition.compareField || ''"
+                readonly
+                class="setup-automation-row__picker-input"
+                :placeholder="t('setup.automations.compareField', 'Compare to field')"
+              />
+              <Button
+                label="..."
+                severity="secondary"
+                :aria-label="t('tableSettings.barcodeLookupChoose', 'Choose')"
+                @click="openConditionFieldPicker(cIndex, 'compare')"
+              />
+            </div>
             <component
               :is="conditionValueComponent(condition.field)"
               v-else-if="
@@ -860,16 +1136,20 @@ watch(
           :key="`${draft.id}-s-${sIndex}`"
           class="setup-automation-row"
         >
-          <Select
-            :model-value="row.field"
-            :options="setFieldSelectOptions"
-            option-label="label"
-            option-value="value"
-            filter
-            class="setup-automation-row__field"
-            :placeholder="t('setup.automations.field', 'Field')"
-            @update:model-value="onSetFieldChange(row, String($event ?? ''))"
-          />
+          <div class="setup-automation-row__field setup-automation-row__picker">
+            <InputText
+              :model-value="setFieldDisplays[sIndex] || row.field"
+              readonly
+              class="setup-automation-row__picker-input"
+              :placeholder="t('setup.automations.field', 'Field')"
+            />
+            <Button
+              label="..."
+              severity="secondary"
+              :aria-label="t('tableSettings.barcodeLookupChoose', 'Choose')"
+              @click="openSetFieldPicker(sIndex)"
+            />
+          </div>
           <component
             :is="conditionValueComponent(row.field)"
             v-if="
@@ -1041,8 +1321,34 @@ watch(
         :disabled="!draft"
         @click="apply"
       />
+      <button
+        type="button"
+        class="setup-automation-editor-dialog__resize"
+        :aria-label="t('setup.automations.resizeDialog', 'Resize dialog')"
+        @pointerdown="startDialogResize"
+      />
     </template>
   </Dialog>
+
+  <RelatedFieldPickerDialog
+    v-model:visible="setFieldPickerVisible"
+    :collection="collection"
+    :model-value="setFieldPickerValue"
+    :max-depth="1"
+    writable-only
+    :exclude-fields="setFieldExcludeIds"
+    :header="t('tableSettings.relatedFieldPickerSetTitle', 'Choose field')"
+    @select="onSetFieldSelect"
+  />
+  <RelatedFieldPickerDialog
+    v-model:visible="conditionFieldPickerVisible"
+    :collection="collection"
+    :model-value="conditionPickerValue"
+    :max-depth="0"
+    :exclude-fields="setFieldExcludeIds"
+    :header="t('tableSettings.relatedFieldPickerSetTitle', 'Choose field')"
+    @select="onConditionPickerSelect"
+  />
 </template>
 
 <style scoped>
@@ -1055,12 +1361,16 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
+  min-width: 0;
+  max-width: 100%;
   font-family: Inter, system-ui, sans-serif;
   color: var(--auto-ink);
 }
 
 .setup-automation-panel {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   box-sizing: border-box;
   display: grid;
   gap: 0.55rem;
@@ -1073,6 +1383,7 @@ watch(
 .setup-automation-panel__heading {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.4rem;
   min-width: 0;
 }
@@ -1087,15 +1398,27 @@ watch(
   display: grid;
   gap: 0.5rem 0.65rem;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
 }
 
 .setup-automation-field {
   display: grid;
   gap: 0.25rem;
   min-width: 0;
+  max-width: 100%;
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--auto-ink-muted);
+}
+
+.setup-automation-field :deep(.p-multiselect),
+.setup-automation-field :deep(.p-select),
+.setup-automation-row :deep(.p-select),
+.setup-automation-row :deep(.p-inputtext),
+.setup-automation-row :deep(.p-autocomplete),
+.setup-automation-row :deep(.p-inputnumber) {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .setup-automation-field__label {
@@ -1124,7 +1447,10 @@ watch(
 .setup-automation-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.45rem;
+  min-width: 0;
+  max-width: 100%;
   padding: 0.4rem 0.45rem;
   border: 1px solid var(--auto-line);
   border-radius: 6px;
@@ -1136,14 +1462,25 @@ watch(
   min-width: 0;
 }
 
+.setup-automation-row__picker {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.setup-automation-row__picker-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .setup-automation-row__op {
-  flex: 0.85;
-  min-width: 7.5rem;
+  flex: 0.85 1 7.5rem;
+  min-width: 0;
 }
 
 .setup-automation-row__source {
-  flex: 0.75;
-  min-width: 7rem;
+  flex: 0.75 1 7rem;
+  min-width: 0;
 }
 
 .setup-automation-row__value {
@@ -1201,16 +1538,40 @@ watch(
 </style>
 
 <style>
+.setup-automation-editor-dialog.p-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-width: 96vw;
+  max-height: 92vh;
+}
+
 .setup-automation-editor-dialog .p-dialog-header {
   padding: 0.55rem 0.75rem;
 }
 
 .setup-automation-editor-dialog .p-dialog-content {
+  min-width: 0;
+  overflow-x: hidden !important;
   padding: 0.35rem 0.65rem 0.65rem !important;
 }
 
 .setup-automation-editor-dialog .p-dialog-footer {
   padding: 0.45rem 0.75rem 0.65rem;
+}
+
+.setup-automation-editor-dialog__resize {
+  position: absolute;
+  right: 0.15rem;
+  bottom: 0.15rem;
+  width: 1rem;
+  height: 1rem;
+  padding: 0;
+  border: 0;
+  background:
+    linear-gradient(135deg, transparent 55%, var(--app-text-muted, #64748b) 55%, var(--app-text-muted, #64748b) 62%, transparent 62%),
+    linear-gradient(135deg, transparent 72%, var(--app-text-muted, #64748b) 72%, var(--app-text-muted, #64748b) 79%, transparent 79%);
+  cursor: nwse-resize;
 }
 
 .setup-automation-hint-tooltip,

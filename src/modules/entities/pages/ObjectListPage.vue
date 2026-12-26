@@ -68,6 +68,7 @@ import {
   ALL_RECORDS_FILTER_ID,
   ALL_RECORDS_FILTER,
   listFilterableFields,
+  resolveFilterableFieldPath,
   type SavedListFilter,
 } from '@/modules/config/services/listFilterSettings'
 import {
@@ -775,7 +776,19 @@ async function sanitizeDraftSelectValues(collection: string): Promise<void> {
     let changed = false
     const next = { ...draftFilterValues.value }
     for (const condition of filter.conditions) {
-      if (!selectFields.has(condition.field)) continue
+      if (condition.relatedList?.collection) continue
+      let isSelect = selectFields.has(condition.field)
+      if (!isSelect && condition.field.includes('.')) {
+        const nested = await resolveFilterableFieldPath(collection, condition.field)
+        isSelect = Boolean(
+          nested
+          && (
+            isSelectFilterComponent(nested.component)
+            || isAutoCompleteFilterComponent(nested.component)
+          ),
+        )
+      }
+      if (!isSelect) continue
       const value = Object.prototype.hasOwnProperty.call(next, condition.id)
         ? next[condition.id]
         : condition.value
