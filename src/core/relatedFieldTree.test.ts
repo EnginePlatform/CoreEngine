@@ -334,6 +334,87 @@ describe('createRelatedFieldTreeSession', () => {
     )
   })
 
+  it('keeps lookup hops that can reach a target related collection', async () => {
+    const worklistFields: FieldDefinition[] = [
+      field('worklist', 'name', 'Name'),
+      field('worklist', 'equipment_set', 'Equipment set'),
+      field('worklist', 'test', 'Test'),
+    ]
+    const equipmentSetFields: FieldDefinition[] = [
+      field('equipment_set', 'name', 'Name'),
+      field('equipment_set', 'equipment_id', 'Equipment'),
+    ]
+    const equipmentWithReport: FieldDefinition[] = [
+      field('equipment', 'name', 'Name'),
+      field('equipment', 'report', 'Report'),
+    ]
+    const testFields: FieldDefinition[] = [field('test', 'name', 'Name')]
+    const docTemplateFields: FieldDefinition[] = [
+      field('doc_template', 'name', 'Name'),
+    ]
+    const worklistRelations: RelationDefinition[] = [
+      {
+        collection: 'worklist',
+        field: 'equipment_set',
+        related_collection: 'equipment_set',
+      },
+      {
+        collection: 'worklist',
+        field: 'test',
+        related_collection: 'test',
+      },
+      {
+        collection: 'equipment_set',
+        field: 'equipment_id',
+        related_collection: 'equipment',
+      },
+      {
+        collection: 'equipment',
+        field: 'report',
+        related_collection: 'doc_template',
+      },
+    ]
+    const source: RelatedFieldTreeDataSource = {
+      fieldsForCollection: async (collection) => {
+        if (collection === 'worklist') return worklistFields
+        if (collection === 'equipment_set') return equipmentSetFields
+        if (collection === 'equipment') return equipmentWithReport
+        if (collection === 'test') return testFields
+        if (collection === 'doc_template') return docTemplateFields
+        return []
+      },
+      relations: async () => worklistRelations,
+    }
+
+    const session = createRelatedFieldTreeSession({
+      collection: 'worklist',
+      reachableRelatedCollection: 'doc_template',
+      source,
+    })
+
+    const root = await session.loadRoot()
+    expect(root.map((node) => node.key)).toEqual(['equipment_set'])
+
+    const withSet = await session.expand('equipment_set')
+    const equipmentSet = withSet.find((node) => node.key === 'equipment_set')
+    expect(equipmentSet?.children.map((node) => node.key)).toEqual([
+      'equipment_set.equipment_id',
+    ])
+
+    const withEquipment = await session.expand('equipment_set.equipment_id')
+    const equipment = withEquipment
+      .find((node) => node.key === 'equipment_set')
+      ?.children.find((node) => node.key === 'equipment_set.equipment_id')
+    expect(equipment?.children.map((node) => node.key)).toEqual([
+      'equipment_set.equipment_id.report',
+    ])
+    expect(
+      equipment?.children.find(
+        (node) => node.key === 'equipment_set.equipment_id.report',
+      )?.expandable,
+    ).toBe(false)
+  })
+
   it('applies includeField at every tree level', async () => {
     const session = createRelatedFieldTreeSession({
       collection: 'account',

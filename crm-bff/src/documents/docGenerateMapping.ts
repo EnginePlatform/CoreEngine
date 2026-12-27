@@ -18,6 +18,7 @@ import {
 } from '../adapters/records/relations.js'
 import type { RecordAccess } from '../adapters/records/types.js'
 import { loadEntityMeta } from '../schema/entityMeta.js'
+import { sortPayloadByRelatedListOrder } from './docRelatedListOrder.js'
 
 export const DOC_MAPPING_CHILD_LEVELS = 2
 const M2O_EXPAND_DEPTH = 3
@@ -652,6 +653,7 @@ export async function buildMappedGenerateDocument(input: {
   const paths = extractMappingPayloadPaths(mapping)
   const snapshot = structuredClone(payload)
   await applyMappingDisplayLabels(input.collectionName, payload, paths)
+  await sortPayloadByRelatedListOrder(input.collectionName, payload)
 
   const template = templateShape(input.templateBody)
   const resolvedMapping =

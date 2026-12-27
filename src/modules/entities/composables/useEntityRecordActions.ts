@@ -16,6 +16,7 @@ import {
   loadPublishedDocTemplateOptions,
 } from '@/modules/documents/services/docTemplateService'
 import { loadDocValueListItems } from '@/modules/documents/services/docValueService'
+import { resolveDocumentActionTemplate } from '@/modules/documents/services/resolveDocumentActionTemplate'
 import type { DocEngineExportMode, DocTemplateOption, DocValueListItem } from '@/interfaces'
 import { useTranslation } from '@/core/translation'
 import {
@@ -307,8 +308,32 @@ export function useEntityRecordActions(options: {
     )
   }
 
+  async function configuredTemplateIdForAction(
+    action: EntityAction,
+  ): Promise<string | null | undefined> {
+    const resolved = await resolveDocumentActionTemplate(
+      action,
+      options.record(),
+      collection.value,
+    )
+    if (resolved.missingPathValue) {
+      toast.add({
+        severity: 'error',
+        summary: t('common.error', 'Error'),
+        detail: t(
+          'documents.templatePathEmpty',
+          'No document template is set on the related record.',
+        ),
+        life: 4000,
+      })
+      return undefined
+    }
+    return resolved.templateId
+  }
+
   async function openTemplatePickerForNewDocument(action: EntityAction): Promise<void> {
-    const configuredTemplateId = action.document?.templateId?.trim() || null
+    const configuredTemplateId = await configuredTemplateIdForAction(action)
+    if (configuredTemplateId === undefined) return
     if (configuredTemplateId) {
       const template = await loadDocTemplateByIdForCurrentUser(configuredTemplateId)
       if (!template) {
@@ -350,7 +375,8 @@ export function useEntityRecordActions(options: {
     actionError.value = null
     pendingDocumentAction.value = action
 
-    const configuredTemplateId = action.document?.templateId?.trim() || null
+    const configuredTemplateId = await configuredTemplateIdForAction(action)
+    if (configuredTemplateId === undefined) return
     docValueListLoading.value = true
     try {
       const existingDocuments = await loadDocValueListItems(

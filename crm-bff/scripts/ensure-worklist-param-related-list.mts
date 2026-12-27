@@ -1,10 +1,10 @@
 /**
  * Setup approach: denormalize Worklist onto Work order item param so the
- * Worklist page can show every param assigned through its Worklist items.
+ * Worklist page can show every param assigned through its Work order items.
  *
  * Idempotent:
  * - creates Lookup work_order_item_param.worklist → worklist
- * - stamps worklist from worklist_item.worklist_id (automation + backfill)
+ * - stamps worklist from item.worklist (automation + backfill)
  * - adds the related DataTable on the Worklist Block Layout
  *
  * Usage (from repo root):
@@ -70,14 +70,14 @@ async function ensureStampAutomation(): Promise<void> {
   const current = await loadEntityAutomations(PARAM_ENTITY)
   const nextRule: EntityRecordAutomation = {
     id: AUTOMATION_ID,
-    name: 'Stamp Worklist from WorkList item',
+    name: 'Stamp Worklist from Item',
     enabled: true,
     sort: 10,
     triggers: ['create', 'update'],
     logic: 'and',
-    conditions: [{ field: 'worklist_item', operator: '_nnull' }],
+    conditions: [{ field: 'item', operator: '_nnull' }],
     requireChanged: [],
-    setFields: { worklist: '{{worklist_item.worklist_id}}' },
+    setFields: { worklist: '{{item.worklist}}' },
     actions: [],
   }
   const without = current.filter((rule) => rule.id !== AUTOMATION_ID)
@@ -88,12 +88,13 @@ async function ensureStampAutomation(): Promise<void> {
 async function backfillWorklist(): Promise<void> {
   const updated = await query<{ record_id: string }>(
     `UPDATE crm_schema.work_order_item_param p
-     SET worklist = wi.worklist_id,
-         data = COALESCE(p.data, '{}'::jsonb) || jsonb_build_object('worklist', wi.worklist_id),
+     SET worklist = woi.worklist,
+         data = COALESCE(p.data, '{}'::jsonb) || jsonb_build_object('worklist', woi.worklist),
          updated_at = NOW()
-     FROM crm_schema.worklist_item wi
-     WHERE wi.record_id = p.worklist_item
-       AND (p.worklist IS DISTINCT FROM wi.worklist_id)
+     FROM crm_schema.work_order_item woi
+     WHERE woi.record_id = p.item
+       AND woi.worklist IS NOT NULL
+       AND (p.worklist IS DISTINCT FROM woi.worklist)
      RETURNING p.record_id`,
   )
   console.log(`Backfilled worklist on ${updated.length} param row(s)`)
@@ -113,11 +114,11 @@ function relatedListField(): Json {
       columns: [
         { field: 'name', header: 'Name', enabled: true, component: 'InputText' },
         {
-          field: 'worklist_item',
-          header: 'WorkList item',
+          field: 'item',
+          header: 'Item',
           enabled: true,
           component: 'AutoComplete',
-          relatedCollection: 'worklist_item',
+          relatedCollection: 'work_order_item',
         },
         {
           field: 'parameter.sort',
@@ -243,17 +244,6 @@ async function ensureParamFormFields(): Promise<void> {
   )
 
   let changed = false
-  if (!names.has('worklist_item')) {
-    fields.unshift({
-      id: newId('fld'),
-      span: 6,
-      field: 'worklist_item',
-      label: 'WorkList item',
-      component: 'AutoComplete',
-      relatedCollection: 'worklist_item',
-    })
-    changed = true
-  }
   if (!names.has(WORKLIST_FIELD)) {
     fields.unshift({
       id: newId('fld'),
@@ -267,7 +257,7 @@ async function ensureParamFormFields(): Promise<void> {
     changed = true
   }
   if (!changed) {
-    console.log('Param Block Layout already shows Worklist / WorkList item')
+    console.log('Param Block Layout already shows Worklist')
     return
   }
 
@@ -289,7 +279,7 @@ await ensureWorklistRelatedList()
 await ensureParamFormFields()
 
 const verify = await query(
-  `SELECT p.name, p.worklist, w.name AS worklist_name, p.worklist_item
+  `SELECT p.name, p.worklist, w.name AS worklist_name, p.item
    FROM crm_schema.work_order_item_param p
    LEFT JOIN crm_schema.worklist w ON w.record_id = p.worklist
    ORDER BY p.name`,

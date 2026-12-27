@@ -1854,11 +1854,17 @@ async function runListFlowConfirmed(action: ListViewAction): Promise<void> {
       }
     }
 
+    const filterConditions = resolveListReportConditions() ?? []
     const body = await triggerListFlowAction(
       action,
       collectionName.value,
       recordIds,
-      { records },
+      {
+        records,
+        filterConditions,
+        filterLogic: selectedListFilter.value?.logic ?? 'and',
+        filter: resolveListReportFilter(),
+      },
     )
     const completed = t('recordDetails.actionCompleted', 'Action completed.')
     await presentExternalFlowResponse({

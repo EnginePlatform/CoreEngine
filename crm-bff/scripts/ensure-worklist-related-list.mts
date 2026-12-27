@@ -1,6 +1,6 @@
 /**
- * Ensure Worklist Block Layout + Record Page expose a Worklist Items related list.
- * Idempotent: skips when a DataTable for worklist_item already exists.
+ * Ensure Worklist Block Layout + Record Page expose a Work order item related list.
+ * Idempotent: skips when a DataTable for work_order_item already exists.
  *
  * Usage (from crm-bff): npx tsx scripts/ensure-worklist-related-list.mts
  */
@@ -32,7 +32,7 @@ function hasWorklistItemRelatedList(payload: unknown): boolean {
   walkFields(payload, (field) => {
     if (
       field.component === 'DataTable'
-      && String(field.relatedCollection ?? '') === 'worklist_item'
+      && String(field.relatedCollection ?? '') === 'work_order_item'
     ) {
       found = true
     }
@@ -52,38 +52,53 @@ function ensureRelatedListOnBlockLayout(payload: unknown): {
   const relatedField: Json = {
     id: `fld_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
     span: 12,
-    field: 'worklist_item_worklist_id',
+    field: 'work_order_item_worklist',
     label: 'Worklist Items',
     component: 'DataTable',
-    relatedCollection: 'worklist_item',
+    relatedCollection: 'work_order_item',
     dataTable: {
-      sort: null,
+      sort: { field: 'allocation', order: 1 },
       actions: null,
       columns: [
-        { field: 'id', header: 'Id', enabled: true, component: 'InputText' },
-        { field: 'item', header: 'Item', enabled: true, component: 'AutoComplete' },
+        { field: 'name', header: 'Name', enabled: true, component: 'InputText' },
+        {
+          field: 'allocation',
+          header: 'Allocation',
+          enabled: true,
+          component: 'InputText',
+          inlineEditable: true,
+        },
+        {
+          field: 'test_id',
+          header: 'Test',
+          enabled: true,
+          component: 'AutoComplete',
+          relatedCollection: 'test',
+        },
+        {
+          field: 'specimen_id',
+          header: 'Specimen Id',
+          enabled: true,
+          component: 'InputText',
+        },
+        {
+          field: 'specimen',
+          header: 'Specimen',
+          enabled: true,
+          component: 'AutoComplete',
+          relatedCollection: 'specimen',
+        },
         {
           field: 'test_status_id',
           header: 'Test Status',
           enabled: true,
           component: 'AutoComplete',
-        },
-        {
-          field: 'result_value',
-          header: 'Result Value',
-          enabled: true,
-          component: 'InputNumber',
-        },
-        {
-          field: 'result_text',
-          header: 'Result Text',
-          enabled: true,
-          component: 'InputText',
+          relatedCollection: 'test_status',
         },
       ],
       groupBy: null,
       detailPanel: null,
-      recordLinkField: null,
+      recordLinkField: 'name',
       relatedTransfer: null,
     },
   }
@@ -209,9 +224,9 @@ for (const row of blockRows) {
        WHERE id = $1::uuid`,
       [row.id, JSON.stringify(next)],
     )
-    console.log(`Updated Block Layout ${row.id} with Worklist Items DataTable`)
+    console.log(`Updated Block Layout ${row.id} with Work order item DataTable`)
   } else {
-    console.log(`Block Layout ${row.id} already has Worklist Items related list`)
+    console.log(`Block Layout ${row.id} already has Work order item related list`)
   }
   if (!primaryBlockId) primaryBlockId = row.id
 }

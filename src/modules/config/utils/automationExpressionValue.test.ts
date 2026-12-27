@@ -3,7 +3,7 @@ import { isAutomationExpressionValue } from './automationExpressionValue'
 
 describe('isAutomationExpressionValue', () => {
   it('detects related-path templates used to stamp lookup fields', () => {
-    expect(isAutomationExpressionValue('{{worklist_item.worklist_id}}')).toBe(true)
+    expect(isAutomationExpressionValue('{{item.worklist}}')).toBe(true)
   })
 
   it('detects NOW / NULL / current-user tokens', () => {

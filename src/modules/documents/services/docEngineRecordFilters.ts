@@ -34,10 +34,22 @@ async function relatedCollectionForField(
   return related.trim() || null
 }
 
+async function readRelatedRow(
+  collection: string,
+  id: string,
+  fields: string[],
+): Promise<Record<string, unknown> | null> {
+  try {
+    return (await bridgeReadItem(collection, id, { fields })) as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
 /**
  * Resolve a dotted field path on a host record.
- * For one-hop paths (`practitioner_id.profile_id`), fetches the related row when
- * only the FK id is present on the record.
+ * Nested M2O hops (`equipment_set.equipment_id.report`) fetch related rows when
+ * only FK ids are present on the record.
  */
 export async function resolveRecordFieldValue(
   record: Record<string, unknown> | null | undefined,
@@ -50,33 +62,42 @@ export async function resolveRecordFieldValue(
     .filter(Boolean)
   if (!path.length || !record) return null
 
-  // Fast path: single segment on the host record
-  if (path.length === 1) {
-    return record[path[0]!]
-  }
+  let current: Record<string, unknown> | null = record
+  let collection = hostCollection?.trim() || null
 
-  // One-hop: field.relatedField (e.g. practitioner_id.profile_id)
-  if (path.length === 2) {
-    const [fkField, leafField] = path as [string, string]
-    const fkValue = record[fkField]
-    const expanded = asRecord(fkValue)
-    if (expanded) {
-      return expanded[leafField] ?? expanded.id
+  for (let index = 0; index < path.length; index += 1) {
+    if (!current) return null
+    const key = path[index]!
+    const value = current[key]
+    const isLeaf = index === path.length - 1
+    if (isLeaf) {
+      if (value !== undefined && value !== null && value !== '') return value
+      // Preserve one-hop DocEngine filter behavior when the related row is expanded
+      // but the leaf field is empty.
+      if (path.length === 2 && current.id) return current.id
+      return value ?? null
     }
-    const relatedId = coerceRecordId(fkValue)
-    const relatedCollection = await relatedCollectionForField(
-      hostCollection,
-      fkField,
-    )
+
+    const nextKey = path[index + 1]!
+    const expanded = asRecord(value)
+    if (expanded && expanded[nextKey] !== undefined) {
+      current = expanded
+      collection = (await relatedCollectionForField(collection, key)) || collection
+      continue
+    }
+
+    const relatedId = coerceRecordId(value)
+    const relatedCollection = await relatedCollectionForField(collection, key)
     if (!relatedId || !relatedCollection) return null
-    try {
-      const row = (await bridgeReadItem(relatedCollection, relatedId, {
-        fields: ['id', leafField, `${leafField}.id`],
-      })) as Record<string, unknown>
-      return row?.[leafField] ?? null
-    } catch {
-      return null
-    }
+    const nextField = path[index + 1]!
+    const row = await readRelatedRow(relatedCollection, relatedId, [
+      'id',
+      nextField,
+      `${nextField}.id`,
+    ])
+    if (!row) return null
+    current = row
+    collection = relatedCollection
   }
 
   return null

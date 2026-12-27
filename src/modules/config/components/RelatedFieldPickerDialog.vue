@@ -18,12 +18,14 @@ const props = withDefaults(
     maxDepth?: number
     writableOnly?: boolean
     excludeFields?: string[]
+    reachableRelatedCollection?: string
     header?: string
   }>(),
   {
     maxDepth: MAX_NESTED_FIELD_TREE_DEPTH,
     writableOnly: false,
     excludeFields: () => [],
+    reachableRelatedCollection: '',
     header: '',
   },
 )
@@ -66,6 +68,7 @@ function closeDialog(): void {
       :max-depth="maxDepth"
       :writable-only="writableOnly"
       :exclude-fields="excludeFields"
+      :reachable-related-collection="reachableRelatedCollection"
       @select="selectPath"
     />
 

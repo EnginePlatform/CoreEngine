@@ -36,6 +36,10 @@ import {
   DOC_SOURCE_RELATED_CHILD_LEVELS,
 } from '@/modules/documents/services/docSourceSamplePayload'
 import {
+  enrichRelatedFetchesWithOrderFields,
+  sortPayloadByRelatedListOrder,
+} from '@/modules/documents/services/docRelatedListOrder'
+import {
   ITEM_GROUP_TREE_ITEM_SORT_KEY,
   ITEM_GROUP_TREE_KEY,
   ITEM_GROUP_TREE_ROWS_KEY,
@@ -1572,6 +1576,7 @@ export async function fetchDocMappingPayload(
 
   const plan = await buildPayloadFetchPlan(collection, crmPaths)
   await enrichFetchPlanWithM2OFields(collection, plan, crmPaths)
+  await enrichRelatedFetchesWithOrderFields(collection, plan.relatedFetches)
 
   if (
     treeScopeField &&
@@ -1847,6 +1852,7 @@ export async function applyDocListFieldMapping(
   // Labels + Currency first, then Tree `main.sort` within each group (sort needs display labels).
   await enrichItemGroupPriceRowsForDocuments(resolvedPayload, { collection })
   const sortedPayload = sortMappedTableArrays(formattedMapping, resolvedPayload)
+  await sortPayloadByRelatedListOrder(collection, sortedPayload)
   const spec = mappingSpecFromStored(formattedMapping, template)
   return applyFieldMapping(sortedPayload, spec, template as never)
 }
@@ -2995,6 +3001,7 @@ export async function applyDocFieldMapping(
     payloadPaths,
   )
   const resolvedPayload = sortMappedTableArrays(nestingAwareMapping, addressed)
+  await sortPayloadByRelatedListOrder(collection, resolvedPayload)
   return applyFieldMapping(resolvedPayload, spec, template as never)
 }
 

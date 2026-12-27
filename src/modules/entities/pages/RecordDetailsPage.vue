@@ -82,6 +82,7 @@ import {
   loadPublishedDocTemplateOptions,
 } from '@/modules/documents/services/docTemplateService'
 import { loadDocValueListItems } from '@/modules/documents/services/docValueService'
+import { resolveDocumentActionTemplate } from '@/modules/documents/services/resolveDocumentActionTemplate'
 import type { DocTemplateOption, DocValueListItem } from '@/interfaces'
 import {
   PM_PROJECT_COLLECTION,
@@ -980,10 +981,34 @@ function navigateToDocument(
   )
 }
 
+async function configuredTemplateIdForAction(
+  action: EntityAction,
+): Promise<string | null | undefined> {
+  const resolved = await resolveDocumentActionTemplate(
+    action,
+    recordData.value,
+    detailCollectionName.value,
+  )
+  if (resolved.missingPathValue) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error', 'Error'),
+      detail: t(
+        'documents.templatePathEmpty',
+        'No document template is set on the related record.',
+      ),
+      life: 4000,
+    })
+    return undefined
+  }
+  return resolved.templateId
+}
+
 async function openTemplatePickerForNewDocument(
   action: EntityAction,
 ): Promise<void> {
-  const configuredTemplateId = action.document?.templateId?.trim() || null
+  const configuredTemplateId = await configuredTemplateIdForAction(action)
+  if (configuredTemplateId === undefined) return
   if (configuredTemplateId) {
     const template = await loadDocTemplateByIdForCurrentUser(configuredTemplateId)
     if (!template) {
@@ -1028,7 +1053,8 @@ async function openDocumentAction(action: EntityAction): Promise<void> {
   actionError.value = null
   pendingDocumentAction.value = action
 
-  const configuredTemplateId = action.document?.templateId?.trim() || null
+  const configuredTemplateId = await configuredTemplateIdForAction(action)
+  if (configuredTemplateId === undefined) return
 
   docValueListLoading.value = true
   try {

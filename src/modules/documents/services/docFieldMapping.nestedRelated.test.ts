@@ -86,6 +86,10 @@ vi.mock('@/modules/entities/services/collectionSchema', () => ({
   }),
 }))
 
+vi.mock('@/modules/config/utils/recordPageRelatedList', () => ({
+  resolveRelatedListDataTableField: vi.fn(async () => null),
+}))
+
 vi.mock('@/core/itemGroupPriceTree', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/core/itemGroupPriceTree')>()
   return {

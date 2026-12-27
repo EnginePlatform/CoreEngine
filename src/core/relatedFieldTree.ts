@@ -45,6 +45,11 @@ export interface RelatedFieldTreeSessionOptions {
     collection: string,
     relations: RelationDefinition[],
   ) => boolean
+  /**
+   * Keep lookup hops that can reach this related collection, and treat
+   * lookups to that collection as selectable leaves.
+   */
+  reachableRelatedCollection?: string
   source?: RelatedFieldTreeDataSource
 }
 
@@ -180,9 +185,13 @@ export function createRelatedFieldTreeSession(
   const rootCollection = String(options.collection || '').trim()
   const maxDepth = options.maxDepth ?? MAX_NESTED_FIELD_TREE_DEPTH
   const writableOnly = options.writableOnly === true
+  const reachableRelatedCollection = String(
+    options.reachableRelatedCollection || '',
+  ).trim()
   const excludedFields = new Set(
     (options.excludeFields ?? []).map((field) => normalizeFieldName(field)),
   )
+  const reachCache = new Map<string, boolean>()
   let sourcePromise: Promise<RelatedFieldTreeDataSource> | null = options.source
     ? Promise.resolve(options.source)
     : null
@@ -233,6 +242,62 @@ export function createRelatedFieldTreeSession(
         ? includeWritablePickerField(field)
         : includePickerField(field)
     })
+
+    async function collectionCanReachTarget(
+      collection: string,
+      depth: number,
+      ancestorCollections: string[],
+    ): Promise<boolean> {
+      if (!reachableRelatedCollection || !collection.trim()) return false
+      const cacheKey = `${collection.trim().toLowerCase()}|${depth}`
+      const cached = reachCache.get(cacheKey)
+      if (cached !== undefined) return cached
+
+      const [levelFields, relations] = await Promise.all([
+        loadFields(collection),
+        loadRelations(),
+      ])
+      let reached = false
+      for (const field of levelFields) {
+        if (excludedFields.has(normalizeFieldName(field.field))) continue
+        if (
+          options.includeField &&
+          !options.includeField(field, collection, relations)
+        ) {
+          continue
+        }
+        const allowed = writableOnly
+          ? includeWritablePickerField(field)
+          : includePickerField(field)
+        if (!allowed) continue
+        const relatedCollection = relatedCollectionForField(
+          field,
+          collection,
+          relations,
+        )
+        if (keysEqual(relatedCollection, reachableRelatedCollection)) {
+          reached = true
+          break
+        }
+        const alreadyVisited = ancestorCollections.some((name) =>
+          keysEqual(name, relatedCollection),
+        )
+        if (
+          relatedCollection &&
+          depth < maxDepth &&
+          !alreadyVisited &&
+          (await collectionCanReachTarget(relatedCollection, depth + 1, [
+            ...ancestorCollections,
+            relatedCollection,
+          ]))
+        ) {
+          reached = true
+          break
+        }
+      }
+      reachCache.set(cacheKey, reached)
+      return reached
+    }
     const optionsByField = new Map(
       disambiguateFieldOptionLabels(fieldSelectOptions(selectable)).map(
         (option) => [option.value, option] as const,
@@ -252,13 +317,29 @@ export function createRelatedFieldTreeSession(
         input.collection,
         relations,
       )
+      if (reachableRelatedCollection) {
+        const isTarget = keysEqual(relatedCollection, reachableRelatedCollection)
+        if (!isTarget) {
+          if (!relatedCollection || input.depth >= maxDepth) continue
+          const canReach = await collectionCanReachTarget(
+            relatedCollection,
+            input.depth + 1,
+            [...input.ancestorCollections, relatedCollection],
+          )
+          if (!canReach) continue
+        }
+      }
       const alreadyVisited = input.ancestorCollections.some((name) =>
         keysEqual(name, relatedCollection),
       )
       const expandable =
         Boolean(relatedCollection) &&
         input.depth < maxDepth &&
-        !alreadyVisited
+        !alreadyVisited &&
+        !(
+          reachableRelatedCollection &&
+          keysEqual(relatedCollection, reachableRelatedCollection)
+        )
 
       nodes.push({
         key: path,

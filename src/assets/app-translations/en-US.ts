@@ -1469,7 +1469,7 @@ const messages = {
       setValuePlaceholder:
         'Value, $NOW / $NULL, or {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsHint:
-        'Lookups and picklists show a value picker. Related paths such as item.test_status_id write the linked record. Formula values such as {{worklist_item.worklist_id}}, $NOW / $NULL, related value paths (item.options), FIND / FIND_BETWEEN, and JSON_GET appear as text. Example: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
+        'Lookups and picklists show a value picker. Related paths such as item.test_status_id write the linked record. Formula values such as {{item.worklist}}, $NOW / $NULL, related value paths (item.options), FIND / FIND_BETWEEN, and JSON_GET appear as text. Example: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsRequired: 'Each rule needs at least one field to set.',
       effectRequired:
         'Each rule needs at least one field to set, or a notify / call external flow / break action.',
@@ -2258,9 +2258,18 @@ const messages = {
     documentTemplate: 'Document template',
     documentTemplateRuntime: 'Choose at runtime',
     documentTemplateHint: 'Leave empty to let users choose a template when they click the button.',
+    documentTemplateSource: 'Template source',
+    documentTemplateSourceFixed: 'Template',
+    documentTemplatePath: 'Template field path',
+    documentTemplatePathShort: 'Field path',
+    documentTemplatePathPlaceholder: 'Choose a Document template lookup',
+    documentTemplatePathPicker: 'Choose Document template field',
+    documentTemplatePathHint:
+      'Choose a lookup to Document template on this record or a related record. Nested lookups are supported.',
     skipInteractiveFill: 'Skip interactive filling',
     skipInteractiveFillHint: 'Populate from field mapping and open the rendered document directly.',
-    skipInteractiveFillRequiresTemplate: 'Select a document template to enable direct view.',
+    skipInteractiveFillRequiresTemplate:
+      'Select a document template or template field path to enable direct view.',
     documentViewMode: 'Show as',
     documentViewHtml: 'HTML preview',
     documentViewPdf: 'PDF viewer',
@@ -3037,6 +3046,7 @@ const messages = {
       'Template content was saved, but the name could not be changed (field may be auto-numbered or read-only).',
     templateNotFound: 'Document template not found.',
     templateAccessDenied: 'You do not have access to this document template.',
+    templatePathEmpty: 'No document template is set on the related record.',
     loadTemplateError: 'Failed to load document template.',
     saveTemplateError: 'Failed to save document template.',
     exportTemplateError: 'Failed to export template.',

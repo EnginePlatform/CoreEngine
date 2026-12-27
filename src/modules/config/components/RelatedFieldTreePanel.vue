@@ -48,6 +48,8 @@ const props = withDefaults(
     filterableOnly?: boolean
     /** Extra per-field gate applied at every tree level. */
     includeField?: RelatedFieldTreeSessionOptions['includeField']
+    /** Keep lookup hops that can reach this related collection. */
+    reachableRelatedCollection?: string
     draggable?: boolean
     /** Compact controls used by filter and barcode pickers. */
     compact?: boolean
@@ -66,6 +68,7 @@ const props = withDefaults(
     emptyMessage: '',
     filterableOnly: false,
     includeField: undefined,
+    reachableRelatedCollection: '',
     draggable: false,
     compact: true,
   },
@@ -148,6 +151,7 @@ watch(
       props.excludeFields.join('\0'),
       props.filterableOnly,
       props.includeField,
+      props.reachableRelatedCollection,
     ] as const,
   ([active]) => {
     if (!active) return
@@ -225,6 +229,7 @@ async function loadTree(): Promise<void> {
           ? (field, collection, relations) =>
               isFilterableSchemaField(collection, field, relations)
           : undefined),
+      reachableRelatedCollection: props.reachableRelatedCollection,
     })
     const [label, rootNodes] = await Promise.all([
       fetchCollectionLabel(props.collection).catch(() => props.collection),
@@ -314,9 +319,19 @@ async function toggleExpand(node: RelatedFieldTreeNode): Promise<void> {
   highlightedPath.value = node.key
 }
 
+function canSelectNode(node: RelatedFieldTreeNode): boolean {
+  const target = String(props.reachableRelatedCollection || '').trim()
+  if (!target) return true
+  return String(node.relatedCollection || '').trim().toLowerCase() === target.toLowerCase()
+}
+
 function selectNode(node: RelatedFieldTreeNode): void {
   highlightedPath.value = node.key
   if (!props.selectable) return
+  if (!canSelectNode(node)) {
+    if (node.expandable) void toggleExpand(node)
+    return
+  }
   emit('select', node.value)
 }
 

@@ -17,6 +17,12 @@ vi.mock('../adapters/records/relations.js', () => ({
 vi.mock('../schema/entityMeta.js', () => ({
   loadEntityMeta: (...args: unknown[]) => loadEntityMeta(...args),
 }))
+vi.mock('./docRelatedListOrder.js', () => ({
+  sortPayloadByRelatedListOrder: async (
+    _collection: string,
+    payload: Record<string, unknown>,
+  ) => payload,
+}))
 
 import {
   applyMappingDisplayLabels,

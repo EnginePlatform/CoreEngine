@@ -34,6 +34,7 @@ import {
   mapFieldTypeToComponent,
 } from '@/modules/entities/utils/fieldMapper'
 import { isFieldM2O } from '@/modules/entities/utils/relatedTransferSchema'
+import { documentActionTemplateSource } from '@/modules/documents/services/resolveDocumentActionTemplate'
 
 const SETTINGS_GROUP = 'entity'
 const SETTINGS_SUB_GROUP = 'full'
@@ -918,6 +919,11 @@ function normalizeEntityActions(actions: EntityLayoutSchema['actions']): EntityA
         action.displayType === 'document' || action.behavior === 'openDocument'
 
       if (isDocument) {
+        const templateSource = documentActionTemplateSource(action.document)
+        const templatePath =
+          typeof action.document?.templatePath === 'string'
+            ? action.document.templatePath.trim() || null
+            : null
         return {
           id: action.id || `action_${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`,
           name: action.name || action.label || 'document_action',
@@ -925,7 +931,10 @@ function normalizeEntityActions(actions: EntityLayoutSchema['actions']): EntityA
           displayType: 'document' as const,
           behavior: 'openDocument' as const,
           document: {
-            templateId: action.document?.templateId ?? null,
+            templateSource,
+            templateId:
+              templateSource === 'path' ? null : (action.document?.templateId ?? null),
+            templatePath: templateSource === 'template' ? null : templatePath,
             skipInteractiveFill: action.document?.skipInteractiveFill === true,
             viewMode: action.document?.viewMode === 'pdf' ? 'pdf' : 'html',
             autoSave: action.document?.autoSave === true,

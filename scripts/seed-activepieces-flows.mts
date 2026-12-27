@@ -9,6 +9,7 @@
  *   npm run registry:seed-activepieces-flows -- --dry-run
  *   npm run registry:seed-activepieces-flows -- --sign-up
  *   npm run registry:seed-activepieces-flows -- --only=sync_promo_prices
+ *   npm run registry:seed-activepieces-flows -- --only=generate_worklist
  *   npm run registry:seed-activepieces-flows -- --only=generate_worklist_items
  *   npm run registry:seed-activepieces-flows -- --only=snapshot_parameter_reference
  *   npm run registry:seed-activepieces-flows -- --only=fill_param_work_order
@@ -81,11 +82,18 @@ const SEED_FLOWS: SeedFlow[] = [
       'Sales Message outbox via Activepieces Catch Webhook. Seeded by registry:seed-activepieces-flows.',
   },
   {
+    connectionKey: 'generate_worklist',
+    file: 'generate-worklist.flow.json',
+    sync: true,
+    description:
+      'Work order item Create Worklist: create the worklist, stamp selected items, and seed params. Seeded by registry:seed-activepieces-flows.',
+  },
+  {
     connectionKey: 'generate_worklist_items',
     file: 'generate-worklist-items.flow.json',
     sync: false,
     description:
-      'On Worklist create: generate Worklist Items and Work order item params. Seeded by registry:seed-activepieces-flows.',
+      'On Worklist create: assign Work order items and seed Work order item params. Seeded by registry:seed-activepieces-flows.',
   },
   {
     connectionKey: 'snapshot_parameter_reference',

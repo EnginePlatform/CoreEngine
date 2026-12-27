@@ -380,9 +380,19 @@ export interface EntityActionPayloadSettings {
 
 export type EntityActionDocumentViewMode = 'html' | 'pdf'
 
+/** Fixed template picker, or a lookup path on the current/related record. */
+export type EntityActionDocumentTemplateSource = 'template' | 'path'
+
 /** Optional pre-selected doc_template. Null = user picks at runtime. */
 export interface EntityActionDocumentSettings {
+  /** Active template selector. Path mode uses templatePath; otherwise templateId. */
+  templateSource?: EntityActionDocumentTemplateSource | null
   templateId?: string | null
+  /**
+   * Dotted path on the current record that resolves to a doc_template id
+   * (e.g. `equipment_set.equipment_id.report`). Used when templateSource is path.
+   */
+  templatePath?: string | null
   /** When true, skip DocFillPage and render populated document directly. */
   skipInteractiveFill?: boolean
   /** Output format when skipInteractiveFill is enabled. */

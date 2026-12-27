@@ -20,10 +20,12 @@ import type {
   CloneRelatedFromSettings,
   RelationDefinition,
   FieldDefinition,
+  EntityActionDocumentTemplateSource,
 } from '@/interfaces'
 import type { PaletteItem } from '@/modules/entities/utils/fieldPalette'
 import PaletteSkeleton from './PaletteSkeleton.vue'
 import RelatedFieldTreePanel from './RelatedFieldTreePanel.vue'
+import RelatedFieldPickerDialog from './RelatedFieldPickerDialog.vue'
 import FilesSettingsDesigner from './FilesSettingsDesigner.vue'
 import M2ASettingsDesigner from './M2ASettingsDesigner.vue'
 import LayoutShowIfEditor from './LayoutShowIfEditor.vue'
@@ -36,6 +38,7 @@ import { normalizeSchedulerSettings } from '../services/schedulerSettings'
 import { loadEntityForms } from '../services/layoutSettings'
 import type { SavedRoleScopedLayout } from '@/interfaces'
 import { loadDocTemplateListItems } from '@/modules/documents/services/docTemplateService'
+import { documentActionTemplateSource } from '@/modules/documents/services/resolveDocumentActionTemplate'
 import {
   DEFAULT_ACTIVITY_LOG_SETTINGS,
   normalizeActivityLogSettings,
@@ -84,6 +87,7 @@ import {
 import { getCustomBlock, listCustomBlocks } from '@/core/customBlocks/registry'
 import {
   DEFAULT_DOC_ENGINE_SETTINGS,
+  DOC_TEMPLATE_COLLECTION,
   normalizeDocEngineSettings,
   type DocEngineFilterPair,
 } from '@/interfaces/documents'
@@ -1226,7 +1230,9 @@ const configActionDisplayType = computed({
         displayType: 'document',
         behavior: 'openDocument',
         document: {
+          templateSource: documentActionTemplateSource(selectedAction.value?.document),
           templateId: selectedAction.value?.document?.templateId ?? null,
+          templatePath: selectedAction.value?.document?.templatePath ?? null,
           skipInteractiveFill: selectedAction.value?.document?.skipInteractiveFill ?? false,
           viewMode: selectedAction.value?.document?.viewMode ?? 'html',
           autoSave: selectedAction.value?.document?.autoSave ?? false,
@@ -1496,15 +1502,75 @@ const configActionCloneReplaceExisting = computed({
     updateSelectedActionCloneRelated({ replaceExisting: Boolean(replaceExisting) })
   },
 })
+const templatePathPickerVisible = ref(false)
+const configActionTemplateSource = computed({
+  get: (): EntityActionDocumentTemplateSource =>
+    documentActionTemplateSource(selectedAction.value?.document),
+  set: (templateSource: EntityActionDocumentTemplateSource) => {
+    if (templateSource === 'path') {
+      updateSelectedActionDocument({
+        templateSource: 'path',
+        templateId: null,
+        ...(selectedAction.value?.document?.templatePath?.trim()
+          ? {}
+          : { skipInteractiveFill: false }),
+      })
+      return
+    }
+    templatePathPickerVisible.value = false
+    updateSelectedActionDocument({
+      templateSource: 'template',
+      templatePath: null,
+      ...(selectedAction.value?.document?.templateId?.trim()
+        ? {}
+        : { skipInteractiveFill: false }),
+    })
+  },
+})
+const documentTemplateSourceOptions = computed(() => [
+  {
+    label: t('formBuilder.documentTemplateSourceFixed', 'Template'),
+    value: 'template' as const,
+  },
+  {
+    label: t('formBuilder.documentTemplatePathShort', 'Field path'),
+    value: 'path' as const,
+  },
+])
 const configActionTemplateId = computed({
   get: () => selectedAction.value?.document?.templateId ?? null,
   set: (templateId: string | null) => {
     updateSelectedActionDocument({
+      templateSource: 'template',
       templateId: templateId || null,
+      templatePath: null,
       ...(templateId ? {} : { skipInteractiveFill: false }),
     })
   },
 })
+const configActionTemplatePath = computed({
+  get: () => selectedAction.value?.document?.templatePath ?? '',
+  set: (templatePath: string) => {
+    const nextPath = templatePath.trim()
+    updateSelectedActionDocument({
+      templateSource: 'path',
+      templatePath: nextPath || null,
+      templateId: null,
+      ...(nextPath ? {} : { skipInteractiveFill: false }),
+    })
+  },
+})
+function openTemplatePathPicker(): void {
+  templatePathPickerVisible.value = true
+}
+
+function onTemplatePathSelect(path: string): void {
+  configActionTemplatePath.value = path
+}
+
+function clearTemplatePath(): void {
+  configActionTemplatePath.value = ''
+}
 const configActionSkipInteractiveFill = computed({
   get: () => selectedAction.value?.document?.skipInteractiveFill ?? false,
   set: (skipInteractiveFill: boolean) => {
@@ -1529,9 +1595,12 @@ const configActionAttachFile = computed({
     updateSelectedActionDocument({ attachFile })
   },
 })
-const canSkipInteractiveFill = computed(
-  () => Boolean(selectedAction.value?.document?.templateId),
-)
+const canSkipInteractiveFill = computed(() => {
+  if (documentActionTemplateSource(selectedAction.value?.document) === 'path') {
+    return Boolean(selectedAction.value?.document?.templatePath?.trim())
+  }
+  return Boolean(selectedAction.value?.document?.templateId)
+})
 const configActionWebhook = computed({
   get: () => connectionKeyFromAction(),
   set: (webhook: string) => {
@@ -1876,7 +1945,9 @@ function updateSelectedActionDocument(
   if (!selectedAction.value) return
   updateSelectedAction({
     document: {
+      templateSource: documentActionTemplateSource(selectedAction.value.document),
       templateId: selectedAction.value.document?.templateId ?? null,
+      templatePath: selectedAction.value.document?.templatePath ?? null,
       skipInteractiveFill: selectedAction.value.document?.skipInteractiveFill ?? false,
       viewMode: selectedAction.value.document?.viewMode ?? 'html',
       autoSave: selectedAction.value.document?.autoSave ?? false,
@@ -3453,6 +3524,22 @@ function hintTooltip(value: string) {
 
         <template v-if="isDocumentAction">
           <div class="flex flex-col gap-[0.35rem]">
+            <label class="text-[0.85rem] font-medium">
+              {{ t('formBuilder.documentTemplateSource', 'Template source') }}
+            </label>
+            <SelectButton
+              v-model="configActionTemplateSource"
+              :options="documentTemplateSourceOptions"
+              option-label="label"
+              option-value="value"
+              :allow-empty="false"
+              fluid
+            />
+          </div>
+          <div
+            v-if="configActionTemplateSource === 'template'"
+            class="flex flex-col gap-[0.35rem]"
+          >
             <label for="action-doc-template" class="text-[0.85rem] font-medium">
               {{ t('formBuilder.documentTemplate', 'Document template') }}
             </label>
@@ -3469,10 +3556,49 @@ function hintTooltip(value: string) {
             />
           </div>
           <button
+            v-if="configActionTemplateSource === 'template'"
             type="button"
             class="property-hint"
             v-tooltip.bottom="hintTooltip(t('formBuilder.documentTemplateHint', 'Leave empty to let users choose a template when they click the button.'))"
             :aria-label="t('formBuilder.documentTemplateHint', 'Leave empty to let users choose a template when they click the button.')"
+          />
+          <div
+            v-if="configActionTemplateSource === 'path'"
+            class="flex flex-col gap-[0.35rem]"
+          >
+            <label for="action-doc-template-path" class="text-[0.85rem] font-medium">
+              {{ t('formBuilder.documentTemplatePath', 'Template field path') }}
+            </label>
+            <div class="flex items-center gap-1">
+              <InputText
+                id="action-doc-template-path"
+                :model-value="configActionTemplatePath"
+                readonly
+                :placeholder="t('formBuilder.documentTemplatePathPlaceholder', 'Choose a Document template lookup')"
+                fluid
+              />
+              <Button
+                label="..."
+                severity="secondary"
+                :aria-label="t('tableSettings.barcodeLookupChoose', 'Choose')"
+                @click="openTemplatePathPicker"
+              />
+              <Button
+                v-if="configActionTemplatePath"
+                icon="pi pi-times"
+                severity="secondary"
+                text
+                :aria-label="t('common.clear', 'Clear')"
+                @click="clearTemplatePath"
+              />
+            </div>
+          </div>
+          <button
+            v-if="configActionTemplateSource === 'path'"
+            type="button"
+            class="property-hint"
+            v-tooltip.bottom="hintTooltip(t('formBuilder.documentTemplatePathHint', 'Choose a lookup to Document template on this record or a related record. Nested lookups are supported.'))"
+            :aria-label="t('formBuilder.documentTemplatePathHint', 'Choose a lookup to Document template on this record or a related record. Nested lookups are supported.')"
           />
           <div class="properties-switch" :class="{ 'opacity-60': !canSkipInteractiveFill }">
             <span>{{ t('formBuilder.skipInteractiveFill', 'Skip interactive filling') }}</span>
@@ -3485,8 +3611,8 @@ function hintTooltip(value: string) {
             v-if="!canSkipInteractiveFill"
             type="button"
             class="property-hint"
-            v-tooltip.bottom="hintTooltip(t('formBuilder.skipInteractiveFillRequiresTemplate', 'Select a document template to enable direct view.'))"
-            :aria-label="t('formBuilder.skipInteractiveFillRequiresTemplate', 'Select a document template to enable direct view.')"
+            v-tooltip.bottom="hintTooltip(t('formBuilder.skipInteractiveFillRequiresTemplate', 'Select a document template or template field path to enable direct view.'))"
+            :aria-label="t('formBuilder.skipInteractiveFillRequiresTemplate', 'Select a document template or template field path to enable direct view.')"
           />
           <button
             v-else
@@ -4525,6 +4651,14 @@ function hintTooltip(value: string) {
       :target-collection="configActionCreateTargetCollection"
       :mappings="actionCreateRecordMappings"
       @save="saveActionCreateRecordMappings"
+    />
+    <RelatedFieldPickerDialog
+      v-model:visible="templatePathPickerVisible"
+      :collection="collectionName"
+      :model-value="configActionTemplatePath"
+      :reachable-related-collection="DOC_TEMPLATE_COLLECTION"
+      :header="t('formBuilder.documentTemplatePathPicker', 'Choose Document template field')"
+      @select="onTemplatePathSelect"
     />
   </div>
 </template>

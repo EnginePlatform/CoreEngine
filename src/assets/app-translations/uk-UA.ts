@@ -1379,7 +1379,7 @@ const messages = {
       setValuePlaceholder:
         'Значення, $NOW / $NULL або {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsHint:
-        'Для Lookup і picklist з’являється вибір значення. Пов’язані шляхи на кшталт item.test_status_id записують пов’язаний запис. Формули на кшталт {{worklist_item.worklist_id}}, $NOW / $NULL, шляхи значень (item.options), FIND / FIND_BETWEEN та JSON_GET показуються як текст. Приклад: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
+        'Для Lookup і picklist з’являється вибір значення. Пов’язані шляхи на кшталт item.test_status_id записують пов’язаний запис. Формули на кшталт {{item.worklist}}, $NOW / $NULL, шляхи значень (item.options), FIND / FIND_BETWEEN та JSON_GET показуються як текст. Приклад: {{ JSON_GET(FIND_BETWEEN(item.options, result, "from", "to"), "value") }}',
       setFieldsRequired: 'Кожне правило має мати хоча б одне поле для встановлення.',
       effectRequired:
         'Кожне правило має мати хоча б одне поле для встановлення або дію notify / викликати зовнішній потік / break.',
@@ -2167,9 +2167,18 @@ const messages = {
     documentTemplate: 'Шаблон документа',
     documentTemplateRuntime: 'Вибрати під час роботи',
     documentTemplateHint: 'Залиште порожнім, щоб користувач обрав шаблон при натисканні кнопки.',
+    documentTemplateSource: 'Джерело шаблону',
+    documentTemplateSourceFixed: 'Шаблон',
+    documentTemplatePath: 'Шлях до поля шаблону',
+    documentTemplatePathShort: 'Шлях до поля',
+    documentTemplatePathPlaceholder: 'Оберіть lookup на шаблон документа',
+    documentTemplatePathPicker: 'Оберіть поле шаблону документа',
+    documentTemplatePathHint:
+      'Оберіть lookup на шаблон документа в цьому записі або пов’язаному записі. Підтримуються вкладені lookup.',
     skipInteractiveFill: 'Пропустити інтерактивне заповнення',
     skipInteractiveFillHint: 'Заповнити з мапінгу полів і одразу показати готовий документ.',
-    skipInteractiveFillRequiresTemplate: 'Оберіть шаблон документа, щоб увімкнути прямий перегляд.',
+    skipInteractiveFillRequiresTemplate:
+      'Оберіть шаблон документа або шлях до поля шаблону, щоб увімкнути прямий перегляд.',
     documentViewMode: 'Показати як',
     documentViewHtml: 'HTML-перегляд',
     documentViewPdf: 'PDF-перегляд',
@@ -2947,6 +2956,7 @@ const messages = {
       'Вміст шаблону збережено, але назву змінити не вдалося (поле може бути автонумерацією або лише для читання).',
     templateNotFound: 'Шаблон документа не знайдено.',
     templateAccessDenied: 'У вас немає доступу до цього шаблону документа.',
+    templatePathEmpty: 'На пов’язаному записі не задано шаблон документа.',
     loadTemplateError: 'Не вдалося завантажити шаблон документа.',
     saveTemplateError: 'Не вдалося зберегти шаблон документа.',
     exportTemplateError: 'Не вдалося експортувати шаблон.',
