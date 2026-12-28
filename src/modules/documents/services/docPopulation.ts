@@ -277,6 +277,7 @@ export async function buildPopulatedDocument(
     collection,
     recordId,
     mapping as Record<string, unknown>,
+    { template: mappingTemplate },
   )
   const mapped = await applyDocFieldMapping(
     collection,

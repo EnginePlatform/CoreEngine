@@ -169,15 +169,16 @@ export function useDocFillSession(options: {
         await editorRef.value!.load(structureBody)
         const mapping = templateRecord.field_mapping
         if (mapping && typeof mapping === 'object' && Object.keys(mapping).length > 0) {
-          const record = await fetchDocMappingPayload(
-            options.collection.value,
-            options.recordId.value,
-            mapping as Record<string, unknown>,
-          )
           const mappingTemplate =
             structureBody?.kind === 'document'
               ? buildTemplateExport(structureBody as never)
               : structureBody
+          const record = await fetchDocMappingPayload(
+            options.collection.value,
+            options.recordId.value,
+            mapping as Record<string, unknown>,
+            { template: mappingTemplate as never },
+          )
           const mapped = await applyDocFieldMapping(
             options.collection.value,
             mapping as Record<string, unknown>,

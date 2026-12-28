@@ -463,7 +463,10 @@ async function saveLayout(): Promise<void> {
       throw new Error(t('documents.exportTemplateError', 'Failed to export template.'))
     }
 
-    const fieldMapping = serializeFieldMappingForSave(editorRef.value!.getFieldMapping())
+    const fieldMapping = serializeFieldMappingForSave(
+      editorRef.value!.getFieldMapping(),
+      exportedTemplate,
+    )
     if (fieldMapping) {
       exportedTemplate.fieldMapping = fieldMapping
     } else {

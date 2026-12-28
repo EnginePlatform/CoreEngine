@@ -60,6 +60,86 @@ describe('extractMappingPayloadPaths', () => {
       ]),
     )
   })
+
+  it('qualifies section _groupBy against the sourced array', () => {
+    expect(
+      extractMappingPayloadPaths({
+        kind: 'field',
+        sections: {
+          results: {
+            _source: 'work_order_item_param_work_order_id',
+            _groupBy: '$item.test_id.test_group_id',
+            Group: '$__group',
+            Parameter: {
+              _source: '$__rows',
+              items: { parameter: '$parameter', result: '$result' },
+            },
+          },
+        },
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        'work_order_item_param_work_order_id',
+        'work_order_item_param_work_order_id.item.test_id.test_group_id',
+        'work_order_item_param_work_order_id.parameter',
+        'work_order_item_param_work_order_id.result',
+      ]),
+    )
+    expect(
+      extractMappingPayloadPaths({
+        kind: 'field',
+        sections: {
+          results: {
+            _source: 'work_order_item_param_work_order_id',
+            _groupBy: '$item.test_id.test_group_id',
+            Group: '$__group',
+          },
+        },
+      }),
+    ).not.toEqual(expect.arrayContaining(['__group', '_groupBy']))
+  })
+
+  it('qualifies table sortBy against the sourced array', () => {
+    expect(
+      extractMappingPayloadPaths(
+        {
+          kind: 'field',
+          sections: {
+            results: {
+              _source: 'work_order_item_param_work_order_id',
+              _groupBy: '$item.test_id.test_group_id',
+              Results: {
+                _source: '$__rows',
+                items: { parameter: '$parameter', result: '$result' },
+              },
+            },
+          },
+        },
+        {
+          blocks: [
+            {
+              type: 'documentSection',
+              data: {
+                name: 'results',
+                segments: [{ type: 'table', id: 'result_table' }],
+              },
+            },
+          ],
+          fieldSchemas: {
+            result_table: {
+              type: 'table',
+              name: 'Results',
+              sortBy: 'parameter.sort',
+            },
+          },
+        },
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'work_order_item_param_work_order_id.parameter.sort',
+      ]),
+    )
+  })
 })
 
 describe('parseRelatedInclude', () => {
@@ -143,8 +223,8 @@ describe('loadDocGeneratePayload', () => {
       if (collection === 'test_parameter') {
         return {
           nodes: [
-            { id: 'tp-1', description: 'Ferritin' },
-            { id: 'tp-2', description: 'Glucose' },
+            { id: 'tp-1', description: 'Ferritin', sort: 20 },
+            { id: 'tp-2', description: 'Glucose', sort: 10 },
           ],
         }
       }
@@ -184,6 +264,20 @@ describe('loadDocGeneratePayload', () => {
     const items = payload.work_order_item_work_order_id as Array<Record<string, unknown>>
     const params = items[0]?.work_order_item_param_item as Array<Record<string, unknown>>
     expect(params[0]?.parameter).toBe('Ferritin')
+  })
+
+  it('keeps a lookup object when a nested table sort path is also requested', async () => {
+    const payload = await loadDocGeneratePayload('work_order', 'wo-1', access, null)
+    await applyMappingDisplayLabels('work_order', payload, [
+      'work_order_item_work_order_id.work_order_item_param_item.parameter',
+      'work_order_item_work_order_id.work_order_item_param_item.parameter.sort',
+    ])
+    const items = payload.work_order_item_work_order_id as Array<Record<string, unknown>>
+    const params = items[0]?.work_order_item_param_item as Array<Record<string, unknown>>
+    const parameter = params[0]?.parameter as Record<string, unknown>
+    expect(parameter.description).toBe('Ferritin')
+    expect(parameter.sort).toBe(20)
+    expect(parameter.__coreEngineDisplayLabel).toBe('Ferritin')
   })
 })
 

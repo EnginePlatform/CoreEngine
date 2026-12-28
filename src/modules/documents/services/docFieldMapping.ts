@@ -391,6 +391,174 @@ function isFlatSourcedColumnMap(value: unknown): boolean {
   )
 }
 
+function isSyntheticGroupMappingPath(path: string): boolean {
+  const trimmed = stripPayloadRoot(String(path ?? '').trim()).replace(/^\$/, '')
+  return trimmed === '__group' || trimmed === '__rows'
+}
+
+function qualifyGroupByPath(
+  groupBy: string,
+  sectionSource: string,
+): string {
+  const trimmed = groupBy.trim()
+  if (!trimmed || isSyntheticGroupMappingPath(trimmed)) return ''
+  if (isAbsolutePayloadPath(trimmed) && !trimmed.startsWith('$')) {
+    const source = stripPayloadRoot(sectionSource)
+    if (source && (trimmed === source || trimmed.startsWith(`${source}.`))) {
+      return trimmed
+    }
+  }
+  const relative = trimmed.startsWith('$') ? trimmed : `$${trimmed.replace(/^\$payload\.?/, '')}`
+  return toAbsoluteColumnPath(sectionSource, relative).trim()
+}
+
+function collectSectionGroupByPaths(
+  mapping: unknown,
+  template: { blocks?: unknown[] } | null | undefined,
+  paths: Set<string>,
+): void {
+  const mappingRecord =
+    mapping && typeof mapping === 'object' && !Array.isArray(mapping)
+      ? (mapping as Record<string, unknown>)
+      : null
+  const sections =
+    mappingRecord?.sections &&
+    typeof mappingRecord.sections === 'object' &&
+    !Array.isArray(mappingRecord.sections)
+      ? (mappingRecord.sections as Record<string, unknown>)
+      : null
+
+  const blocks = Array.isArray(template?.blocks) ? template.blocks : []
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue
+    const data = (block as { type?: string; data?: Record<string, unknown> }).data
+    if ((block as { type?: string }).type !== 'documentSection' || !data) continue
+    const sectionName = String(data.name ?? data.label ?? '').trim()
+    const groupBy = String(data.groupBy ?? '').trim()
+    if (!sectionName || !groupBy) continue
+    const sectionMap =
+      sections?.[sectionName] &&
+      typeof sections[sectionName] === 'object' &&
+      !Array.isArray(sections[sectionName])
+        ? (sections[sectionName] as Record<string, unknown>)
+        : null
+    const source =
+      (typeof sectionMap?._source === 'string' && sectionMap._source) ||
+      (typeof sectionMap?.source === 'string' && sectionMap.source) ||
+      ''
+    if (!source) continue
+    const absolute = qualifyGroupByPath(groupBy, source)
+    if (isAbsolutePayloadPath(absolute)) paths.add(absolute)
+  }
+
+  if (!sections) return
+  for (const section of Object.values(sections)) {
+    if (!section || typeof section !== 'object' || Array.isArray(section)) continue
+    const record = section as Record<string, unknown>
+    const source =
+      (typeof record._source === 'string' && record._source) ||
+      (typeof record.source === 'string' && record.source) ||
+      ''
+    const groupBy = typeof record._groupBy === 'string' ? record._groupBy : ''
+    if (!source || !groupBy) continue
+    const absolute = qualifyGroupByPath(groupBy, source)
+    if (isAbsolutePayloadPath(absolute)) paths.add(absolute)
+  }
+}
+
+function walkTemplateSegments(
+  segments: unknown,
+  visit: (segment: Record<string, unknown>) => void,
+): void {
+  if (!Array.isArray(segments)) return
+  for (const segment of segments) {
+    if (!segment || typeof segment !== 'object' || Array.isArray(segment)) continue
+    const record = segment as Record<string, unknown>
+    visit(record)
+    walkTemplateSegments(record.segments, visit)
+    if (Array.isArray(record.columns)) {
+      for (const column of record.columns) {
+        if (!column || typeof column !== 'object') continue
+        walkTemplateSegments((column as Record<string, unknown>).segments, visit)
+      }
+    }
+  }
+}
+
+function tableSortSource(tableSource: string, sectionSource: string): string {
+  const trimmed = tableSource.trim()
+  if (!trimmed || isSyntheticGroupMappingPath(trimmed)) return sectionSource
+  return trimmed
+}
+
+function collectTableSortByPaths(
+  mapping: unknown,
+  template: { blocks?: unknown[]; fieldSchemas?: Record<string, unknown> } | null | undefined,
+  paths: Set<string>,
+): void {
+  const mappingRecord =
+    mapping && typeof mapping === 'object' && !Array.isArray(mapping)
+      ? (mapping as Record<string, unknown>)
+      : null
+  const sections =
+    mappingRecord?.sections &&
+    typeof mappingRecord.sections === 'object' &&
+    !Array.isArray(mappingRecord.sections)
+      ? (mappingRecord.sections as Record<string, unknown>)
+      : null
+  const fieldSchemas =
+    template?.fieldSchemas && typeof template.fieldSchemas === 'object'
+      ? template.fieldSchemas
+      : {}
+  const blocks = Array.isArray(template?.blocks) ? template.blocks : []
+
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue
+    const data = (block as { type?: string; data?: Record<string, unknown> }).data
+    if ((block as { type?: string }).type !== 'documentSection' || !data) continue
+    const sectionName = String(data.name ?? data.label ?? '').trim()
+    if (!sectionName) continue
+    const sectionMap =
+      sections?.[sectionName] &&
+      typeof sections[sectionName] === 'object' &&
+      !Array.isArray(sections[sectionName])
+        ? (sections[sectionName] as Record<string, unknown>)
+        : null
+    const sectionSource =
+      (typeof sectionMap?._source === 'string' && sectionMap._source) ||
+      (typeof sectionMap?.source === 'string' && sectionMap.source) ||
+      ''
+
+    walkTemplateSegments(data.segments, (segment) => {
+      if (segment.type !== 'table' || typeof segment.id !== 'string') return
+      const schema = fieldSchemas[segment.id]
+      if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return
+      const sortBy = String((schema as Record<string, unknown>).sortBy ?? '').trim()
+      if (!sortBy) return
+      const fieldName = String(
+        (schema as Record<string, unknown>).name ??
+          (schema as Record<string, unknown>).label ??
+          '',
+      ).trim()
+      const tableMap =
+        fieldName &&
+        sectionMap?.[fieldName] &&
+        typeof sectionMap[fieldName] === 'object' &&
+        !Array.isArray(sectionMap[fieldName])
+          ? (sectionMap[fieldName] as Record<string, unknown>)
+          : null
+      const tableSource =
+        (typeof tableMap?._source === 'string' && tableMap._source) ||
+        (typeof tableMap?.source === 'string' && tableMap.source) ||
+        ''
+      const source = tableSortSource(tableSource, sectionSource)
+      if (!source) return
+      const absolute = qualifyGroupByPath(sortBy, source)
+      if (isAbsolutePayloadPath(absolute)) paths.add(absolute)
+    })
+  }
+}
+
 function collectPayloadPathStrings(
   value: unknown,
   paths: Set<string>,
@@ -398,6 +566,13 @@ function collectPayloadPathStrings(
 ): void {
   if (typeof value === 'string') {
     const trimmed = value.trim()
+    if (isSyntheticGroupMappingPath(trimmed)) return
+    if (trimmed.includes('||')) {
+      for (const alternative of trimmed.split('||')) {
+        collectPayloadPathStrings(alternative.trim(), paths, parentPayloadSource)
+      }
+      return
+    }
     if (isAbsolutePayloadPath(trimmed)) {
       paths.add(trimmed)
       return
@@ -424,8 +599,13 @@ function collectPayloadPathStrings(
     if (isDocTableMapping(value)) {
       const source = getTableMappingSourcePath(value)
       const items = (value as { items: Record<string, unknown> }).items
-      const absoluteSource = absolutizeMappingSource(source, parentPayloadSource)
-      if (isAbsolutePayloadPath(absoluteSource)) paths.add(absoluteSource)
+      const groupedRowsSource = isSyntheticGroupMappingPath(source)
+      const absoluteSource = groupedRowsSource
+        ? String(parentPayloadSource ?? '').trim()
+        : absolutizeMappingSource(source, parentPayloadSource)
+      if (!groupedRowsSource && isAbsolutePayloadPath(absoluteSource)) {
+        paths.add(absoluteSource)
+      }
 
       const joinSource = isAbsolutePayloadPath(absoluteSource)
         ? absoluteSource
@@ -455,6 +635,11 @@ function collectPayloadPathStrings(
         : parentPayloadSource
       for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
         if (key === '_source' || key === 'source') continue
+        if (key === '_groupBy' && typeof nested === 'string') {
+          const absolute = qualifyGroupByPath(nested, absoluteSource)
+          if (isAbsolutePayloadPath(absolute)) paths.add(absolute)
+          continue
+        }
         collectPayloadPathStrings(nested, paths, childParent)
       }
       return
@@ -865,6 +1050,16 @@ function pathHasNestedDependent(path: string, allPaths: string[]): boolean {
   return allPaths.some((candidate) => candidate.startsWith(prefix))
 }
 
+function formatRelatedDateFields(related: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(related)) {
+    if (!(value instanceof Date) || Number.isNaN(value.getTime())) continue
+    const year = value.getFullYear()
+    const month = String(value.getMonth() + 1).padStart(2, '0')
+    const day = String(value.getDate()).padStart(2, '0')
+    related[key] = `${year}-${month}-${day}`
+  }
+}
+
 /**
  * Walk `item_group_tree` nodes depth-first so nested `item_prices` get M2O labels.
  */
@@ -925,7 +1120,9 @@ async function transformTerminalM2OAtPath(
 
     if (mode === 'attachLabel') {
       if (current && typeof current === 'object' && !Array.isArray(current)) {
-        ;(current as Record<string, unknown>)[COREENGINE_M2O_DISPLAY_LABEL] = label
+        const related = current as Record<string, unknown>
+        related[COREENGINE_M2O_DISPLAY_LABEL] = label
+        formatRelatedDateFields(related)
       } else if (current != null && current !== '') {
         // Scalar FK — keep id access via nested paths unavailable; still expose label.
         payload[field] = { id: current, [COREENGINE_M2O_DISPLAY_LABEL]: label }
@@ -985,7 +1182,7 @@ async function transformTerminalM2OAtPath(
 }
 
 /**
- * Rewrite whole-M2O column paths (`$item`) to `$item.__coreEngineDisplayLabel` when
+ * Rewrite whole-M2O paths (`patient`, `$item`) to the stamped display label when
  * nested paths under that M2O are also mapped (object kept; label on the related row).
  */
 function rewriteWholeM2OColumnPathsForNesting(
@@ -1007,6 +1204,11 @@ function rewriteWholeM2OColumnPathsForNesting(
     // `$item` → `$item.__coreEngineDisplayLabel` (DocEngine reads related.item label).
     if (path === '$item' || path === 'item') {
       return `$item.${COREENGINE_M2O_DISPLAY_LABEL}${suffix}`
+    }
+    // Root mappings stay bare (`patient.…`). A leading `$` is relative and
+    // DocEngine resolves it as undefined outside a section row.
+    if (!source && !path.startsWith('$')) {
+      return `${path}.${COREENGINE_M2O_DISPLAY_LABEL}${suffix}`
     }
     const base = path.startsWith('$') ? path : `$${path}`
     return `${base}.${COREENGINE_M2O_DISPLAY_LABEL}${suffix}`
@@ -1040,7 +1242,9 @@ function rewriteWholeM2OColumnPathsForNesting(
   }
 
   const visit = (value: unknown): unknown => {
-    if (typeof value === 'string') return value
+    // Top-level M2O paths (`patient`) stay objects when nested fields are also
+    // mapped (`patient.gender`). Point the whole-object binding at the stamped label.
+    if (typeof value === 'string') return rewriteColumnString(value, '')
     if (Array.isArray(value)) return value.map((entry) => visit(entry))
     if (!value || typeof value !== 'object') return value
 
@@ -1546,9 +1750,16 @@ export async function fetchDocMappingPayload(
   collection: string,
   id: string,
   mapping: Record<string, unknown>,
-  options?: { payloadPaths?: string[] },
+  options?: { payloadPaths?: string[]; template?: DocTemplateShape | null },
 ): Promise<Record<string, unknown>> {
-  const payloadPaths = options?.payloadPaths ?? extractPayloadPaths(mapping)
+  const payloadPaths =
+    options?.payloadPaths ??
+    (() => {
+      const paths = new Set(extractPayloadPaths(mapping))
+      collectSectionGroupByPaths(mapping, options?.template, paths)
+      collectTableSortByPaths(mapping, options?.template, paths)
+      return [...paths]
+    })()
   const crmPaths = stripItemGroupPriceTreePayloadPaths(payloadPaths)
 
   let treeScopeField = ''
@@ -1859,9 +2070,13 @@ export async function applyDocListFieldMapping(
 
 export function serializeFieldMappingForSave(
   spec: FieldMappingSpec | null,
+  template?: DocTemplateShape | null,
 ): Record<string, unknown> | null {
   if (!spec?.rules?.length) return null
-  return buildMappingResultFromRules(spec.rules) as unknown as Record<string, unknown>
+  return buildMappingResultFromRules(
+    spec.rules,
+    template ?? {},
+  ) as unknown as Record<string, unknown>
 }
 
 function templateShapeFromBody(body: Record<string, unknown>): DocTemplateShape {
@@ -2982,7 +3197,10 @@ export async function applyDocFieldMapping(
       rewriteItemGroupTreeNestedSources(normalizeMappingFormatSuffixes(mapping)),
     ),
   )
-  const payloadPaths = extractPayloadPaths(normalizedMapping)
+  const payloadPathSet = new Set(extractPayloadPaths(normalizedMapping))
+  collectSectionGroupByPaths(normalizedMapping, template, payloadPathSet)
+  collectTableSortByPaths(normalizedMapping, template, payloadPathSet)
+  const payloadPaths = [...payloadPathSet]
   const labeled = await applyM2ODisplayTemplates(collection, payload, payloadPaths)
   await enrichItemGroupPriceRowsForDocuments(labeled.payload, { collection })
   const nestingAwareMapping = rewriteWholeM2OColumnPathsForNesting(
