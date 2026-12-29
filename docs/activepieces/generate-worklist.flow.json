@@ -1,6 +1,6 @@
 {
   "name": "CoreEngine — generate worklist",
-  "description": "Work order item list action Create Worklist: create a worklist for selected Delivered or Specimen is drawn items, stamp Worklist on those items, then seed Work order item param rows. Setup → External Flows key generate_worklist (target=activepieces).",
+  "description": "Work order item list action Create Worklist: create a worklist for selected items whose Test Status type is Ready for processing at the selected Location, stamp Worklist on those items, then upsert Work order item param rows by Item + Parameter. Setup → External Flows key generate_worklist (target=activepieces).",
   "flows": [
     {
       "displayName": "CoreEngine — generate worklist",
@@ -21,7 +21,7 @@
             },
             "sampleData": {},
             "sourceCode": {
-              "code": "export const code = async (inputs) => {\n  const root = inputs.payload || {}\n  const body = root.body && typeof root.body === 'object' ? root.body : root\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (Array.isArray(value)) return fkId(value[0])\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const parameters = body.parameters && typeof body.parameters === 'object' ? body.parameters : {}\n  const filters = Array.isArray(body.filters) ? body.filters : []\n  const filterValue = (field) => {\n    const hit = filters.find((row) => row && String(row.field || '') === field)\n    return hit ? hit.value : null\n  }\n  const collection = String(body.collection || '').trim()\n  const recordIds = Array.isArray(body.recordIds)\n    ? body.recordIds.map((id) => String(id || '').trim()).filter(Boolean)\n    : []\n  const equipmentSetId = fkId(body.equipment_set || parameters.equipment_set || filterValue('equipment_set'))\n  const testId = fkId(body.test || parameters.test || filterValue('test') || body.test_id || parameters.test_id)\n  const ids = recordIds.length ? recordIds : ['00000000-0000-0000-0000-000000000000']\n  let message = ''\n  if (collection !== 'work_order_item' || recordIds.length === 0) message = 'Select Work order items first.'\n  else if (!equipmentSetId) message = 'Select Equipment first.'\n  return {\n    collection,\n    recordIds,\n    equipmentSetId,\n    testId,\n    shouldRun: !message,\n    branch: message ? 'fail' : 'ready',\n    message,\n    itemFilter: encodeURIComponent(JSON.stringify({ id: { _in: ids } })),\n    paramFilter: encodeURIComponent(JSON.stringify({ item: { _in: ids } })),\n  }\n}",
+              "code": "export const code = async (inputs) => {\n  const root = inputs.payload || {}\n  const body = root.body && typeof root.body === 'object' ? root.body : root\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (Array.isArray(value)) return fkId(value[0])\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const parameters = body.parameters && typeof body.parameters === 'object' ? body.parameters : {}\n  const filters = Array.isArray(body.filters) ? body.filters : []\n  const filterValue = (field) => {\n    const hit = filters.find((row) => row && String(row.field || '') === field)\n    return hit ? hit.value : null\n  }\n  const collection = String(body.collection || '').trim()\n  const recordIds = Array.isArray(body.recordIds)\n    ? body.recordIds.map((id) => String(id || '').trim()).filter(Boolean)\n    : []\n  const equipmentSetId = fkId(body.equipment_set || parameters.equipment_set || filterValue('equipment_set'))\n  const testId = fkId(body.test || parameters.test || filterValue('test') || body.test_id || parameters.test_id)\n  const locationId = fkId(body.location_id || parameters.location_id || filterValue('location_id'))\n  const ids = recordIds.length ? recordIds : ['00000000-0000-0000-0000-000000000000']\n  let message = ''\n  if (collection !== 'work_order_item' || recordIds.length === 0) message = 'Select Work order items first.'\n  else if (!equipmentSetId) message = 'Select Equipment first.'\n  return {\n    collection,\n    recordIds,\n    equipmentSetId,\n    testId,\n    locationId,\n    shouldRun: !message,\n    branch: message ? 'fail' : 'ready',\n    message,\n    itemFilter: encodeURIComponent(JSON.stringify({ id: { _in: ids } })),\n    paramFilter: encodeURIComponent(JSON.stringify({ item: { _in: ids } })),\n  }\n}\n",
               "packageJson": "{}"
             },
             "propertySettings": {
@@ -45,142 +45,67 @@
             "valid": true,
             "children": [
               {
-                "name": "bff_login",
-                "skip": false,
+                "name": "bff_session",
                 "type": "PIECE",
                 "valid": true,
+                "displayName": "BFF session",
+                "skip": false,
                 "settings": {
-                  "input": {
-                    "url": "{{variables['BFF_URL']}}/auth/login",
-                    "body": {
-                      "data": {
-                        "email": "{{variables['CRM_N8N_EMAIL']}}",
-                        "password": "{{variables['CRM_N8N_PASSWORD']}}"
-                      }
-                    },
-                    "method": "POST",
-                    "headers": {
-                      "Content-Type": "application/json"
-                    },
-                    "timeout": 30,
-                    "authType": "NONE",
-                    "failsafe": false,
-                    "body_type": "json",
-                    "queryParams": {}
-                  },
-                  "pieceName": "@activepieces/piece-http",
+                  "pieceName": "@activepieces/piece-subflows",
+                  "pieceVersion": "~0.7.2",
                   "pieceType": "OFFICIAL",
-                  "actionName": "send_request",
-                  "sampleData": {},
                   "packageType": "REGISTRY",
-                  "pieceVersion": "0.13.8",
-                  "propertySettings": {
-                    "url": {
-                      "type": "MANUAL"
+                  "actionName": "callFlow",
+                  "input": {
+                    "flowId": "ce-bff_session",
+                    "mode": "advanced",
+                    "flowProps": {
+                      "payload": {}
                     },
-                    "body": {
-                      "type": "MANUAL"
-                    },
-                    "method": {
-                      "type": "MANUAL"
-                    },
-                    "headers": {
-                      "type": "MANUAL"
-                    },
-                    "timeout": {
-                      "type": "MANUAL"
-                    },
-                    "authType": {
-                      "type": "MANUAL"
-                    },
-                    "failsafe": {
-                      "type": "MANUAL"
-                    },
-                    "body_type": {
-                      "type": "MANUAL"
-                    },
-                    "queryParams": {
-                      "type": "MANUAL"
-                    }
+                    "waitForResponse": true
                   },
+                  "propertySettings": {},
+                  "sampleData": {},
                   "errorHandlingOptions": {
-                    "retryOnFailure": {
+                    "continueOnFailure": {
                       "value": false
                     },
-                    "continueOnFailure": {
+                    "retryOnFailure": {
                       "value": false
                     }
                   }
                 },
                 "nextAction": {
-                  "name": "list_work_order_item",
-                  "skip": false,
-                  "type": "PIECE",
+                  "name": "bff_login",
+                  "type": "CODE",
                   "valid": true,
+                  "displayName": "BFF access token",
+                  "skip": false,
                   "settings": {
                     "input": {
-                      "url": "{{variables['BFF_URL']}}/api/v1/work_order_item?limit=500&fields=id%2Cname%2Ctest_id%2Cwork_order_id%2Clocation_id%2Ctest_status_id%2Coption%2Cworklist&filter={{ prepare_context.itemFilter }}",
-                      "method": "GET",
-                      "headers": {
-                        "Accept": "application/json",
-                        "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                        "X-CRM-Automation": "activepieces"
-                      },
-                      "timeout": 60,
-                      "authType": "NONE",
-                      "failsafe": false,
-                      "body_type": "none",
-                      "queryParams": {}
+                      "session": "{{ bff_session }}"
                     },
-                    "pieceName": "@activepieces/piece-http",
-                    "pieceType": "OFFICIAL",
-                    "actionName": "send_request",
-                    "sampleData": {},
-                    "packageType": "REGISTRY",
-                    "pieceVersion": "0.13.8",
-                    "propertySettings": {
-                      "url": {
-                        "type": "MANUAL"
-                      },
-                      "method": {
-                        "type": "MANUAL"
-                      },
-                      "headers": {
-                        "type": "MANUAL"
-                      },
-                      "timeout": {
-                        "type": "MANUAL"
-                      },
-                      "authType": {
-                        "type": "MANUAL"
-                      },
-                      "failsafe": {
-                        "type": "MANUAL"
-                      },
-                      "body_type": {
-                        "type": "MANUAL"
-                      },
-                      "queryParams": {
-                        "type": "MANUAL"
-                      }
+                    "sourceCode": {
+                      "packageJson": "{}",
+                      "code": "export const code = async (inputs) => {\n  const session = inputs.session && typeof inputs.session === 'object' ? inputs.session : {}\n  const data = session.data && typeof session.data === 'object' ? session.data : session\n  const body = data.body && typeof data.body === 'object' ? data.body : data\n  const token = typeof body.access_token === 'string' ? body.access_token.trim() : ''\n  if (!token) throw new Error('Shared BFF session did not return access_token')\n  return { body: { access_token: token } }\n}\n"
                     },
                     "errorHandlingOptions": {
-                      "retryOnFailure": {
+                      "continueOnFailure": {
                         "value": false
                       },
-                      "continueOnFailure": {
+                      "retryOnFailure": {
                         "value": false
                       }
                     }
                   },
                   "nextAction": {
-                    "name": "list_test_status",
+                    "name": "list_work_order_item",
                     "skip": false,
                     "type": "PIECE",
                     "valid": true,
                     "settings": {
                       "input": {
-                        "url": "{{variables['BFF_URL']}}/api/v1/test_status?limit=500&fields=id%2Ccode%2Cname",
+                        "url": "{{variables['BFF_URL']}}/api/v1/work_order_item?limit=500&fields=id%2Cname%2Ctest_id%2Cwork_order_id%2Clocation_id%2Ctest_status_id%2Coption%2Cworklist&filter={{ prepare_context.itemFilter }}",
                         "method": "GET",
                         "headers": {
                           "Accept": "application/json",
@@ -235,13 +160,13 @@
                       }
                     },
                     "nextAction": {
-                      "name": "list_equipment_test",
+                      "name": "list_test_status",
                       "skip": false,
                       "type": "PIECE",
                       "valid": true,
                       "settings": {
                         "input": {
-                          "url": "{{variables['BFF_URL']}}/api/v1/equipment_test?limit=500&fields=id%2Cequipment_set%2Ctest",
+                          "url": "{{variables['BFF_URL']}}/api/v1/test_status?limit=500&fields=id%2Ccode%2Cname%2Cstatus_type",
                           "method": "GET",
                           "headers": {
                             "Accept": "application/json",
@@ -296,13 +221,13 @@
                         }
                       },
                       "nextAction": {
-                        "name": "list_equipment_set",
+                        "name": "list_equipment_test",
                         "skip": false,
                         "type": "PIECE",
                         "valid": true,
                         "settings": {
                           "input": {
-                            "url": "{{variables['BFF_URL']}}/api/v1/equipment_set?limit=500&fields=id%2Ccode%2Clocation_id",
+                            "url": "{{variables['BFF_URL']}}/api/v1/equipment_test?limit=500&fields=id%2Cequipment_set%2Ctest",
                             "method": "GET",
                             "headers": {
                               "Accept": "application/json",
@@ -357,37 +282,54 @@
                           }
                         },
                         "nextAction": {
-                          "name": "plan_items",
+                          "name": "list_equipment_set",
                           "skip": false,
-                          "type": "CODE",
+                          "type": "PIECE",
                           "valid": true,
                           "settings": {
                             "input": {
-                              "context": "{{ prepare_context }}",
-                              "testStatuses": "{{ list_test_status }}",
-                              "equipmentSets": "{{ list_equipment_set }}",
-                              "equipmentTests": "{{ list_equipment_test }}",
-                              "workOrderItems": "{{ list_work_order_item }}"
+                              "url": "{{variables['BFF_URL']}}/api/v1/equipment_set?limit=500&fields=id%2Ccode%2Clocation_id",
+                              "method": "GET",
+                              "headers": {
+                                "Accept": "application/json",
+                                "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                "X-CRM-Automation": "activepieces"
+                              },
+                              "timeout": 60,
+                              "authType": "NONE",
+                              "failsafe": false,
+                              "body_type": "none",
+                              "queryParams": {}
                             },
+                            "pieceName": "@activepieces/piece-http",
+                            "pieceType": "OFFICIAL",
+                            "actionName": "send_request",
                             "sampleData": {},
-                            "sourceCode": {
-                              "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const statusCode = (row) => String(row.code || row.name || '').trim().toLowerCase()\n  const fail = (message) => ({\n    branch: 'fail',\n    message,\n    equipmentSetId: null,\n    locationId: null,\n    testId: null,\n    processingStatusId: null,\n    itemCreates: [],\n    statusPatches: [],\n  })\n  let deliveredId = null\n  let drawnId = null\n  let processingId = null\n  for (const row of asArray(inputs.testStatuses)) {\n    const id = fkId(row.id)\n    const code = statusCode(row)\n    if (!id) continue\n    if (code === 'delivered') deliveredId = id\n    if (code === 'specimen is drawn') drawnId = id\n    if (code === 'processing') processingId = id\n  }\n  if (!deliveredId && !drawnId) return fail('Test Status Delivered or Specimen is drawn was not found.')\n  const eligibleStatus = new Set([deliveredId, drawnId].filter(Boolean))\n  const eligible = []\n  const seen = new Set()\n  let assignedCount = 0\n  for (const row of asArray(inputs.workOrderItems)) {\n    const id = fkId(row.id)\n    if (!id || seen.has(id)) continue\n    if (!eligibleStatus.has(fkId(row.test_status_id))) continue\n    seen.add(id)\n    if (fkId(row.worklist)) {\n      assignedCount += 1\n      continue\n    }\n    eligible.push(row)\n  }\n  const context = inputs.context && typeof inputs.context === 'object' ? inputs.context : {}\n  const equipmentSetId = fkId(context.equipmentSetId)\n  const selectedTestId = fkId(context.testId)\n  if (!equipmentSetId) return fail('Select Equipment first.')\n  const selectedEligible = selectedTestId\n    ? eligible.filter((row) => fkId(row.test_id) === selectedTestId)\n    : eligible\n  if (!selectedEligible.length) {\n    return fail(assignedCount\n      ? 'Selected items are already on a worklist.'\n      : 'No Delivered or Specimen is drawn items for this Equipment.')\n  }\n  const setsByTest = new Map()\n  for (const row of asArray(inputs.equipmentTests)) {\n    const testId = fkId(row.test)\n    const setId = fkId(row.equipment_set)\n    if (!testId || !setId) continue\n    const sets = setsByTest.get(testId) || new Set()\n    sets.add(setId)\n    setsByTest.set(testId, sets)\n  }\n  const mapped = selectedEligible.filter((row) => {\n    const testId = fkId(row.test_id)\n    const sets = testId ? setsByTest.get(testId) : null\n    return Boolean(sets && sets.has(equipmentSetId))\n  })\n  if (!mapped.length) return fail('No Delivered or Specimen is drawn items for this Equipment.')\n  const remaining = mapped\n  const setRow = asArray(inputs.equipmentSets).find((row) => fkId(row.id) === equipmentSetId)\n  let locationId = fkId(setRow && setRow.location_id)\n  if (!locationId) {\n    const locIds = [...new Set(remaining.map((row) => fkId(row.location_id)).filter(Boolean))]\n    locationId = locIds.length === 1 ? locIds[0] : null\n  }\n  const testIds = [...new Set(remaining.map((row) => fkId(row.test_id)).filter(Boolean))]\n  return {\n    branch: 'ready',\n    message: '',\n    equipmentSetId,\n    locationId,\n    testId: testIds.length === 1 ? testIds[0] : null,\n    processingStatusId: processingId,\n    itemCreates: remaining.map((row) => ({ id: fkId(row.id), location_id: locationId })),\n    statusPatches: processingId\n      ? remaining.map((row) => ({ id: fkId(row.id), test_status_id: processingId }))\n      : [],\n  }\n}",
-                              "packageJson": "{}"
-                            },
+                            "packageType": "REGISTRY",
+                            "pieceVersion": "0.13.8",
                             "propertySettings": {
-                              "context": {
+                              "url": {
                                 "type": "MANUAL"
                               },
-                              "testStatuses": {
+                              "method": {
                                 "type": "MANUAL"
                               },
-                              "equipmentSets": {
+                              "headers": {
                                 "type": "MANUAL"
                               },
-                              "equipmentTests": {
+                              "timeout": {
                                 "type": "MANUAL"
                               },
-                              "workOrderItems": {
+                              "authType": {
+                                "type": "MANUAL"
+                              },
+                              "failsafe": {
+                                "type": "MANUAL"
+                              },
+                              "body_type": {
+                                "type": "MANUAL"
+                              },
+                              "queryParams": {
                                 "type": "MANUAL"
                               }
                             },
@@ -401,100 +343,112 @@
                             }
                           },
                           "nextAction": {
-                            "name": "route_plan",
+                            "name": "plan_items",
                             "skip": false,
-                            "type": "ROUTER",
+                            "type": "CODE",
                             "valid": true,
-                            "children": [
-                              {
-                                "name": "post_worklist",
-                                "skip": false,
-                                "type": "PIECE",
-                                "valid": true,
-                                "settings": {
-                                  "input": {
-                                    "url": "{{variables['BFF_URL']}}/api/v1/worklist",
-                                    "body": {
-                                      "data": {
-                                        "location_id": "{{ plan_items.locationId }}"
-                                      }
-                                    },
-                                    "method": "POST",
-                                    "headers": {
-                                      "Content-Type": "application/json",
-                                      "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                      "X-CRM-Automation": "activepieces"
-                                    },
-                                    "timeout": 30,
-                                    "authType": "NONE",
-                                    "failsafe": false,
-                                    "body_type": "json",
-                                    "queryParams": {}
-                                  },
-                                  "pieceName": "@activepieces/piece-http",
-                                  "pieceType": "OFFICIAL",
-                                  "actionName": "send_request",
-                                  "sampleData": {},
-                                  "packageType": "REGISTRY",
-                                  "pieceVersion": "0.13.8",
-                                  "propertySettings": {
-                                    "url": {
-                                      "type": "MANUAL"
-                                    },
-                                    "body": {
-                                      "type": "MANUAL"
-                                    },
-                                    "method": {
-                                      "type": "MANUAL"
-                                    },
-                                    "headers": {
-                                      "type": "MANUAL"
-                                    },
-                                    "timeout": {
-                                      "type": "MANUAL"
-                                    },
-                                    "authType": {
-                                      "type": "MANUAL"
-                                    },
-                                    "failsafe": {
-                                      "type": "MANUAL"
-                                    },
-                                    "body_type": {
-                                      "type": "MANUAL"
-                                    },
-                                    "queryParams": {
-                                      "type": "MANUAL"
-                                    }
-                                  },
-                                  "errorHandlingOptions": {
-                                    "retryOnFailure": {
-                                      "value": false
-                                    },
-                                    "continueOnFailure": {
-                                      "value": false
-                                    }
-                                  }
+                            "settings": {
+                              "input": {
+                                "context": "{{ prepare_context }}",
+                                "testStatuses": "{{ list_test_status }}",
+                                "equipmentSets": "{{ list_equipment_set }}",
+                                "equipmentTests": "{{ list_equipment_test }}",
+                                "workOrderItems": "{{ list_work_order_item }}"
+                              },
+                              "sampleData": {},
+                              "sourceCode": {
+                                "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const statusCode = (row) => String(row.code || row.name || '').trim().toLowerCase()\n  const statusType = (row) => {\n    const raw = row && row.status_type\n    if (raw && typeof raw === 'object') {\n      return String(raw.value || raw.text || raw.id || '').trim().toLowerCase()\n    }\n    return String(raw || '').trim().toLowerCase()\n  }\n  const isReadyStatus = (row) => {\n    const type = statusType(row)\n    return type === 'ready' || type === 'ready for processing'\n  }\n  const fail = (message) => ({\n    branch: 'fail',\n    message,\n    equipmentSetId: null,\n    locationId: null,\n    testId: null,\n    processingStatusId: null,\n    itemCreates: [],\n    statusPatches: [],\n  })\n  const readyStatusIds = new Set()\n  let processingId = null\n  for (const row of asArray(inputs.testStatuses)) {\n    const id = fkId(row.id)\n    if (!id) continue\n    if (isReadyStatus(row)) readyStatusIds.add(id)\n    if (statusCode(row) === 'processing') processingId = id\n  }\n  if (!readyStatusIds.size) return fail('No Test Status with Status Type Ready for processing was found.')\n  const eligible = []\n  const seen = new Set()\n  let assignedCount = 0\n  for (const row of asArray(inputs.workOrderItems)) {\n    const id = fkId(row.id)\n    if (!id || seen.has(id)) continue\n    if (!readyStatusIds.has(fkId(row.test_status_id))) continue\n    seen.add(id)\n    if (fkId(row.worklist)) {\n      assignedCount += 1\n      continue\n    }\n    eligible.push(row)\n  }\n  const context = inputs.context && typeof inputs.context === 'object' ? inputs.context : {}\n  const equipmentSetId = fkId(context.equipmentSetId)\n  const selectedTestId = fkId(context.testId)\n  if (!equipmentSetId) return fail('Select Equipment first.')\n  const selectedEligible = selectedTestId\n    ? eligible.filter((row) => fkId(row.test_id) === selectedTestId)\n    : eligible\n  if (!selectedEligible.length) {\n    return fail(assignedCount\n      ? 'Selected items are already on a worklist.'\n      : 'No Ready for processing items for this Equipment.')\n  }\n  const setsByTest = new Map()\n  for (const row of asArray(inputs.equipmentTests)) {\n    const testId = fkId(row.test)\n    const setId = fkId(row.equipment_set)\n    if (!testId || !setId) continue\n    const sets = setsByTest.get(testId) || new Set()\n    sets.add(setId)\n    setsByTest.set(testId, sets)\n  }\n  const mapped = selectedEligible.filter((row) => {\n    const testId = fkId(row.test_id)\n    const sets = testId ? setsByTest.get(testId) : null\n    return Boolean(sets && sets.has(equipmentSetId))\n  })\n  if (!mapped.length) return fail('No Ready for processing items for this Equipment.')\n  const setRow = asArray(inputs.equipmentSets).find((row) => fkId(row.id) === equipmentSetId)\n  const locationId = fkId(context.locationId) || fkId(setRow && setRow.location_id)\n  if (!locationId) return fail('Select Location first.')\n  const remaining = mapped.filter((row) => fkId(row.location_id) === locationId)\n  if (!remaining.length) {\n    return fail('No Ready for processing items at the selected Location for this Equipment.')\n  }\n  const testIds = [...new Set(remaining.map((row) => fkId(row.test_id)).filter(Boolean))]\n  return {\n    branch: 'ready',\n    message: '',\n    equipmentSetId,\n    locationId,\n    testId: testIds.length === 1 ? testIds[0] : null,\n    processingStatusId: processingId,\n    itemCreates: remaining.map((row) => ({ id: fkId(row.id), location_id: locationId })),\n    statusPatches: processingId\n      ? remaining.map((row) => ({ id: fkId(row.id), test_status_id: processingId }))\n      : [],\n  }\n}\n",
+                                "packageJson": "{}"
+                              },
+                              "propertySettings": {
+                                "context": {
+                                  "type": "MANUAL"
                                 },
-                                "nextAction": {
-                                  "name": "bind_worklist",
+                                "testStatuses": {
+                                  "type": "MANUAL"
+                                },
+                                "equipmentSets": {
+                                  "type": "MANUAL"
+                                },
+                                "equipmentTests": {
+                                  "type": "MANUAL"
+                                },
+                                "workOrderItems": {
+                                  "type": "MANUAL"
+                                }
+                              },
+                              "errorHandlingOptions": {
+                                "retryOnFailure": {
+                                  "value": false
+                                },
+                                "continueOnFailure": {
+                                  "value": false
+                                }
+                              }
+                            },
+                            "nextAction": {
+                              "name": "route_plan",
+                              "skip": false,
+                              "type": "ROUTER",
+                              "valid": true,
+                              "children": [
+                                {
+                                  "name": "post_worklist",
                                   "skip": false,
-                                  "type": "CODE",
+                                  "type": "PIECE",
                                   "valid": true,
                                   "settings": {
                                     "input": {
-                                      "created": "{{ post_worklist }}",
-                                      "planned": "{{ plan_items }}"
+                                      "url": "{{variables['BFF_URL']}}/api/v1/worklist",
+                                      "body": {
+                                        "data": {
+                                          "location_id": "{{ plan_items.locationId }}"
+                                        }
+                                      },
+                                      "method": "POST",
+                                      "headers": {
+                                        "Content-Type": "application/json",
+                                        "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                        "X-CRM-Automation": "activepieces"
+                                      },
+                                      "timeout": 30,
+                                      "authType": "NONE",
+                                      "failsafe": false,
+                                      "body_type": "json",
+                                      "queryParams": {}
                                     },
+                                    "pieceName": "@activepieces/piece-http",
+                                    "pieceType": "OFFICIAL",
+                                    "actionName": "send_request",
                                     "sampleData": {},
-                                    "sourceCode": {
-                                      "code": "export const code = async (inputs) => {\n  const unwrap = (value) => {\n    if (!value || typeof value !== 'object') return {}\n    if (value.body && typeof value.body === 'object' && !Array.isArray(value.body)) return value.body\n    return value\n  }\n  const created = unwrap(inputs.created)\n  const planned = inputs.planned || {}\n  const worklistId = String(created.id || '').trim()\n  const itemCreates = Array.isArray(planned.itemCreates)\n    ? planned.itemCreates.map((row) => ({\n        id: row.id,\n        worklist: worklistId,\n        location_id: row.location_id || planned.locationId || null,\n      }))\n    : []\n  return {\n    worklistId,\n    name: created.name || '',\n    itemCreates,\n    thisWorklistFilter: encodeURIComponent(JSON.stringify({ worklist: { _eq: worklistId } })),\n    thisWorklistParamFilter: encodeURIComponent(JSON.stringify({ worklist: { _eq: worklistId } })),\n    shouldRun: Boolean(worklistId),\n  }\n}",
-                                      "packageJson": "{}"
-                                    },
+                                    "packageType": "REGISTRY",
+                                    "pieceVersion": "0.13.8",
                                     "propertySettings": {
-                                      "created": {
+                                      "url": {
                                         "type": "MANUAL"
                                       },
-                                      "planned": {
+                                      "body": {
+                                        "type": "MANUAL"
+                                      },
+                                      "method": {
+                                        "type": "MANUAL"
+                                      },
+                                      "headers": {
+                                        "type": "MANUAL"
+                                      },
+                                      "timeout": {
+                                        "type": "MANUAL"
+                                      },
+                                      "authType": {
+                                        "type": "MANUAL"
+                                      },
+                                      "failsafe": {
+                                        "type": "MANUAL"
+                                      },
+                                      "body_type": {
+                                        "type": "MANUAL"
+                                      },
+                                      "queryParams": {
                                         "type": "MANUAL"
                                       }
                                     },
@@ -508,94 +462,65 @@
                                     }
                                   },
                                   "nextAction": {
-                                    "name": "create_items",
+                                    "name": "bind_worklist",
                                     "skip": false,
-                                    "type": "LOOP_ON_ITEMS",
+                                    "type": "CODE",
                                     "valid": true,
                                     "settings": {
-                                      "items": "{{ bind_worklist.itemCreates }}",
+                                      "input": {
+                                        "created": "{{ post_worklist }}",
+                                        "planned": "{{ plan_items }}"
+                                      },
                                       "sampleData": {},
-                                      "propertySettings": {}
+                                      "sourceCode": {
+                                        "code": "export const code = async (inputs) => {\n  const unwrap = (value) => {\n    if (!value || typeof value !== 'object') return {}\n    if (value.body && typeof value.body === 'object' && !Array.isArray(value.body)) return value.body\n    return value\n  }\n  const created = unwrap(inputs.created)\n  const planned = inputs.planned || {}\n  const worklistId = String(created.id || '').trim()\n  const itemCreates = Array.isArray(planned.itemCreates)\n    ? planned.itemCreates.map((row) => ({\n        id: row.id,\n        worklist: worklistId,\n        location_id: row.location_id || planned.locationId || null,\n      }))\n    : []\n  return {\n    worklistId,\n    name: created.name || '',\n    itemCreates,\n    thisWorklistFilter: encodeURIComponent(JSON.stringify({ worklist: { _eq: worklistId } })),\n    thisWorklistParamFilter: encodeURIComponent(JSON.stringify({ worklist: { _eq: worklistId } })),\n    shouldRun: Boolean(worklistId),\n  }\n}",
+                                        "packageJson": "{}"
+                                      },
+                                      "propertySettings": {
+                                        "created": {
+                                          "type": "MANUAL"
+                                        },
+                                        "planned": {
+                                          "type": "MANUAL"
+                                        }
+                                      },
+                                      "errorHandlingOptions": {
+                                        "retryOnFailure": {
+                                          "value": false
+                                        },
+                                        "continueOnFailure": {
+                                          "value": false
+                                        }
+                                      }
                                     },
                                     "nextAction": {
-                                      "name": "mark_processing",
+                                      "name": "create_items",
                                       "skip": false,
                                       "type": "LOOP_ON_ITEMS",
                                       "valid": true,
                                       "settings": {
-                                        "items": "{{ plan_items.statusPatches }}",
+                                        "items": "{{ bind_worklist.itemCreates }}",
                                         "sampleData": {},
                                         "propertySettings": {}
                                       },
                                       "nextAction": {
-                                        "name": "list_this_worklist_items",
+                                        "name": "mark_processing",
                                         "skip": false,
-                                        "type": "PIECE",
+                                        "type": "LOOP_ON_ITEMS",
                                         "valid": true,
                                         "settings": {
-                                          "input": {
-                                            "url": "{{variables['BFF_URL']}}/api/v1/work_order_item?limit=500&fields=id%2Ctest_id%2Cwork_order_id%2Coption%2Cworklist&filter={{ bind_worklist.thisWorklistFilter }}",
-                                            "method": "GET",
-                                            "headers": {
-                                              "Accept": "application/json",
-                                              "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                              "X-CRM-Automation": "activepieces"
-                                            },
-                                            "timeout": 60,
-                                            "authType": "NONE",
-                                            "failsafe": false,
-                                            "body_type": "none",
-                                            "queryParams": {}
-                                          },
-                                          "pieceName": "@activepieces/piece-http",
-                                          "pieceType": "OFFICIAL",
-                                          "actionName": "send_request",
+                                          "items": "{{ plan_items.statusPatches }}",
                                           "sampleData": {},
-                                          "packageType": "REGISTRY",
-                                          "pieceVersion": "0.13.8",
-                                          "propertySettings": {
-                                            "url": {
-                                              "type": "MANUAL"
-                                            },
-                                            "method": {
-                                              "type": "MANUAL"
-                                            },
-                                            "headers": {
-                                              "type": "MANUAL"
-                                            },
-                                            "timeout": {
-                                              "type": "MANUAL"
-                                            },
-                                            "authType": {
-                                              "type": "MANUAL"
-                                            },
-                                            "failsafe": {
-                                              "type": "MANUAL"
-                                            },
-                                            "body_type": {
-                                              "type": "MANUAL"
-                                            },
-                                            "queryParams": {
-                                              "type": "MANUAL"
-                                            }
-                                          },
-                                          "errorHandlingOptions": {
-                                            "retryOnFailure": {
-                                              "value": false
-                                            },
-                                            "continueOnFailure": {
-                                              "value": false
-                                            }
-                                          }
+                                          "propertySettings": {}
                                         },
                                         "nextAction": {
-                                          "name": "list_test_parameter",
+                                          "name": "list_this_worklist_items",
                                           "skip": false,
                                           "type": "PIECE",
                                           "valid": true,
                                           "settings": {
                                             "input": {
-                                              "url": "{{variables['BFF_URL']}}/api/v1/test_parameter?limit=500&fields=id%2Ctest_id",
+                                              "url": "{{variables['BFF_URL']}}/api/v1/work_order_item?limit=500&fields=id%2Ctest_id%2Cwork_order_id%2Coption%2Cworklist&filter={{ bind_worklist.thisWorklistFilter }}",
                                               "method": "GET",
                                               "headers": {
                                                 "Accept": "application/json",
@@ -650,13 +575,13 @@
                                             }
                                           },
                                           "nextAction": {
-                                            "name": "list_references",
+                                            "name": "list_test_parameter",
                                             "skip": false,
                                             "type": "PIECE",
                                             "valid": true,
                                             "settings": {
                                               "input": {
-                                                "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference?limit=500&fields=id%2Cparameter%2Cequipment_set%2Coption%2Cis_active%2Cref_low%2Cref_high%2Creferences",
+                                                "url": "{{variables['BFF_URL']}}/api/v1/test_parameter?limit=500&fields=id%2Ctest_id",
                                                 "method": "GET",
                                                 "headers": {
                                                   "Accept": "application/json",
@@ -711,13 +636,13 @@
                                               }
                                             },
                                             "nextAction": {
-                                              "name": "list_existing_params",
+                                              "name": "list_references",
                                               "skip": false,
                                               "type": "PIECE",
                                               "valid": true,
                                               "settings": {
                                                 "input": {
-                                                  "url": "{{variables['BFF_URL']}}/api/v1/work_order_item_param?limit=500&fields=id%2Citem%2Cwork_order_id%2Cparameter%2Cworklist%2Creference%2Creference_version&filter={{ prepare_context.paramFilter }}",
+                                                  "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference?limit=500&fields=id%2Cparameter%2Cequipment_set%2Coption%2Cis_active%2Cref_low%2Cref_high%2Creferences",
                                                   "method": "GET",
                                                   "headers": {
                                                     "Accept": "application/json",
@@ -772,13 +697,13 @@
                                                 }
                                               },
                                               "nextAction": {
-                                                "name": "list_reference_versions",
+                                                "name": "list_existing_params",
                                                 "skip": false,
                                                 "type": "PIECE",
                                                 "valid": true,
                                                 "settings": {
                                                   "input": {
-                                                    "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference_version?limit=500&fields=id%2Cversion%2Csource_reference",
+                                                    "url": "{{variables['BFF_URL']}}/api/v1/work_order_item_param?limit=500&fields=id%2Citem%2Cwork_order_id%2Cparameter%2Cworklist%2Creference%2Creference_version&filter={{ prepare_context.paramFilter }}",
                                                     "method": "GET",
                                                     "headers": {
                                                       "Accept": "application/json",
@@ -833,49 +758,54 @@
                                                   }
                                                 },
                                                 "nextAction": {
-                                                  "name": "plan_params",
+                                                  "name": "list_reference_versions",
                                                   "skip": false,
-                                                  "type": "CODE",
+                                                  "type": "PIECE",
                                                   "valid": true,
                                                   "settings": {
                                                     "input": {
-                                                      "bound": "{{ bind_worklist }}",
-                                                      "planned": "{{ plan_items }}",
-                                                      "versions": "{{ list_reference_versions }}",
-                                                      "references": "{{ list_references }}",
-                                                      "existingParams": "{{ list_existing_params }}",
-                                                      "testParameters": "{{ list_test_parameter }}",
-                                                      "workOrderItems": "{{ list_work_order_item }}",
-                                                      "thisWorklistItems": "{{ list_this_worklist_items }}"
+                                                      "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference_version?limit=500&fields=id%2Cversion%2Csource_reference",
+                                                      "method": "GET",
+                                                      "headers": {
+                                                        "Accept": "application/json",
+                                                        "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                                        "X-CRM-Automation": "activepieces"
+                                                      },
+                                                      "timeout": 60,
+                                                      "authType": "NONE",
+                                                      "failsafe": false,
+                                                      "body_type": "none",
+                                                      "queryParams": {}
                                                     },
+                                                    "pieceName": "@activepieces/piece-http",
+                                                    "pieceType": "OFFICIAL",
+                                                    "actionName": "send_request",
                                                     "sampleData": {},
-                                                    "sourceCode": {
-                                                      "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const planned = inputs.planned || {}\n  const bound = inputs.bound || {}\n  const worklistId = String(bound.worklistId || '').trim()\n  const equipmentSetId = fkId(planned.equipmentSetId)\n  const locationId = fkId(planned.locationId)\n  const woiById = new Map()\n  for (const row of asArray(inputs.workOrderItems)) {\n    const id = fkId(row.id)\n    if (!id) continue\n    woiById.set(id, { testId: fkId(row.test_id), optionId: fkId(row.option), workOrderId: fkId(row.work_order_id) })\n  }\n  const parametersByTest = new Map()\n  for (const row of asArray(inputs.testParameters)) {\n    const id = fkId(row.id)\n    const testId = fkId(row.test_id)\n    if (!id || !testId) continue\n    const list = parametersByTest.get(testId) || []\n    list.push(id)\n    parametersByTest.set(testId, list)\n  }\n  const references = asArray(inputs.references)\n  const versions = asArray(inputs.versions)\n  const latestVersionByReference = new Map()\n  for (const row of versions) {\n    const refId = fkId(row.source_reference)\n    const versionId = fkId(row.id)\n    const versionNo = Number(row.version || 0)\n    if (!refId || !versionId) continue\n    const current = latestVersionByReference.get(refId)\n    if (!current || versionNo > current.version) latestVersionByReference.set(refId, { id: versionId, version: versionNo })\n  }\n  const matchReference = (parameterId, optionId) => {\n    const pool = references.filter((row) => {\n      if (fkId(row.parameter) !== parameterId) return false\n      if (equipmentSetId && fkId(row.equipment_set) !== equipmentSetId) return false\n      return row.is_active !== false\n    })\n    const candidates = pool.length ? pool : references.filter((row) => {\n      if (fkId(row.parameter) !== parameterId) return false\n      if (equipmentSetId && fkId(row.equipment_set) !== equipmentSetId) return false\n      return true\n    })\n    if (optionId) {\n      const byOption = candidates.filter((row) => fkId(row.option) === optionId)\n      return byOption.length === 1 ? byOption[0] : null\n    }\n    return candidates.length === 1 ? candidates[0] : null\n  }\n  const existingPairs = new Set()\n  const leftoverByItemParam = new Map()\n  for (const row of asArray(inputs.existingParams)) {\n    const parameterId = fkId(row.parameter)\n    const itemId = fkId(row.item)\n    const assignedWorklist = fkId(row.worklist)\n    if (itemId && parameterId && assignedWorklist) existingPairs.add(itemId + '::' + parameterId)\n    if (!assignedWorklist && itemId && parameterId && !leftoverByItemParam.has(itemId + '::' + parameterId)) {\n      leftoverByItemParam.set(itemId + '::' + parameterId, row)\n    }\n  }\n  const versionCreates = []\n  const versionCreateKeys = new Set()\n  const paramCreates = []\n  const paramPatches = []\n  for (const row of asArray(inputs.thisWorklistItems)) {\n    const workOrderItemId = fkId(row.id)\n    if (!workOrderItemId) continue\n    if (worklistId && fkId(row.worklist) && fkId(row.worklist) !== worklistId) continue\n    const woi = woiById.get(workOrderItemId)\n    const testId = woi?.testId\n    if (!testId) continue\n    for (const parameterId of parametersByTest.get(testId) || []) {\n      const key = workOrderItemId + '::' + parameterId\n      if (existingPairs.has(key)) continue\n      existingPairs.add(key)\n      const matched = matchReference(parameterId, woi.optionId)\n      const referenceId = matched ? fkId(matched.id) : null\n      let referenceVersionId = referenceId ? latestVersionByReference.get(referenceId)?.id || null : null\n      if (referenceId && !referenceVersionId && matched && !versionCreateKeys.has(referenceId)) {\n        versionCreateKeys.add(referenceId)\n        versionCreates.push({\n          source_reference: referenceId,\n          version: 1,\n          parameter: fkId(matched.parameter),\n          equipment_set: fkId(matched.equipment_set),\n          option: fkId(matched.option),\n          ref_low: matched.ref_low ?? null,\n          ref_high: matched.ref_high ?? null,\n          references: matched.references ?? null,\n          is_active: matched.is_active !== false,\n          captured_at: new Date().toISOString(),\n        })\n      }\n      const leftover = leftoverByItemParam.get(workOrderItemId + '::' + parameterId)\n      if (leftover) {\n        leftoverByItemParam.delete(workOrderItemId + '::' + parameterId)\n        paramPatches.push({\n          id: fkId(leftover.id),\n          worklist: worklistId,\n          work_order_id: woi.workOrderId || fkId(leftover.work_order_id) || null,\n          reference: referenceId,\n          reference_version: referenceVersionId,\n          source_reference: referenceId,\n        })\n        continue\n      }\n      paramCreates.push({\n        worklist: worklistId,\n        item: workOrderItemId,\n        work_order_id: woi.workOrderId || null,\n        parameter: parameterId,\n        reference: referenceId,\n        reference_version: referenceVersionId,\n        source_reference: referenceId,\n        location_id: locationId || null,\n      })\n    }\n  }\n  return { paramCreates, paramPatches, versionCreates, worklistId }\n}",
-                                                      "packageJson": "{}"
-                                                    },
+                                                    "packageType": "REGISTRY",
+                                                    "pieceVersion": "0.13.8",
                                                     "propertySettings": {
-                                                      "bound": {
+                                                      "url": {
                                                         "type": "MANUAL"
                                                       },
-                                                      "planned": {
+                                                      "method": {
                                                         "type": "MANUAL"
                                                       },
-                                                      "versions": {
+                                                      "headers": {
                                                         "type": "MANUAL"
                                                       },
-                                                      "references": {
+                                                      "timeout": {
                                                         "type": "MANUAL"
                                                       },
-                                                      "existingParams": {
+                                                      "authType": {
                                                         "type": "MANUAL"
                                                       },
-                                                      "testParameters": {
+                                                      "failsafe": {
                                                         "type": "MANUAL"
                                                       },
-                                                      "workOrderItems": {
+                                                      "body_type": {
                                                         "type": "MANUAL"
                                                       },
-                                                      "thisWorklistItems": {
+                                                      "queryParams": {
                                                         "type": "MANUAL"
                                                       }
                                                     },
@@ -889,96 +819,119 @@
                                                     }
                                                   },
                                                   "nextAction": {
-                                                    "name": "create_versions",
+                                                    "name": "plan_params",
                                                     "skip": false,
-                                                    "type": "LOOP_ON_ITEMS",
+                                                    "type": "CODE",
                                                     "valid": true,
                                                     "settings": {
-                                                      "items": "{{ plan_params.versionCreates }}",
+                                                      "input": {
+                                                        "bound": "{{ bind_worklist }}",
+                                                        "planned": "{{ plan_items }}",
+                                                        "versions": "{{ list_reference_versions }}",
+                                                        "references": "{{ list_references }}",
+                                                        "testParameters": "{{ list_test_parameter }}",
+                                                        "workOrderItems": "{{ list_work_order_item }}",
+                                                        "thisWorklistItems": "{{ list_this_worklist_items }}"
+                                                      },
                                                       "sampleData": {},
-                                                      "propertySettings": {}
-                                                    },
-                                                    "nextAction": {
-                                                      "name": "list_reference_versions_after",
-                                                      "skip": false,
-                                                      "type": "PIECE",
-                                                      "valid": true,
-                                                      "settings": {
-                                                        "input": {
-                                                          "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference_version?limit=500&fields=id%2Cversion%2Csource_reference",
-                                                          "method": "GET",
-                                                          "headers": {
-                                                            "Accept": "application/json",
-                                                            "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                                            "X-CRM-Automation": "activepieces"
-                                                          },
-                                                          "timeout": 60,
-                                                          "authType": "NONE",
-                                                          "failsafe": false,
-                                                          "body_type": "none",
-                                                          "queryParams": {}
+                                                      "sourceCode": {
+                                                        "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const planned = inputs.planned || {}\n  const bound = inputs.bound || {}\n  const worklistId = String(bound.worklistId || planned.worklistId || '').trim()\n  const equipmentSetId = fkId(planned.equipmentSetId)\n  const locationId = fkId(planned.locationId)\n  const woiById = new Map()\n  for (const row of asArray(inputs.workOrderItems)) {\n    const id = fkId(row.id)\n    if (!id) continue\n    woiById.set(id, { testId: fkId(row.test_id), optionId: fkId(row.option), workOrderId: fkId(row.work_order_id) })\n  }\n  const parametersByTest = new Map()\n  for (const row of asArray(inputs.testParameters)) {\n    const id = fkId(row.id)\n    const testId = fkId(row.test_id)\n    if (!id || !testId) continue\n    const list = parametersByTest.get(testId) || []\n    list.push(id)\n    parametersByTest.set(testId, list)\n  }\n  const references = asArray(inputs.references)\n  const versions = asArray(inputs.versions)\n  const latestVersionByReference = new Map()\n  for (const row of versions) {\n    const refId = fkId(row.source_reference)\n    const versionId = fkId(row.id)\n    const versionNo = Number(row.version || 0)\n    if (!refId || !versionId) continue\n    const current = latestVersionByReference.get(refId)\n    if (!current || versionNo > current.version) {\n      latestVersionByReference.set(refId, { id: versionId, version: versionNo })\n    }\n  }\n  const matchReference = (parameterId, optionId) => {\n    const pool = references.filter((row) => {\n      if (fkId(row.parameter) !== parameterId) return false\n      if (equipmentSetId && fkId(row.equipment_set) !== equipmentSetId) return false\n      return row.is_active !== false\n    })\n    const candidates = pool.length ? pool : references.filter((row) => {\n      if (fkId(row.parameter) !== parameterId) return false\n      if (equipmentSetId && fkId(row.equipment_set) !== equipmentSetId) return false\n      return true\n    })\n    if (optionId) {\n      const byOption = candidates.filter((row) => fkId(row.option) === optionId)\n      return byOption.length === 1 ? byOption[0] : null\n    }\n    return candidates.length === 1 ? candidates[0] : null\n  }\n  const versionCreates = []\n  const versionCreateKeys = new Set()\n  const paramUpserts = []\n  const seen = new Set()\n  for (const row of asArray(inputs.thisWorklistItems)) {\n    const workOrderItemId = fkId(row.id)\n    if (!workOrderItemId) continue\n    if (worklistId && fkId(row.worklist) && fkId(row.worklist) !== worklistId) continue\n    const woi = woiById.get(workOrderItemId)\n    const testId = woi?.testId\n    if (!testId) continue\n    for (const parameterId of parametersByTest.get(testId) || []) {\n      const key = workOrderItemId + '::' + parameterId\n      if (seen.has(key)) continue\n      seen.add(key)\n      const matched = matchReference(parameterId, woi.optionId)\n      const referenceId = matched ? fkId(matched.id) : null\n      let referenceVersionId = referenceId ? latestVersionByReference.get(referenceId)?.id || null : null\n      if (referenceId && !referenceVersionId && matched && !versionCreateKeys.has(referenceId)) {\n        versionCreateKeys.add(referenceId)\n        versionCreates.push({\n          source_reference: referenceId,\n          version: 1,\n          parameter: fkId(matched.parameter),\n          equipment_set: fkId(matched.equipment_set),\n          option: fkId(matched.option),\n          ref_low: matched.ref_low ?? null,\n          ref_high: matched.ref_high ?? null,\n          references: matched.references ?? null,\n          is_active: matched.is_active !== false,\n          captured_at: new Date().toISOString(),\n        })\n      }\n      paramUpserts.push({\n        worklist: worklistId,\n        item: workOrderItemId,\n        work_order_id: woi.workOrderId || null,\n        parameter: parameterId,\n        reference: referenceId,\n        reference_version: referenceVersionId,\n        source_reference: referenceId,\n        location_id: locationId || null,\n      })\n    }\n  }\n  return { paramUpserts, versionCreates, worklistId }\n}\n",
+                                                        "packageJson": "{}"
+                                                      },
+                                                      "propertySettings": {
+                                                        "bound": {
+                                                          "type": "MANUAL"
                                                         },
-                                                        "pieceName": "@activepieces/piece-http",
-                                                        "pieceType": "OFFICIAL",
-                                                        "actionName": "send_request",
-                                                        "sampleData": {},
-                                                        "packageType": "REGISTRY",
-                                                        "pieceVersion": "0.13.8",
-                                                        "propertySettings": {
-                                                          "url": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "method": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "headers": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "timeout": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "authType": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "failsafe": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "body_type": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "queryParams": {
-                                                            "type": "MANUAL"
-                                                          }
+                                                        "planned": {
+                                                          "type": "MANUAL"
                                                         },
-                                                        "errorHandlingOptions": {
-                                                          "retryOnFailure": {
-                                                            "value": false
-                                                          },
-                                                          "continueOnFailure": {
-                                                            "value": false
-                                                          }
+                                                        "versions": {
+                                                          "type": "MANUAL"
+                                                        },
+                                                        "references": {
+                                                          "type": "MANUAL"
+                                                        },
+                                                        "existingParams": {
+                                                          "type": "MANUAL"
+                                                        },
+                                                        "testParameters": {
+                                                          "type": "MANUAL"
+                                                        },
+                                                        "workOrderItems": {
+                                                          "type": "MANUAL"
+                                                        },
+                                                        "thisWorklistItems": {
+                                                          "type": "MANUAL"
                                                         }
                                                       },
+                                                      "errorHandlingOptions": {
+                                                        "retryOnFailure": {
+                                                          "value": false
+                                                        },
+                                                        "continueOnFailure": {
+                                                          "value": false
+                                                        }
+                                                      }
+                                                    },
+                                                    "nextAction": {
+                                                      "name": "create_versions",
+                                                      "skip": false,
+                                                      "type": "LOOP_ON_ITEMS",
+                                                      "valid": true,
+                                                      "settings": {
+                                                        "items": "{{ plan_params.versionCreates }}",
+                                                        "sampleData": {},
+                                                        "propertySettings": {}
+                                                      },
                                                       "nextAction": {
-                                                        "name": "attach_versions",
+                                                        "name": "list_reference_versions_after",
                                                         "skip": false,
-                                                        "type": "CODE",
+                                                        "type": "PIECE",
                                                         "valid": true,
                                                         "settings": {
                                                           "input": {
-                                                            "planned": "{{ plan_params }}",
-                                                            "versions": "{{ list_reference_versions_after }}"
+                                                            "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference_version?limit=500&fields=id%2Cversion%2Csource_reference",
+                                                            "method": "GET",
+                                                            "headers": {
+                                                              "Accept": "application/json",
+                                                              "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                                              "X-CRM-Automation": "activepieces"
+                                                            },
+                                                            "timeout": 60,
+                                                            "authType": "NONE",
+                                                            "failsafe": false,
+                                                            "body_type": "none",
+                                                            "queryParams": {}
                                                           },
+                                                          "pieceName": "@activepieces/piece-http",
+                                                          "pieceType": "OFFICIAL",
+                                                          "actionName": "send_request",
                                                           "sampleData": {},
-                                                          "sourceCode": {
-                                                            "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const planned = inputs.planned || {}\n  const latestVersionByReference = new Map()\n  for (const row of asArray(inputs.versions)) {\n    const refId = fkId(row.source_reference)\n    const versionId = fkId(row.id)\n    const versionNo = Number(row.version || 0)\n    if (!refId || !versionId) continue\n    const current = latestVersionByReference.get(refId)\n    if (!current || versionNo > current.version) latestVersionByReference.set(refId, { id: versionId, version: versionNo })\n  }\n  const attach = (row) => {\n    const source = fkId(row.source_reference) || fkId(row.reference)\n    return {\n      ...row,\n      reference_version: source ? latestVersionByReference.get(source)?.id || row.reference_version || null : null,\n    }\n  }\n  return {\n    worklistId: planned.worklistId || null,\n    paramCreates: asArray(planned.paramCreates).map(attach),\n    paramPatches: asArray(planned.paramPatches).map(attach),\n  }\n}",
-                                                            "packageJson": "{}"
-                                                          },
+                                                          "packageType": "REGISTRY",
+                                                          "pieceVersion": "0.13.8",
                                                           "propertySettings": {
-                                                            "planned": {
+                                                            "url": {
                                                               "type": "MANUAL"
                                                             },
-                                                            "versions": {
+                                                            "method": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "headers": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "timeout": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "authType": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "failsafe": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "body_type": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "queryParams": {
                                                               "type": "MANUAL"
                                                             }
                                                           },
@@ -992,22 +945,44 @@
                                                           }
                                                         },
                                                         "nextAction": {
-                                                          "name": "patch_params",
+                                                          "name": "attach_versions",
                                                           "skip": false,
-                                                          "type": "LOOP_ON_ITEMS",
+                                                          "type": "CODE",
                                                           "valid": true,
                                                           "settings": {
-                                                            "items": "{{ attach_versions.paramPatches }}",
+                                                            "input": {
+                                                              "planned": "{{ plan_params }}",
+                                                              "versions": "{{ list_reference_versions_after }}"
+                                                            },
                                                             "sampleData": {},
-                                                            "propertySettings": {}
+                                                            "sourceCode": {
+                                                              "code": "export const code = async (inputs) => {\n  const asArray = (value) => {\n    if (Array.isArray(value)) return value\n    if (value && typeof value === 'object' && Array.isArray(value.nodes)) return value.nodes\n    if (value && typeof value === 'object' && value.body) {\n      const body = value.body\n      if (Array.isArray(body)) return body\n      if (body && Array.isArray(body.nodes)) return body.nodes\n    }\n    return []\n  }\n  const fkId = (value) => {\n    if (value == null || value === '') return null\n    if (typeof value === 'object' && value.id != null) return String(value.id)\n    return String(value)\n  }\n  const planned = inputs.planned || {}\n  const latestVersionByReference = new Map()\n  for (const row of asArray(inputs.versions)) {\n    const refId = fkId(row.source_reference)\n    const versionId = fkId(row.id)\n    const versionNo = Number(row.version || 0)\n    if (!refId || !versionId) continue\n    const current = latestVersionByReference.get(refId)\n    if (!current || versionNo > current.version) {\n      latestVersionByReference.set(refId, { id: versionId, version: versionNo })\n    }\n  }\n  const attach = (row) => {\n    const source = fkId(row.source_reference) || fkId(row.reference)\n    return {\n      ...row,\n      reference_version: source ? latestVersionByReference.get(source)?.id || row.reference_version || null : null,\n    }\n  }\n  return {\n    worklistId: planned.worklistId || null,\n    paramUpserts: asArray(planned.paramUpserts).map(attach),\n  }\n}\n",
+                                                              "packageJson": "{}"
+                                                            },
+                                                            "propertySettings": {
+                                                              "planned": {
+                                                                "type": "MANUAL"
+                                                              },
+                                                              "versions": {
+                                                                "type": "MANUAL"
+                                                              }
+                                                            },
+                                                            "errorHandlingOptions": {
+                                                              "retryOnFailure": {
+                                                                "value": false
+                                                              },
+                                                              "continueOnFailure": {
+                                                                "value": false
+                                                              }
+                                                            }
                                                           },
                                                           "nextAction": {
-                                                            "name": "create_params",
+                                                            "name": "patch_params",
                                                             "skip": false,
                                                             "type": "LOOP_ON_ITEMS",
                                                             "valid": true,
                                                             "settings": {
-                                                              "items": "{{ attach_versions.paramCreates }}",
+                                                              "items": "{{ attach_versions.paramUpserts }}",
                                                               "sampleData": {},
                                                               "propertySettings": {}
                                                             },
@@ -1231,271 +1206,241 @@
                                                               },
                                                               "displayName": "PATCH worklist equipment set"
                                                             },
-                                                            "displayName": "Create work order item params",
+                                                            "displayName": "Upsert work order item params",
                                                             "firstLoopAction": {
-                                                              "name": "post_work_order_item_param",
-                                                              "skip": false,
+                                                              "name": "upsert_work_order_item_param",
                                                               "type": "PIECE",
                                                               "valid": true,
+                                                              "displayName": "UPSERT work_order_item_param",
+                                                              "skip": false,
                                                               "settings": {
+                                                                "pieceName": "@activepieces/piece-http",
+                                                                "pieceVersion": "~0.13.3",
+                                                                "pieceType": "OFFICIAL",
+                                                                "packageType": "REGISTRY",
+                                                                "actionName": "send_request",
                                                                 "input": {
-                                                                  "url": "{{variables['BFF_URL']}}/api/v1/work_order_item_param",
-                                                                  "body": {
-                                                                    "data": {
-                                                                      "item": "{{ create_params.item.item }}",
-                                                                      "worklist": "{{ create_params.item.worklist }}",
-                                                                      "parameter": "{{ create_params.item.parameter }}",
-                                                                      "reference": "{{ create_params.item.reference }}",
-                                                                      "location_id": "{{ create_params.item.location_id }}",
-                                                                      "work_order_id": "{{ create_params.item.work_order_id }}",
-                                                                      "reference_version": "{{ create_params.item.reference_version }}"
-                                                                    }
-                                                                  },
+                                                                  "url": "{{variables['BFF_URL']}}/api/v1/work_order_item_param?upsert=true&by=item,parameter",
                                                                   "method": "POST",
                                                                   "headers": {
-                                                                    "Content-Type": "application/json",
                                                                     "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                                                    "X-CRM-Automation": "activepieces"
+                                                                    "X-CRM-Automation": "activepieces",
+                                                                    "Content-Type": "application/json"
                                                                   },
-                                                                  "timeout": 30,
+                                                                  "queryParams": {},
                                                                   "authType": "NONE",
-                                                                  "failsafe": false,
                                                                   "body_type": "json",
-                                                                  "queryParams": {}
-                                                                },
-                                                                "pieceName": "@activepieces/piece-http",
-                                                                "pieceType": "OFFICIAL",
-                                                                "actionName": "send_request",
-                                                                "sampleData": {},
-                                                                "packageType": "REGISTRY",
-                                                                "pieceVersion": "0.13.8",
-                                                                "propertySettings": {
-                                                                  "url": {
-                                                                    "type": "MANUAL"
-                                                                  },
                                                                   "body": {
-                                                                    "type": "MANUAL"
+                                                                    "data": {
+                                                                      "worklist": "{{ patch_params.item.worklist }}",
+                                                                      "item": "{{ patch_params.item.item }}",
+                                                                      "work_order_id": "{{ patch_params.item.work_order_id }}",
+                                                                      "parameter": "{{ patch_params.item.parameter }}",
+                                                                      "reference": "{{ patch_params.item.reference }}",
+                                                                      "location_id": "{{ patch_params.item.location_id }}",
+                                                                      "reference_version": "{{ patch_params.item.reference_version }}"
+                                                                    }
                                                                   },
-                                                                  "method": {
-                                                                    "type": "MANUAL"
-                                                                  },
-                                                                  "headers": {
-                                                                    "type": "MANUAL"
-                                                                  },
-                                                                  "timeout": {
-                                                                    "type": "MANUAL"
-                                                                  },
-                                                                  "authType": {
-                                                                    "type": "MANUAL"
-                                                                  },
-                                                                  "failsafe": {
-                                                                    "type": "MANUAL"
-                                                                  },
-                                                                  "body_type": {
-                                                                    "type": "MANUAL"
-                                                                  },
-                                                                  "queryParams": {
-                                                                    "type": "MANUAL"
-                                                                  }
+                                                                  "failsafe": false,
+                                                                  "timeout": 30
                                                                 },
+                                                                "propertySettings": {},
+                                                                "sampleData": {},
                                                                 "errorHandlingOptions": {
-                                                                  "retryOnFailure": {
-                                                                    "value": false
-                                                                  },
                                                                   "continueOnFailure": {
                                                                     "value": false
+                                                                  },
+                                                                  "retryOnFailure": {
+                                                                    "value": false
                                                                   }
                                                                 }
                                                               },
-                                                              "displayName": "POST work_order_item_param"
+                                                              "nextAction": null
                                                             }
                                                           },
-                                                          "displayName": "Attach leftover params",
-                                                          "firstLoopAction": {
-                                                            "name": "patch_work_order_item_param",
-                                                            "skip": false,
-                                                            "type": "PIECE",
-                                                            "valid": true,
-                                                            "settings": {
-                                                              "input": {
-                                                                "url": "{{variables['BFF_URL']}}/api/v1/work_order_item_param/{{ patch_params.item.id }}",
-                                                                "body": {
-                                                                  "data": {
-                                                                    "worklist": "{{ patch_params.item.worklist }}",
-                                                                    "reference": "{{ patch_params.item.reference }}",
-                                                                    "work_order_id": "{{ patch_params.item.work_order_id }}",
-                                                                    "reference_version": "{{ patch_params.item.reference_version }}"
-                                                                  }
-                                                                },
-                                                                "method": "PATCH",
-                                                                "headers": {
-                                                                  "Content-Type": "application/json",
-                                                                  "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                                                  "X-CRM-Automation": "activepieces"
-                                                                },
-                                                                "timeout": 30,
-                                                                "authType": "NONE",
-                                                                "failsafe": false,
-                                                                "body_type": "json",
-                                                                "queryParams": {}
-                                                              },
-                                                              "pieceName": "@activepieces/piece-http",
-                                                              "pieceType": "OFFICIAL",
-                                                              "actionName": "send_request",
-                                                              "sampleData": {},
-                                                              "packageType": "REGISTRY",
-                                                              "pieceVersion": "0.13.8",
-                                                              "propertySettings": {
-                                                                "url": {
-                                                                  "type": "MANUAL"
-                                                                },
-                                                                "body": {
-                                                                  "type": "MANUAL"
-                                                                },
-                                                                "method": {
-                                                                  "type": "MANUAL"
-                                                                },
-                                                                "headers": {
-                                                                  "type": "MANUAL"
-                                                                },
-                                                                "timeout": {
-                                                                  "type": "MANUAL"
-                                                                },
-                                                                "authType": {
-                                                                  "type": "MANUAL"
-                                                                },
-                                                                "failsafe": {
-                                                                  "type": "MANUAL"
-                                                                },
-                                                                "body_type": {
-                                                                  "type": "MANUAL"
-                                                                },
-                                                                "queryParams": {
-                                                                  "type": "MANUAL"
-                                                                }
-                                                              },
-                                                              "errorHandlingOptions": {
-                                                                "retryOnFailure": {
-                                                                  "value": false
-                                                                },
-                                                                "continueOnFailure": {
-                                                                  "value": false
-                                                                }
+                                                          "displayName": "Attach version ids"
+                                                        },
+                                                        "displayName": "Reload reference versions"
+                                                      },
+                                                      "displayName": "Create missing reference versions",
+                                                      "firstLoopAction": {
+                                                        "name": "post_reference_version",
+                                                        "skip": false,
+                                                        "type": "PIECE",
+                                                        "valid": true,
+                                                        "settings": {
+                                                          "input": {
+                                                            "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference_version",
+                                                            "body": {
+                                                              "data": {
+                                                                "option": "{{ create_versions.item.option }}",
+                                                                "ref_low": "{{ create_versions.item.ref_low }}",
+                                                                "version": "{{ create_versions.item.version }}",
+                                                                "ref_high": "{{ create_versions.item.ref_high }}",
+                                                                "is_active": "{{ create_versions.item.is_active }}",
+                                                                "parameter": "{{ create_versions.item.parameter }}",
+                                                                "references": "{{ create_versions.item.references }}",
+                                                                "captured_at": "{{ create_versions.item.captured_at }}",
+                                                                "equipment_set": "{{ create_versions.item.equipment_set }}",
+                                                                "source_reference": "{{ create_versions.item.source_reference }}"
                                                               }
                                                             },
-                                                            "displayName": "PATCH work_order_item_param"
-                                                          }
-                                                        },
-                                                        "displayName": "Attach version ids"
-                                                      },
-                                                      "displayName": "Reload reference versions"
-                                                    },
-                                                    "displayName": "Create missing reference versions",
-                                                    "firstLoopAction": {
-                                                      "name": "post_reference_version",
-                                                      "skip": false,
-                                                      "type": "PIECE",
-                                                      "valid": true,
-                                                      "settings": {
-                                                        "input": {
-                                                          "url": "{{variables['BFF_URL']}}/api/v1/test_parameter_reference_version",
-                                                          "body": {
-                                                            "data": {
-                                                              "option": "{{ create_versions.item.option }}",
-                                                              "ref_low": "{{ create_versions.item.ref_low }}",
-                                                              "version": "{{ create_versions.item.version }}",
-                                                              "ref_high": "{{ create_versions.item.ref_high }}",
-                                                              "is_active": "{{ create_versions.item.is_active }}",
-                                                              "parameter": "{{ create_versions.item.parameter }}",
-                                                              "references": "{{ create_versions.item.references }}",
-                                                              "captured_at": "{{ create_versions.item.captured_at }}",
-                                                              "equipment_set": "{{ create_versions.item.equipment_set }}",
-                                                              "source_reference": "{{ create_versions.item.source_reference }}"
+                                                            "method": "POST",
+                                                            "headers": {
+                                                              "Content-Type": "application/json",
+                                                              "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                                              "X-CRM-Automation": "activepieces"
+                                                            },
+                                                            "timeout": 30,
+                                                            "authType": "NONE",
+                                                            "failsafe": false,
+                                                            "body_type": "json",
+                                                            "queryParams": {}
+                                                          },
+                                                          "pieceName": "@activepieces/piece-http",
+                                                          "pieceType": "OFFICIAL",
+                                                          "actionName": "send_request",
+                                                          "sampleData": {},
+                                                          "packageType": "REGISTRY",
+                                                          "pieceVersion": "0.13.8",
+                                                          "propertySettings": {
+                                                            "url": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "body": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "method": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "headers": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "timeout": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "authType": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "failsafe": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "body_type": {
+                                                              "type": "MANUAL"
+                                                            },
+                                                            "queryParams": {
+                                                              "type": "MANUAL"
                                                             }
                                                           },
-                                                          "method": "POST",
-                                                          "headers": {
-                                                            "Content-Type": "application/json",
-                                                            "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                                            "X-CRM-Automation": "activepieces"
-                                                          },
-                                                          "timeout": 30,
-                                                          "authType": "NONE",
-                                                          "failsafe": false,
-                                                          "body_type": "json",
-                                                          "queryParams": {}
-                                                        },
-                                                        "pieceName": "@activepieces/piece-http",
-                                                        "pieceType": "OFFICIAL",
-                                                        "actionName": "send_request",
-                                                        "sampleData": {},
-                                                        "packageType": "REGISTRY",
-                                                        "pieceVersion": "0.13.8",
-                                                        "propertySettings": {
-                                                          "url": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "body": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "method": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "headers": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "timeout": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "authType": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "failsafe": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "body_type": {
-                                                            "type": "MANUAL"
-                                                          },
-                                                          "queryParams": {
-                                                            "type": "MANUAL"
+                                                          "errorHandlingOptions": {
+                                                            "retryOnFailure": {
+                                                              "value": false
+                                                            },
+                                                            "continueOnFailure": {
+                                                              "value": false
+                                                            }
                                                           }
                                                         },
-                                                        "errorHandlingOptions": {
-                                                          "retryOnFailure": {
-                                                            "value": false
-                                                          },
-                                                          "continueOnFailure": {
-                                                            "value": false
-                                                          }
-                                                        }
-                                                      },
-                                                      "displayName": "POST reference version"
-                                                    }
+                                                        "displayName": "POST reference version"
+                                                      }
+                                                    },
+                                                    "displayName": "Plan parameter creates"
                                                   },
-                                                  "displayName": "Plan parameter creates"
+                                                  "displayName": "List reference versions"
                                                 },
-                                                "displayName": "List reference versions"
+                                                "displayName": "List existing item params"
                                               },
-                                              "displayName": "List existing item params"
+                                              "displayName": "List parameter references"
                                             },
-                                            "displayName": "List parameter references"
+                                            "displayName": "List test parameters"
                                           },
-                                          "displayName": "List test parameters"
+                                          "displayName": "List work order items on this worklist"
                                         },
-                                        "displayName": "List work order items on this worklist"
+                                        "displayName": "Set Work order item Test Status to Processing",
+                                        "firstLoopAction": {
+                                          "name": "patch_work_order_item_status",
+                                          "skip": false,
+                                          "type": "PIECE",
+                                          "valid": true,
+                                          "settings": {
+                                            "input": {
+                                              "url": "{{variables['BFF_URL']}}/api/v1/work_order_item/{{ mark_processing.item.id }}",
+                                              "body": {
+                                                "data": {
+                                                  "test_status_id": "{{ mark_processing.item.test_status_id }}"
+                                                }
+                                              },
+                                              "method": "PATCH",
+                                              "headers": {
+                                                "Content-Type": "application/json",
+                                                "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                                "X-CRM-Automation": "activepieces"
+                                              },
+                                              "timeout": 30,
+                                              "authType": "NONE",
+                                              "failsafe": false,
+                                              "body_type": "json",
+                                              "queryParams": {}
+                                            },
+                                            "pieceName": "@activepieces/piece-http",
+                                            "pieceType": "OFFICIAL",
+                                            "actionName": "send_request",
+                                            "sampleData": {},
+                                            "packageType": "REGISTRY",
+                                            "pieceVersion": "0.13.8",
+                                            "propertySettings": {
+                                              "url": {
+                                                "type": "MANUAL"
+                                              },
+                                              "body": {
+                                                "type": "MANUAL"
+                                              },
+                                              "method": {
+                                                "type": "MANUAL"
+                                              },
+                                              "headers": {
+                                                "type": "MANUAL"
+                                              },
+                                              "timeout": {
+                                                "type": "MANUAL"
+                                              },
+                                              "authType": {
+                                                "type": "MANUAL"
+                                              },
+                                              "failsafe": {
+                                                "type": "MANUAL"
+                                              },
+                                              "body_type": {
+                                                "type": "MANUAL"
+                                              },
+                                              "queryParams": {
+                                                "type": "MANUAL"
+                                              }
+                                            },
+                                            "errorHandlingOptions": {
+                                              "retryOnFailure": {
+                                                "value": false
+                                              },
+                                              "continueOnFailure": {
+                                                "value": false
+                                              }
+                                            }
+                                          },
+                                          "displayName": "PATCH work_order_item Test Status"
+                                        }
                                       },
-                                      "displayName": "Set Work order item Test Status to Processing",
+                                      "displayName": "Assign work order items to worklist",
                                       "firstLoopAction": {
-                                        "name": "patch_work_order_item_status",
+                                        "name": "patch_work_order_item",
                                         "skip": false,
                                         "type": "PIECE",
                                         "valid": true,
                                         "settings": {
                                           "input": {
-                                            "url": "{{variables['BFF_URL']}}/api/v1/work_order_item/{{ mark_processing.item.id }}",
+                                            "url": "{{variables['BFF_URL']}}/api/v1/work_order_item/{{ create_items.item.id }}",
                                             "body": {
                                               "data": {
-                                                "test_status_id": "{{ mark_processing.item.test_status_id }}"
+                                                "worklist": "{{ create_items.item.worklist }}"
                                               }
                                             },
                                             "method": "PATCH",
@@ -1554,171 +1499,98 @@
                                             }
                                           }
                                         },
-                                        "displayName": "PATCH work_order_item Test Status"
+                                        "displayName": "PATCH work_order_item worklist"
                                       }
                                     },
-                                    "displayName": "Assign work order items to worklist",
-                                    "firstLoopAction": {
-                                      "name": "patch_work_order_item",
-                                      "skip": false,
-                                      "type": "PIECE",
-                                      "valid": true,
-                                      "settings": {
-                                        "input": {
-                                          "url": "{{variables['BFF_URL']}}/api/v1/work_order_item/{{ create_items.item.id }}",
-                                          "body": {
-                                            "data": {
-                                              "worklist": "{{ create_items.item.worklist }}"
-                                            }
-                                          },
-                                          "method": "PATCH",
-                                          "headers": {
-                                            "Content-Type": "application/json",
-                                            "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                                            "X-CRM-Automation": "activepieces"
-                                          },
-                                          "timeout": 30,
-                                          "authType": "NONE",
-                                          "failsafe": false,
-                                          "body_type": "json",
-                                          "queryParams": {}
-                                        },
-                                        "pieceName": "@activepieces/piece-http",
-                                        "pieceType": "OFFICIAL",
-                                        "actionName": "send_request",
-                                        "sampleData": {},
-                                        "packageType": "REGISTRY",
-                                        "pieceVersion": "0.13.8",
-                                        "propertySettings": {
-                                          "url": {
-                                            "type": "MANUAL"
-                                          },
-                                          "body": {
-                                            "type": "MANUAL"
-                                          },
-                                          "method": {
-                                            "type": "MANUAL"
-                                          },
-                                          "headers": {
-                                            "type": "MANUAL"
-                                          },
-                                          "timeout": {
-                                            "type": "MANUAL"
-                                          },
-                                          "authType": {
-                                            "type": "MANUAL"
-                                          },
-                                          "failsafe": {
-                                            "type": "MANUAL"
-                                          },
-                                          "body_type": {
-                                            "type": "MANUAL"
-                                          },
-                                          "queryParams": {
-                                            "type": "MANUAL"
-                                          }
-                                        },
-                                        "errorHandlingOptions": {
-                                          "retryOnFailure": {
-                                            "value": false
-                                          },
-                                          "continueOnFailure": {
-                                            "value": false
-                                          }
-                                        }
-                                      },
-                                      "displayName": "PATCH work_order_item worklist"
-                                    }
+                                    "displayName": "Bind worklist id"
                                   },
-                                  "displayName": "Bind worklist id"
+                                  "displayName": "POST worklist"
                                 },
-                                "displayName": "POST worklist"
-                              },
-                              {
-                                "name": "respond_plan_fail",
-                                "skip": false,
-                                "type": "PIECE",
-                                "valid": true,
-                                "settings": {
-                                  "input": {
-                                    "fields": {
-                                      "body": {
-                                        "Message": "{{ plan_items.message }}",
-                                        "Success": false
-                                      },
-                                      "status": 200,
-                                      "headers": {}
-                                    },
-                                    "respond": "stop",
-                                    "responseType": "json"
-                                  },
-                                  "pieceName": "@activepieces/piece-webhook",
-                                  "pieceType": "OFFICIAL",
-                                  "actionName": "return_response",
-                                  "sampleData": {},
-                                  "packageType": "REGISTRY",
-                                  "pieceVersion": "0.1.45",
-                                  "propertySettings": {
-                                    "fields": {
-                                      "type": "MANUAL"
-                                    },
-                                    "respond": {
-                                      "type": "MANUAL"
-                                    },
-                                    "responseType": {
-                                      "type": "MANUAL"
-                                    }
-                                  },
-                                  "errorHandlingOptions": {
-                                    "retryOnFailure": {
-                                      "value": false
-                                    },
-                                    "continueOnFailure": {
-                                      "value": false
-                                    }
-                                  }
-                                },
-                                "displayName": "Return plan failure"
-                              }
-                            ],
-                            "settings": {
-                              "branches": [
                                 {
-                                  "branchName": "Ready",
-                                  "branchType": "CONDITION",
-                                  "conditions": [
-                                    [
-                                      {
-                                        "operator": "TEXT_EXACTLY_MATCHES",
-                                        "firstValue": "{{ plan_items.branch }}",
-                                        "secondValue": "ready",
-                                        "caseSensitive": false
+                                  "name": "respond_plan_fail",
+                                  "skip": false,
+                                  "type": "PIECE",
+                                  "valid": true,
+                                  "settings": {
+                                    "input": {
+                                      "fields": {
+                                        "body": {
+                                          "Message": "{{ plan_items.message }}",
+                                          "Success": false
+                                        },
+                                        "status": 200,
+                                        "headers": {}
+                                      },
+                                      "respond": "stop",
+                                      "responseType": "json"
+                                    },
+                                    "pieceName": "@activepieces/piece-webhook",
+                                    "pieceType": "OFFICIAL",
+                                    "actionName": "return_response",
+                                    "sampleData": {},
+                                    "packageType": "REGISTRY",
+                                    "pieceVersion": "0.1.45",
+                                    "propertySettings": {
+                                      "fields": {
+                                        "type": "MANUAL"
+                                      },
+                                      "respond": {
+                                        "type": "MANUAL"
+                                      },
+                                      "responseType": {
+                                        "type": "MANUAL"
                                       }
-                                    ]
-                                  ]
-                                },
-                                {
-                                  "branchName": "Stop",
-                                  "branchType": "FALLBACK"
+                                    },
+                                    "errorHandlingOptions": {
+                                      "retryOnFailure": {
+                                        "value": false
+                                      },
+                                      "continueOnFailure": {
+                                        "value": false
+                                      }
+                                    }
+                                  },
+                                  "displayName": "Return plan failure"
                                 }
                               ],
-                              "sampleData": {},
-                              "executionType": "EXECUTE_FIRST_MATCH",
-                              "propertySettings": {}
+                              "settings": {
+                                "branches": [
+                                  {
+                                    "branchName": "Ready",
+                                    "branchType": "CONDITION",
+                                    "conditions": [
+                                      [
+                                        {
+                                          "operator": "TEXT_EXACTLY_MATCHES",
+                                          "firstValue": "{{ plan_items.branch }}",
+                                          "secondValue": "ready",
+                                          "caseSensitive": false
+                                        }
+                                      ]
+                                    ]
+                                  },
+                                  {
+                                    "branchName": "Stop",
+                                    "branchType": "FALLBACK"
+                                  }
+                                ],
+                                "sampleData": {},
+                                "executionType": "EXECUTE_FIRST_MATCH",
+                                "propertySettings": {}
+                              },
+                              "displayName": "Create worklist or fail"
                             },
-                            "displayName": "Create worklist or fail"
+                            "displayName": "Plan worklist creates"
                           },
-                          "displayName": "Plan worklist creates"
+                          "displayName": "List equipment sets"
                         },
-                        "displayName": "List equipment sets"
+                        "displayName": "List equipment tests"
                       },
-                      "displayName": "List equipment tests"
+                      "displayName": "List test statuses"
                     },
-                    "displayName": "List test statuses"
-                  },
-                  "displayName": "List selected work order items"
-                },
-                "displayName": "BFF Login"
+                    "displayName": "List selected work order items"
+                  }
+                }
               },
               {
                 "name": "respond_input_fail",

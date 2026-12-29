@@ -3136,7 +3136,7 @@ function compareRowsByField(
     <Dialog
       :visible="editDialogVisible"
       modal
-      :header="t('datatable.editDialogHeader', 'Edit Record')"
+      :header="t('datatable.editDialogHeader', 'Edit {collection}', { collection: managedCollectionLabel })"
       :style="{ width: 'min(960px, 95vw)' }"
       @update:visible="updateEditDialogVisible"
     >

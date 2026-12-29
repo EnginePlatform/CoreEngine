@@ -39,7 +39,8 @@ export function scalarId(value: unknown): string | number | null {
 }
 
 function isEmptyRelationId(id: string | number | null): boolean {
-  return id === null || id === 0 || id === '0'
+  if (id === null || id === 0 || id === '0') return true
+  return typeof id === 'string' && id.trim() === ''
 }
 
 /** Resolves an M2O / table cell value to a relation primary key, ignoring invalid `0`. */

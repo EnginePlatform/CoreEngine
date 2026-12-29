@@ -36,6 +36,7 @@ import {
   loadM2ORelations,
   loadO2MRelations,
   loadReverseM2OChildren,
+  normalizeEmptyM2OFields,
   readRecordField,
   splitRelationFields,
   writeRecordField,
@@ -1071,6 +1072,8 @@ export async function findManyRecords(
       : params.searchExcludeFields,
   }
   const result = await store.findMany(apiName, storeParams)
+  const m2o = await loadM2ORelations(apiName)
+  result.nodes = result.nodes.map((node) => normalizeEmptyM2OFields(node, m2o))
   result.nodes = await expandRecordRelations(
     apiName,
     result.nodes,
@@ -1216,7 +1219,8 @@ export async function findOneRecord(
       ? null
       : Array.from(new Set([...(readable ?? []), ...ownerFields]))
   const storeFields = await physicalStoreFields(apiName, fetchFields)
-  const record = await store.findOne(apiName, id, storeFields)
+  const stored = await store.findOne(apiName, id, storeFields)
+  const record = normalizeEmptyM2OFields(stored, await loadM2ORelations(apiName))
   await assertOwnerAccessIfNeeded(apiName, access, record, 'read')
   const [expanded] = await expandRecordRelations(apiName, [record], access, readable)
   const [withRollups] = await attachLiveRollupsOnRead(
@@ -1419,13 +1423,16 @@ export async function createRecord(
     assertAppointmentTimeOrder(apiName, automationResult.patch)
     const m2a = await peelM2AAliasFields(apiName, automationResult.patch)
     const o2m = await peelO2MAliasFields(apiName, m2a.parentData)
-    const parentData = await stampAuditUsers(
-      apiName,
-      o2m.parentData,
-      'create',
-      auditStampId,
-      ownerUserId,
-      stampRegionId,
+    const parentData = normalizeEmptyM2OFields(
+      await stampAuditUsers(
+        apiName,
+        o2m.parentData,
+        'create',
+        auditStampId,
+        ownerUserId,
+        stampRegionId,
+      ),
+      await loadM2ORelations(apiName),
     )
     try {
       const created = await store.create(apiName, parentData, null)
@@ -1620,11 +1627,14 @@ export async function updateRecord(
   })
   const m2a = await peelM2AAliasFields(apiName, automationResult.patch)
   const o2m = await peelO2MAliasFields(apiName, m2a.parentData)
-  const parentData = await stampAuditUsers(
-    apiName,
-    o2m.parentData,
-    'update',
-    recordAuditStampId(options),
+  const parentData = normalizeEmptyM2OFields(
+    await stampAuditUsers(
+      apiName,
+      o2m.parentData,
+      'update',
+      recordAuditStampId(options),
+    ),
+    await loadM2ORelations(apiName),
   )
   const previousOwnerId = existing ? readRecordOwnerId(existing) : null
   const nextOwnerId = await resolveOwnerReassignment(
@@ -1830,13 +1840,64 @@ export async function softDeleteRecord(
     )
   }
 
-  // Cascade children as system — parent ownership already authorized the archive.
-  await enforceSoftDeleteConstraints(apiName, recordId, async (childEntity, childId) => {
-    await softDeleteRecord(childEntity, childId, visited, {
-      ...options,
-      access: SYSTEM_RECORD_ACCESS,
-    })
-  })
+  // Cascade / Set Null children as system — parent ownership already authorized the archive.
+  // Set Null uses updateRecord so On update automations run (e.g. Worklist delete).
+  await enforceSoftDeleteConstraints(
+    apiName,
+    recordId,
+    async (childEntity, childId) => {
+      await softDeleteRecord(childEntity, childId, visited, {
+        ...options,
+        access: SYSTEM_RECORD_ACCESS,
+      })
+    },
+    async (childEntity, childId, fieldApiName) => {
+      // Nested Set Null writes skip GraphQL/REST audit; record the child update here.
+      let before: Record<string, unknown> | null = null
+      try {
+        before = await findOneRecordAuditSnapshot(
+          childEntity,
+          childId,
+          SYSTEM_RECORD_ACCESS,
+        )
+      } catch {
+        before = null
+      }
+      await updateRecord(
+        childEntity,
+        childId,
+        { [fieldApiName]: null },
+        ['id'],
+        {
+          access: SYSTEM_RECORD_ACCESS,
+          actorUserId: options.actorUserId,
+          ownerCascadeVisited: options.ownerCascadeVisited,
+          automationRelatedVisited: options.automationRelatedVisited,
+        },
+      )
+      const accountability = await resolveEntityAccountability(childEntity)
+      if (accountability === null) return
+      let after: Record<string, unknown> | null = null
+      try {
+        after = await findOneRecordAuditSnapshot(
+          childEntity,
+          childId,
+          SYSTEM_RECORD_ACCESS,
+        )
+      } catch {
+        after = null
+      }
+      await writeAuditEntry({
+        entityApiName: childEntity,
+        recordId: childId,
+        action: 'UPDATE',
+        before,
+        after,
+        userId: options.actorUserId ?? null,
+        skipRevisions: accountability === 'activity',
+      })
+    },
+  )
 
   const automationResult = await applyRecordAutomations(
     apiName,

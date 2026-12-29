@@ -100,7 +100,7 @@ Enable `OIDC_*` in repo-root `.env` and restart the BFF. Full env, linking, JIT,
 | `N8N_BASE_URL` / `N8N_WEBHOOK_SECRET` / `N8N_ENCRYPTION_KEY` | Your n8n instance for Setup → External Flows |
 | `ACTIVEPIECES_BASE_URL` / `ACTIVEPIECES_WEBHOOK_SECRET` | Optional MIT Activepieces (`target=activepieces` + flow id) |
 | `AP_EMAIL` / `AP_PASSWORD` | Activepieces admin for `registry:seed-activepieces-flows` (CE JWT; not Platform API keys) |
-| `ACTIVEPIECES_SEED_URL` / `AP_FRONTEND_URL` | Host URL the seed script reaches (default `http://127.0.0.1:8082`) |
+| `ACTIVEPIECES_SEED_URL` | Host URL the seed script reaches (default `http://127.0.0.1:8082`). Compose advertises Activepieces internally as `http://activepieces` so Call Flow callbacks work |
 | `AP_ENCRYPTION_KEY` / `AP_JWT_SECRET` / `AP_POSTGRES_PASSWORD` | Required to start Activepieces with the minimal Compose stack |
 | `FLOWS_HTTP_ALLOWED_HOSTS` | Hosts allowed for private/Docker HTTP External Flow targets |
 | `FLOWS_SECRET_ENCRYPTION_KEY` | Optional 32-byte key (or passphrase) for sealing custom-URL flow auth at rest; otherwise derived from `AUTH_JWT_SECRET`. Prefer a dedicated key in production; rotation: see [`security.md`](./security.md#external-flows-secret-key-rotation) |
@@ -126,8 +126,10 @@ Enable `OIDC_*` in repo-root `.env` and restart the BFF. Full env, linking, JIT,
 | `npm run registry:smoke-backup-restore` | `pg_dump` archive check |
 | `npm run registry:seed-n8n-pack-flows` | Seed pack flow keys + Message outbox (`--pack=sales`) |
 | `npm run registry:seed-n8n-automation-user` | Create Integration user for n8n / Activepieces BFF login |
-| `npm run registry:seed-activepieces-flows` | Import AP templates, project vars, External Flows `flowId` (CE JWT; `--only=sync_promo_prices`, `--only=generate_worklist`, `--only=generate_worklist_items`, `--only=fill_param_work_order`, `--only=test_results`, or `--only=generate_transfer_deliveries`) |
+| `npm run registry:seed-activepieces-flows` | Import AP templates, project vars, External Flows `flowId` (CE JWT; `--only=sync_promo_prices`, `--only=generate_worklist`, `--only=generate_worklist_items`, `--only=fill_param_work_order`, `--only=test_results`, `--only=generate_transfer_deliveries`, or `--only=clear_param_worklist`) |
 | `npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./crm-bff/scripts/ensure-transfer-deliveries-flow.mts` | Live lab Setup: Work order item **Source**, Receive specimen list/scan, retire Delivery / Delivery Item, keep External Flow `generate_transfer_deliveries` |
+| `npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./crm-bff/scripts/ensure-woi-location-instead-of-destination.mts` | Live lab Setup: retire Work order item **Destination**; keep **Location** as the current / receiving site |
+| `npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./crm-bff/scripts/ensure-clear-param-worklist.mts` | Live lab Setup: Work order item Worklist clear → null Allocation, Test Status **Rescheduled**, External Flow `clear_param_worklist` |
 | `npx --prefix ./crm-bff tsx --env-file=.env --env-file=supabase/.env ./crm-bff/scripts/collapse-worklist-item.mts` | Live lab Setup: move Worklist + Allocation onto Work order item and retire `worklist_item` |
 | `npm run platform:provision` | **New** customer DB (`--domain`, `--admin-password`) |
 | `npm run platform:apply-pack` | Apply a domain pack onto an existing kernel DB |

@@ -45,6 +45,7 @@ import {
   renderTemplateLabel,
   shouldUseTemplateForRelatedLabel,
 } from '../utils/recordDisplay'
+import { isRecordNotFoundError } from '../utils/isRecordNotFoundError'
 import { primeVueDatePickerFormatForField } from '@/core/dateFormatting'
 import {
   getOrgCurrencySymbol,
@@ -1109,6 +1110,16 @@ function relatedOptionDenied(
   return { value: id, label: '', restricted: true }
 }
 
+/** Label lookups for history / FLS / deleted rows are expected misses. */
+function warnRelatedLookupFailure(
+  target: string,
+  error: unknown,
+): void {
+  if (isPermissionDeniedError(error) || isRecordNotFoundError(error)) return
+  const message = error instanceof Error ? error.message : 'Unknown error'
+  console.warn(`[collectionSchema] Failed to fetch ${target}: ${message}`, error)
+}
+
 /** Cap nested Display Template M2O resolution (A→B→C…). */
 const MAX_DISPLAY_TEMPLATE_M2O_DEPTH = 3
 
@@ -1200,15 +1211,13 @@ export async function fetchRelatedCollectionOptionById(
   id: string | number,
   template?: string,
 ): Promise<RelatedCollectionOption | null> {
+  if (id == null || String(id).trim() === '') return null
+
   if (isUsersAssetCollection(relatedCollection)) {
     try {
       return await fetchAppUserOptionById(id, template)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
-      console.warn(
-        `[collectionSchema] Failed to fetch users/${id}: ${message}`,
-        error,
-      )
+      warnRelatedLookupFailure(`users/${id}`, error)
       return isPermissionDeniedError(error) ? relatedOptionDenied(id) : null
     }
   }
@@ -1227,8 +1236,7 @@ export async function fetchRelatedCollectionOptionById(
         label: String(row.name ?? row.id ?? ''),
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error'
-      console.warn(`[collectionSchema] Failed to fetch roles/${id}: ${message}`, error)
+      warnRelatedLookupFailure(`roles/${id}`, error)
       return isPermissionDeniedError(error) ? relatedOptionDenied(id) : null
     }
   }
@@ -1277,11 +1285,7 @@ export async function fetchRelatedCollectionOptionById(
       label,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown error'
-    console.warn(
-      `[collectionSchema] Failed to fetch ${relatedCollection}/${id}: ${message}`,
-      error,
-    )
+    warnRelatedLookupFailure(`${relatedCollection}/${id}`, error)
     return isPermissionDeniedError(error) ? relatedOptionDenied(id) : null
   }
 }

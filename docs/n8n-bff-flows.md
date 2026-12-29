@@ -14,10 +14,16 @@ CRM record automation (Setup → Automations → Call external flow)
           → app_flow_triggers handler=http
               → automation webhook
 
-n8n / Activepieces workflow
+n8n workflow
   → POST /auth/login           (Integration user)
-  → POST /graphql updateRecord (Bearer + X-CRM-Automation: n8n|activepieces)
+  → POST /graphql updateRecord (Bearer + X-CRM-Automation: n8n)
   → POST /graphql generateDocument  (DocEngine; see generate-document-api.md)
+
+Activepieces workflow
+  → Call Flow ce-bff_session (shared Callable Flow)
+      → reuse Storage CE_BFF_ACCESS if the JWT has ≥ 11 minutes left
+      → otherwise POST /auth/login (Integration user) and cache the access token
+  → POST /graphql or REST (Bearer + X-CRM-Automation: activepieces)
 ```
 
 Do **not** let the automation engine write `crm_schema` with a Postgres node / service_role.
@@ -51,10 +57,11 @@ All require `Authorization: Bearer {{access_token}}`. Prefer `X-CRM-Automation: 
 | `POST` | `/api/v1/:collection` | Create |
 | `POST` | `/api/v1/:collection?upsert=true` | Upsert by `id` |
 | `POST` | `/api/v1/:collection?upsert=true&by=external_id` | Upsert by unique field |
+| `POST` | `/api/v1/:collection?upsert=true&by=item,parameter` | Upsert by composite unique group |
 | `PUT` / `PATCH` | `/api/v1/:collection/:id` | Update (PK or `uniqueField:value`) |
 | `DELETE` | `/api/v1/:collection/:id` | Soft-delete (`?hard=true` = hard delete) |
 
-`:id` may be the primary key **or** any single-field unique index as `fieldName:value` (first colon separates; URL-encode the value). The field must have `is_unique` in Setup (or a 1-field unique group). Lookups and `?upsert=true&by=` resolve through the BFF list path (region-scoped for the JWT user), not raw `ON CONFLICT` on the Postgres unique index.
+`:id` may be the primary key **or** any single-field unique index as `fieldName:value` (first colon separates; URL-encode the value). The field must have `is_unique` in Setup (or a 1-field unique group). Composite unique groups use `?upsert=true&by=item,parameter` with every group field in the body. Lookups and `?upsert=true&by=` resolve through the BFF list path (region-scoped for the JWT user), not raw `ON CONFLICT` on the Postgres unique index.
 
 **SOQL-style query** (compiled to CoreEngine `findMany` — not raw SQL)
 

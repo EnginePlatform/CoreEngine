@@ -281,11 +281,14 @@ function conditionValueComponent(field: string) {
 
 function conditionValueProps(field: string): Record<string, unknown> {
   const meta = conditionFieldMeta(field)
-  if (!meta) return { fluid: true }
-  return filterConditionComponentProps(
-    { field, component: meta.component },
-    runtimeFieldProps,
-  )
+  if (!meta) return { fluid: true, size: 'small' }
+  return {
+    ...filterConditionComponentProps(
+      { field, component: meta.component },
+      runtimeFieldProps,
+    ),
+    size: 'small',
+  }
 }
 
 function isAutoCompleteConditionField(field: string): boolean {
@@ -490,7 +493,10 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
         :options="logicOptions"
         option-label="label"
         option-value="value"
+        size="small"
+        overlay-class="show-if-overlay"
         fluid
+        class="show-if-logic"
       />
     </div>
 
@@ -512,6 +518,8 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
         option-label="label"
         option-value="value"
         filter
+        size="small"
+        overlay-class="show-if-overlay"
         :placeholder="t('setup.automations.field', 'Field')"
         class="show-if-row__field"
         @update:model-value="onFieldChange(index, String($event ?? ''))"
@@ -521,6 +529,8 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
         :options="operatorOptions"
         option-label="label"
         option-value="value"
+        size="small"
+        overlay-class="show-if-overlay"
         class="show-if-row__op"
         @update:model-value="onOperatorChange(index, String($event ?? '_eq'))"
       />
@@ -530,6 +540,8 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
           :options="valueSourceOptions"
           option-label="label"
           option-value="value"
+          size="small"
+          overlay-class="show-if-overlay"
           class="show-if-row__source"
           @update:model-value="onValueSourceChange(index, String($event ?? 'literal'))"
         />
@@ -540,6 +552,8 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
           option-label="label"
           option-value="value"
           filter
+          size="small"
+          overlay-class="show-if-overlay"
           class="show-if-row__value"
           :placeholder="t('setup.automations.compareField', 'Compare to field')"
           @update:model-value="
@@ -554,6 +568,7 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
           "
           :model-value="condition.value"
           v-bind="conditionValueProps(condition.field)"
+          overlay-class="show-if-overlay"
           class="show-if-row__value"
           @update:model-value="patchCondition(index, { value: $event })"
         />
@@ -563,6 +578,7 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
           :model-value="autoCompleteSelections[index]"
           :suggestions="autoCompleteSuggestions[index] ?? []"
           v-bind="conditionValueProps(condition.field)"
+          overlay-class="show-if-overlay"
           class="show-if-row__value"
           @update:model-value="updateAutoCompleteConditionValue(index, $event)"
           @complete="searchConditionRelatedOptions(index, condition, $event)"
@@ -570,6 +586,7 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
         <InputText
           v-else
           :model-value="conditionValueText(condition)"
+          size="small"
           class="show-if-row__value"
           :placeholder="t('setup.automations.value', 'Value')"
           @update:model-value="patchCondition(index, { value: $event })"
@@ -581,6 +598,7 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
         severity="secondary"
         text
         rounded
+        size="small"
         class="show-if-row__remove"
         :aria-label="t('common.remove', 'Remove')"
         @click="removeCondition(index)"
@@ -613,10 +631,16 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
   content: 'i';
 }
 
+.show-if-logic :deep(.p-select-label),
+.show-if-logic.p-select,
+.show-if-logic :deep(.p-select) {
+  font-size: 0.75rem;
+}
+
 .show-if-row {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.85fr) minmax(0, 1.2fr) auto;
-  gap: 0.35rem;
+  gap: 0.3rem;
   align-items: center;
 }
 
@@ -628,12 +652,52 @@ function conditionValueText(condition: EntityRecordAutomationCondition): string 
   width: 100%;
 }
 
+.show-if-row :deep(.p-select),
+.show-if-row :deep(.p-inputtext),
+.show-if-row :deep(.p-autocomplete),
+.show-if-row :deep(.p-autocomplete-input),
+.show-if-row :deep(.p-inputnumber-input),
+.show-if-row :deep(.p-datepicker-input),
+.show-if-row :deep(.p-select-label),
+.show-if-row :deep(.p-placeholder) {
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.show-if-row :deep(.p-select),
+.show-if-row :deep(.p-inputtext),
+.show-if-row :deep(.p-autocomplete-input),
+.show-if-row :deep(.p-inputnumber-input),
+.show-if-row :deep(.p-datepicker-input) {
+  min-height: 1.85rem;
+}
+
+.show-if-row :deep(.p-select-label),
+.show-if-row :deep(.p-inputtext),
+.show-if-row :deep(.p-autocomplete-input),
+.show-if-row :deep(.p-inputnumber-input),
+.show-if-row :deep(.p-datepicker-input) {
+  padding: 0.22rem 0.38rem;
+}
+
+.show-if-row :deep(.p-select-dropdown) {
+  width: 1.5rem;
+}
+
 .show-if-row__value--empty {
-  min-height: 2.25rem;
+  min-height: 1.85rem;
 }
 
 .show-if-row__remove {
   flex-shrink: 0;
+}
+
+:global(.show-if-overlay),
+:global(.show-if-overlay .p-select-option),
+:global(.show-if-overlay .p-select-option-label),
+:global(.show-if-overlay .p-autocomplete-option),
+:global(.show-if-overlay .p-inputtext) {
+  font-size: 0.75rem;
 }
 
 @media (max-width: 1100px) {

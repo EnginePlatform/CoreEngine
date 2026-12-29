@@ -1625,7 +1625,7 @@ function cloneRecord(record: Record<string, unknown>): Record<string, unknown> {
     <Dialog
       :visible="editDialogVisible"
       modal
-      :header="t('recordDetails.editDialogHeader', 'Edit Record Details')"
+      :header="t('recordDetails.editDialogHeader', 'Edit {collection}', { collection: detailCollectionLabel })"
       class="record-edit-dialog"
       :style="{ width: 'min(960px, 95vw)' }"
       @update:visible="updateEditDialogVisible"

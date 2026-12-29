@@ -212,8 +212,8 @@ async function ensureSourceOnFullLayout(): Promise<void> {
     component: 'AutoComplete',
     relatedCollection: LOCATION_ENTITY,
   }
-  const destinationIndex = names.indexOf('destination')
-  if (destinationIndex >= 0) fields.splice(destinationIndex, 0, sourceField)
+  const locationIndex = names.indexOf('location_id')
+  if (locationIndex >= 0) fields.splice(locationIndex, 0, sourceField)
   else fields.push(sourceField)
 
   groups[0] = { ...group, fields }

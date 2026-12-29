@@ -15,12 +15,13 @@
  *   npm run registry:seed-activepieces-flows -- --only=fill_param_work_order
  *   npm run registry:seed-activepieces-flows -- --only=test_results
  *   npm run registry:seed-activepieces-flows -- --only=generate_transfer_deliveries
+ *   npm run registry:seed-activepieces-flows -- --only=clear_param_worklist
  *
  * Env:
  *   AP_EMAIL / AP_PASSWORD (or ACTIVEPIECES_EMAIL / ACTIVEPIECES_PASSWORD)
- *   ACTIVEPIECES_SEED_URL or AP_FRONTEND_URL (host reachability; default 127.0.0.1:8082)
+ *   ACTIVEPIECES_SEED_URL (host reachability; default 127.0.0.1:${ACTIVEPIECES_PUBLISH_PORT||8082})
  *   ACTIVEPIECES_WEBHOOK_SECRET (or N8N_WEBHOOK_SECRET) → project var ACTIVEPIECES_WEBHOOK_SECRET
- *   CRM_N8N_EMAIL / CRM_N8N_PASSWORD → project vars (BFF login; not inlined in flows)
+ *   CRM_N8N_EMAIL / CRM_N8N_PASSWORD → project vars (shared BFF session flow; not inlined in flows)
  *   BFF_URL → project var BFF_URL (default http://bff:4000)
  */
 import { readFileSync, readdirSync } from 'node:fs'
@@ -63,6 +64,15 @@ type SeedFlow = {
   file: string
   sync: boolean
   description: string
+}
+
+/** Shared Callable Flow. Parents Call Flow this externalId; not a Setup webhook connection. */
+const SHARED_SESSION_FLOW: SeedFlow = {
+  connectionKey: 'bff_session',
+  file: 'bff-session.flow.json',
+  sync: false,
+  description:
+    'Shared BFF session (Activepieces Callable Flow). Seeded by registry:seed-activepieces-flows.',
 }
 
 /** Maps repo templates → Setup → Connections keys. */
@@ -123,6 +133,13 @@ const SEED_FLOWS: SeedFlow[] = [
     description:
       'On Transfer Completed: set related Work order items Source, Location, and Test Status Transferred at the destination. Seeded by registry:seed-activepieces-flows.',
   },
+  {
+    connectionKey: 'clear_param_worklist',
+    file: 'clear-param-worklist.flow.json',
+    sync: false,
+    description:
+      'On Work order item Worklist clear: set worklist to null on related Work order item params. Seeded by registry:seed-activepieces-flows.',
+  },
 ]
 
 type AuthResponse = {
@@ -139,22 +156,29 @@ type FlowRow = {
   metadata?: Record<string, unknown> | null
 }
 
+function hostReachableUrl(raw: string | undefined): string {
+  const value = (raw || '').trim().replace(/\/+$/, '')
+  if (!value) return ''
+  try {
+    const host = new URL(value).hostname.toLowerCase()
+    if (host === 'activepieces' || host === 'bff') return ''
+  } catch {
+    return ''
+  }
+  return value
+}
+
 function seedBaseUrl(): string {
-  const explicit = (
-    process.env.ACTIVEPIECES_SEED_URL ||
-    process.env.AP_FRONTEND_URL ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '')
+  const explicit = hostReachableUrl(process.env.ACTIVEPIECES_SEED_URL)
   if (explicit) return explicit
 
-  const base = (process.env.ACTIVEPIECES_BASE_URL || '').trim().replace(/\/+$/, '')
-  // Docker DNS from host is useless for this script.
-  if (base && !/\/\/activepieces(?::\d+)?(\/|$)/i.test(base)) return base
-
   const port = (process.env.ACTIVEPIECES_PUBLISH_PORT || '8082').trim()
-  return `http://127.0.0.1:${port}`
+  const published = `http://127.0.0.1:${port}`
+
+  const base = hostReachableUrl(process.env.ACTIVEPIECES_BASE_URL)
+  if (base) return base
+
+  return published
 }
 
 function adminEmail(): string {
@@ -562,7 +586,7 @@ if (onlyKey && selected.length === 0) {
 }
 
 const knownFiles = new Set(readdirSync(TEMPLATES_DIR))
-for (const seed of selected) {
+for (const seed of [SHARED_SESSION_FLOW, ...selected]) {
   if (!knownFiles.has(seed.file)) {
     console.error(`Missing template ${seed.file} under docs/activepieces/`)
     await pool.end()
@@ -575,6 +599,11 @@ console.log(`Activepieces seed URL: ${base}`)
 
 try {
   if (dryRun && (!adminEmail() || !adminPassword())) {
+    const sharedDef = loadTemplate(SHARED_SESSION_FLOW.file)
+    warnUnresolvedPlaceholders(SHARED_SESSION_FLOW, sharedDef)
+    console.log(
+      `dry-run ${SHARED_SESSION_FLOW.file} → callable externalId=${externalIdFor(SHARED_SESSION_FLOW.connectionKey)} (displayName=${sharedDef.displayName})`,
+    )
     for (const seed of selected) {
       const flowDef = loadTemplate(seed.file)
       warnUnresolvedPlaceholders(seed, flowDef)
@@ -593,6 +622,19 @@ try {
     console.log(`projectId: ${projectId}`)
     await upsertProjectVariables(base, token, projectId)
 
+    const sharedDef = loadTemplate(SHARED_SESSION_FLOW.file)
+    warnUnresolvedPlaceholders(SHARED_SESSION_FLOW, sharedDef)
+    const sharedFlowId = await ensureFlow(
+      base,
+      token,
+      projectId,
+      SHARED_SESSION_FLOW,
+      sharedDef,
+    )
+    console.log(
+      `shared session flow ${externalIdFor(SHARED_SESSION_FLOW.connectionKey)} → ${sharedFlowId}`,
+    )
+
     for (const seed of selected) {
       const flowDef = loadTemplate(seed.file)
       warnUnresolvedPlaceholders(seed, flowDef)
@@ -606,8 +648,9 @@ try {
       {
         dryRun,
         base,
+        shared: SHARED_SESSION_FLOW.connectionKey,
         seeded: selected.map((s) => s.connectionKey),
-        note: 'Platform API keys are not required — CE user JWT is used. Re-run is idempotent via externalId ce-{connectionKey}.',
+        note: 'Platform API keys are not required — CE user JWT is used. Re-run is idempotent via externalId ce-{connectionKey}. Shared session flow externalId is ce-bff_session.',
       },
       null,
       2,

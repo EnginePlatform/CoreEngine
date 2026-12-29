@@ -295,10 +295,33 @@ export function fkIdFromValue(value: unknown): string | null {
   if (value == null) return null
   if (typeof value === 'object') {
     const id = (value as { id?: unknown }).id
-    return id == null ? null : String(id)
+    if (id == null) return null
+    const text = String(id).trim()
+    return text === '' ? null : text
   }
+  if (typeof value === 'string' && value.trim() === '') return null
   if (value === '') return null
   return String(value)
+}
+
+/** Convert blank M2O writes/reads (`""`, `{ id: "" }`) to `null`. */
+export function normalizeEmptyM2OFields(
+  record: Record<string, unknown>,
+  m2o: Array<{ fieldApiName: string }>,
+): Record<string, unknown> {
+  if (!m2o.length) return record
+  let changed = false
+  const next: Record<string, unknown> = { ...record }
+  for (const rel of m2o) {
+    const key = rel.fieldApiName
+    if (!Object.prototype.hasOwnProperty.call(next, key)) continue
+    const value = next[key]
+    if (value == null) continue
+    if (fkIdFromValue(value) !== null) continue
+    next[key] = null
+    changed = true
+  }
+  return changed ? next : record
 }
 
 function relationFieldKey(value: string): string {

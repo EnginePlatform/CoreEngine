@@ -5,7 +5,7 @@
  * GET    /api/v1/:collection
  * GET    /api/v1/:collection/:id         ?expand=children → reverse-M2O + files
  * POST   /api/v1/:collection              create (body = fields)
- * POST   /api/v1/:collection?upsert=true  upsert (body must include id, or by=<uniqueField>)
+ * POST   /api/v1/:collection?upsert=true  upsert (body must include id, or by=<uniqueField> / by=<field,field>)
  * PUT|PATCH /api/v1/:collection/:id       update
  * DELETE /api/v1/:collection/:id          soft-delete (?hard=true → hard delete)
  *
@@ -52,6 +52,11 @@ import {
   resolveAuthorizedListLimit,
 } from './listQueryPolicy.js'
 import { assertUpsertPermissions } from './upsertPermissions.js'
+import {
+  parseUpsertByFields,
+  uniqueGroupMatchesFields,
+  upsertLookupValue,
+} from './upsertBy.js'
 import { parseSoql, SoqlParseError } from './soql.js'
 
 type AuthHeader = string | null
@@ -259,7 +264,8 @@ async function resolveRecordId(
 }
 
 /**
- * Upsert key: body.id, or body[by] when ?by=<uniqueField>.
+ * Upsert key: body.id, body[by] when ?by=<uniqueField>, or a composite
+ * unique group when ?by=<field,field>.
  * Match uses region-scoped findMany (caller identity) — not SQL ON CONFLICT
  * on uq_* indexes (those lead with region_id after Regions migrate).
  * Returns primary key when existing row found; null when create path.
@@ -270,21 +276,29 @@ async function resolveUpsertRecordId(
   data: Record<string, unknown>,
   byField: string | null,
 ): Promise<{ recordId: string; existing: Record<string, unknown> | null }> {
-  if (byField && byField !== 'id') {
-    const uniqueFields = await loadSingleUniqueFields(collection)
-    if (!uniqueFields.has(byField)) {
+  const byFields = parseUpsertByFields(byField)
+  if (byFields.length && !(byFields.length === 1 && byFields[0] === 'id')) {
+    const groups = await loadEntityUniqueGroups(collection)
+    const matched = groups.some((group) =>
+      uniqueGroupMatchesFields(group.fields, byFields),
+    )
+    if (!matched) {
       throw new Error(
-        `Field "${byField}" is not uniquely indexed on ${collection}`,
+        `Fields "${byFields.join(',')}" are not uniquely indexed on ${collection}`,
       )
     }
-    await assertFieldPathReadable(me, collection, byField)
-    if (data[byField] == null || String(data[byField]).trim() === '') {
-      throw new Error(`upsert with by=${byField} requires body.${byField}`)
+    const filter: Record<string, unknown> = {}
+    for (const field of byFields) {
+      await assertFieldPathReadable(me, collection, field)
+      const value = upsertLookupValue(data[field])
+      if (!value) {
+        throw new Error(`upsert with by=${byFields.join(',')} requires body.${field}`)
+      }
+      filter[field] = { _eq: value }
     }
-    const value = String(data[byField]).trim()
     const access = { me }
     const result = await findManyRecords(collection, {
-      filter: { [byField]: { _eq: value } },
+      filter,
       fields: ['id'],
       limit: 2,
       includeInactive: true,
@@ -293,7 +307,7 @@ async function resolveUpsertRecordId(
     const nodes = result.nodes ?? []
     if (nodes.length > 1) {
       throw new Error(
-        `Ambiguous unique lookup: multiple records for ${collection}.${byField}=${value}`,
+        `Ambiguous unique lookup: multiple records for ${collection} by ${byFields.join(',')}`,
       )
     }
     if (nodes.length === 1) {
@@ -307,7 +321,7 @@ async function resolveUpsertRecordId(
   const recordId = data.id != null ? String(data.id).trim() : ''
   if (!recordId) {
     throw new Error(
-      byField === 'id'
+      byFields.length === 1 && byFields[0] === 'id'
         ? 'upsert requires body.id'
         : 'upsert requires body.id (or pass ?by=<uniqueField>)',
     )

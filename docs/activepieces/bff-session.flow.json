@@ -1,0 +1,279 @@
+{
+  "name": "CoreEngine — BFF session",
+  "description": "Shared Callable Flow: reuse Storage CE_BFF_ACCESS when the Integration JWT still has at least 11 minutes left, otherwise POST /auth/login and cache the access token. Parent flows Call Flow ce-bff_session and keep Authorization Bearer {{ bff_login.body.access_token }}.",
+  "flows": [
+    {
+      "displayName": "CoreEngine — BFF session",
+      "schemaVersion": null,
+      "notes": [],
+      "trigger": {
+        "name": "trigger",
+        "type": "PIECE_TRIGGER",
+        "valid": true,
+        "displayName": "Callable Flow",
+        "settings": {
+          "pieceName": "@activepieces/piece-subflows",
+          "pieceVersion": "~0.7.2",
+          "pieceType": "OFFICIAL",
+          "packageType": "REGISTRY",
+          "triggerName": "callableFlow",
+          "input": {
+            "mode": "advanced",
+            "exampleData": {}
+          },
+          "propertySettings": {},
+          "sampleData": {}
+        },
+        "nextAction": {
+          "name": "bff_store_get",
+          "type": "PIECE",
+          "valid": true,
+          "displayName": "Get cached BFF session",
+          "skip": false,
+          "settings": {
+            "pieceName": "@activepieces/piece-store",
+            "pieceVersion": "~0.7.2",
+            "pieceType": "OFFICIAL",
+            "packageType": "REGISTRY",
+            "actionName": "get",
+            "input": {
+              "key": "CE_BFF_ACCESS",
+              "store_scope": "COLLECTION",
+              "defaultValue": ""
+            },
+            "propertySettings": {},
+            "sampleData": {},
+            "errorHandlingOptions": {
+              "continueOnFailure": {
+                "value": false
+              },
+              "retryOnFailure": {
+                "value": false
+              }
+            }
+          },
+          "nextAction": {
+            "name": "bff_cache_check",
+            "type": "CODE",
+            "valid": true,
+            "displayName": "Check cached BFF session",
+            "skip": false,
+            "settings": {
+              "input": {
+                "stored": "{{ bff_store_get }}"
+              },
+              "sourceCode": {
+                "code": "export const code = async (inputs) => {\n  const raw = inputs.stored\n  let parsed = null\n  if (raw && typeof raw === 'object') parsed = raw\n  else if (typeof raw === 'string' && raw.trim()) {\n    try { parsed = JSON.parse(raw) } catch { parsed = null }\n  }\n  const token = parsed && typeof parsed.access_token === 'string' ? parsed.access_token.trim() : ''\n  const expiresAt = Number(parsed && parsed.expires_at)\n  const marginMs = 11 * 60 * 1000\n  const fresh = Boolean(token) && Number.isFinite(expiresAt) && expiresAt > Date.now() + marginMs\n  return {\n    fresh,\n    access_token: fresh ? token : '',\n    loginItems: fresh ? [] : [1],\n  }\n}\n",
+                "packageJson": "{}"
+              },
+              "errorHandlingOptions": {
+                "continueOnFailure": {
+                  "value": false
+                },
+                "retryOnFailure": {
+                  "value": false
+                }
+              }
+            },
+            "nextAction": {
+              "name": "bff_login_if_needed",
+              "type": "LOOP_ON_ITEMS",
+              "valid": true,
+              "displayName": "Login if cache stale",
+              "skip": false,
+              "settings": {
+                "items": "{{ bff_cache_check.loginItems }}",
+                "sampleData": {},
+                "propertySettings": {}
+              },
+              "firstLoopAction": {
+                "name": "bff_login_http",
+                "type": "PIECE",
+                "valid": true,
+                "displayName": "BFF Login",
+                "skip": false,
+                "settings": {
+                  "pieceName": "@activepieces/piece-http",
+                  "pieceVersion": "~0.13.3",
+                  "pieceType": "OFFICIAL",
+                  "packageType": "REGISTRY",
+                  "actionName": "send_request",
+                  "input": {
+                    "url": "{{variables['BFF_URL']}}/auth/login",
+                    "method": "POST",
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "queryParams": {},
+                    "authType": "NONE",
+                    "body_type": "json",
+                    "body": {
+                      "data": {
+                        "email": "{{variables['CRM_N8N_EMAIL']}}",
+                        "password": "{{variables['CRM_N8N_PASSWORD']}}"
+                      }
+                    },
+                    "failsafe": false,
+                    "timeout": 30
+                  },
+                  "propertySettings": {},
+                  "sampleData": {},
+                  "errorHandlingOptions": {
+                    "continueOnFailure": {
+                      "value": false
+                    },
+                    "retryOnFailure": {
+                      "value": false
+                    }
+                  }
+                },
+                "nextAction": {
+                  "name": "bff_pack_session",
+                  "type": "CODE",
+                  "valid": true,
+                  "displayName": "Pack BFF session",
+                  "skip": false,
+                  "settings": {
+                    "input": {
+                      "login": "{{ bff_login_http }}"
+                    },
+                    "sourceCode": {
+                      "code": "export const code = async (inputs) => {\n  const step = inputs.login && typeof inputs.login === 'object' ? inputs.login : {}\n  const body = step.body && typeof step.body === 'object' ? step.body : step\n  const token = typeof body.access_token === 'string' ? body.access_token.trim() : ''\n  if (!token) throw new Error('BFF login did not return access_token')\n  const expiresSec = Number(body.expires)\n  const ttlMs = (Number.isFinite(expiresSec) && expiresSec > 0 ? expiresSec : 900) * 1000\n  return {\n    access_token: token,\n    payload: JSON.stringify({ access_token: token, expires_at: Date.now() + ttlMs }),\n  }\n}\n",
+                      "packageJson": "{}"
+                    },
+                    "errorHandlingOptions": {
+                      "continueOnFailure": {
+                        "value": false
+                      },
+                      "retryOnFailure": {
+                        "value": false
+                      }
+                    }
+                  },
+                  "nextAction": {
+                    "name": "bff_store_put",
+                    "type": "PIECE",
+                    "valid": true,
+                    "displayName": "Cache BFF session",
+                    "skip": false,
+                    "settings": {
+                      "pieceName": "@activepieces/piece-store",
+                      "pieceVersion": "~0.7.2",
+                      "pieceType": "OFFICIAL",
+                      "packageType": "REGISTRY",
+                      "actionName": "put",
+                      "input": {
+                        "key": "CE_BFF_ACCESS",
+                        "store_scope": "COLLECTION",
+                        "value": "{{ bff_pack_session.payload }}"
+                      },
+                      "propertySettings": {},
+                      "sampleData": {},
+                      "errorHandlingOptions": {
+                        "continueOnFailure": {
+                          "value": false
+                        },
+                        "retryOnFailure": {
+                          "value": false
+                        }
+                      }
+                    },
+                    "nextAction": null
+                  }
+                }
+              },
+              "nextAction": {
+                "name": "bff_store_get_fresh",
+                "type": "PIECE",
+                "valid": true,
+                "displayName": "Reload cached BFF session",
+                "skip": false,
+                "settings": {
+                  "pieceName": "@activepieces/piece-store",
+                  "pieceVersion": "~0.7.2",
+                  "pieceType": "OFFICIAL",
+                  "packageType": "REGISTRY",
+                  "actionName": "get",
+                  "input": {
+                    "key": "CE_BFF_ACCESS",
+                    "store_scope": "COLLECTION",
+                    "defaultValue": ""
+                  },
+                  "propertySettings": {},
+                  "sampleData": {},
+                  "errorHandlingOptions": {
+                    "continueOnFailure": {
+                      "value": false
+                    },
+                    "retryOnFailure": {
+                      "value": false
+                    }
+                  }
+                },
+                "nextAction": {
+                  "name": "bff_login",
+                  "type": "CODE",
+                  "valid": true,
+                  "displayName": "BFF session",
+                  "skip": false,
+                  "settings": {
+                    "input": {
+                      "stored": "{{ bff_store_get_fresh }}"
+                    },
+                    "sourceCode": {
+                      "code": "export const code = async (inputs) => {\n  const raw = inputs.stored\n  let parsed = null\n  if (raw && typeof raw === 'object') parsed = raw\n  else if (typeof raw === 'string' && raw.trim()) {\n    try { parsed = JSON.parse(raw) } catch { parsed = null }\n  }\n  const token = parsed && typeof parsed.access_token === 'string' ? parsed.access_token.trim() : ''\n  if (!token) throw new Error('BFF session cache is empty after login')\n  return { body: { access_token: token } }\n}\n",
+                      "packageJson": "{}"
+                    },
+                    "errorHandlingOptions": {
+                      "continueOnFailure": {
+                        "value": false
+                      },
+                      "retryOnFailure": {
+                        "value": false
+                      }
+                    }
+                  },
+                  "nextAction": {
+                    "name": "respond",
+                    "type": "PIECE",
+                    "valid": true,
+                    "displayName": "Return Response",
+                    "skip": false,
+                    "settings": {
+                      "pieceName": "@activepieces/piece-subflows",
+                      "pieceVersion": "~0.7.2",
+                      "pieceType": "OFFICIAL",
+                      "packageType": "REGISTRY",
+                      "actionName": "returnResponse",
+                      "input": {
+                        "mode": "advanced",
+                        "response": {
+                          "response": {
+                            "body": {
+                              "access_token": "{{ bff_login.body.access_token }}"
+                            }
+                          }
+                        }
+                      },
+                      "propertySettings": {},
+                      "sampleData": {},
+                      "errorHandlingOptions": {
+                        "continueOnFailure": {
+                          "value": false
+                        },
+                        "retryOnFailure": {
+                          "value": false
+                        }
+                      }
+                    },
+                    "nextAction": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

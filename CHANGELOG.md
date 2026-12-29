@@ -27,3 +27,4 @@ There is **no published release** and no long-term support line yet. Install and
 ### Removed
 
 - Live lab objects **Delivery** and **Delivery Item**. Source now lives on Work order item; destination staff receive specimens on the Work order item **Receive specimen** list.
+- Live lab Work order item **Destination**. Location is the current / receiving site. Transfer Completed still writes Location from Transfer Destination.

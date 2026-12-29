@@ -317,9 +317,9 @@ describe('list filter condition labels', () => {
 })
 
 describe('nested filterable field paths', () => {
-  const destination: FilterableField = {
-    field: 'destination',
-    label: 'Destination',
+  const source: FilterableField = {
+    field: 'source',
+    label: 'Source',
     type: 'uuid',
     component: 'AutoComplete',
     relatedCollection: 'location',
@@ -347,17 +347,17 @@ describe('nested filterable field paths', () => {
   it('resolves a dotted lookup path to the leaf field metadata', () => {
     expect(
       resolveFilterableFieldPathFromCollections(
-        'destination.name',
+        'source.name',
         'work_order_item',
         {
-          work_order_item: [destination],
+          work_order_item: [source],
           location: [locationName, locationRole],
         },
       ),
     ).toEqual({
       ...locationName,
-      field: 'destination.name',
-      label: 'Destination / Name',
+      field: 'source.name',
+      label: 'Source / Name',
       schemaCollection: 'location',
     })
   })
@@ -365,10 +365,10 @@ describe('nested filterable field paths', () => {
   it('resolves a second lookup hop', () => {
     expect(
       resolveFilterableFieldPathFromCollections(
-        'destination.role_id.name',
+        'source.role_id.name',
         'work_order_item',
         {
-          work_order_item: [destination],
+          work_order_item: [source],
           location: [locationName, locationRole],
           role: [roleName],
         },
@@ -377,6 +377,6 @@ describe('nested filterable field paths', () => {
   })
 
   it('returns the leaf api name from a dotted path', () => {
-    expect(leafFilterFieldName('destination.role_id.name')).toBe('name')
+    expect(leafFilterFieldName('source.role_id.name')).toBe('name')
   })
 })

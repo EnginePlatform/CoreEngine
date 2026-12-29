@@ -209,6 +209,7 @@ watch(
   () => route.fullPath,
   () => {
     navOpen.value = false
+    runtimeError.value = null
   },
 )
 

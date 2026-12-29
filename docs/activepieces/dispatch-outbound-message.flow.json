@@ -51,34 +51,24 @@
             }
           },
           "nextAction": {
-            "name": "bff_login",
+            "name": "bff_session",
             "type": "PIECE",
             "valid": true,
-            "displayName": "BFF Login",
+            "displayName": "BFF session",
             "skip": false,
             "settings": {
-              "pieceName": "@activepieces/piece-http",
-              "pieceVersion": "~0.13.3",
+              "pieceName": "@activepieces/piece-subflows",
+              "pieceVersion": "~0.7.2",
               "pieceType": "OFFICIAL",
               "packageType": "REGISTRY",
-              "actionName": "send_request",
+              "actionName": "callFlow",
               "input": {
-                "url": "{{variables['BFF_URL']}}/auth/login",
-                "method": "POST",
-                "headers": {
-                  "Content-Type": "application/json"
+                "flowId": "ce-bff_session",
+                "mode": "advanced",
+                "flowProps": {
+                  "payload": {}
                 },
-                "queryParams": {},
-                "authType": "NONE",
-                "body_type": "json",
-                "body": {
-                  "data": {
-                    "email": "{{variables['CRM_N8N_EMAIL']}}",
-                    "password": "{{variables['CRM_N8N_PASSWORD']}}"
-                  }
-                },
-                "failsafe": false,
-                "timeout": 30
+                "waitForResponse": true
               },
               "propertySettings": {},
               "sampleData": {},
@@ -92,110 +82,172 @@
               }
             },
             "nextAction": {
-              "name": "route_message",
-              "type": "ROUTER",
+              "name": "bff_login",
+              "type": "CODE",
               "valid": true,
-              "displayName": "Route message",
+              "displayName": "BFF access token",
               "skip": false,
               "settings": {
-                "branches": [
-                  {
-                    "branchType": "CONDITION",
-                    "branchName": "Clear draft",
-                    "conditions": [
-                      [
-                        {
-                          "operator": "TEXT_EXACTLY_MATCHES",
-                          "firstValue": "{{ prepare_context.branch }}",
-                          "secondValue": "draft",
-                          "caseSensitive": false
-                        }
-                      ]
-                    ]
+                "input": {
+                  "session": "{{ bff_session }}"
+                },
+                "sourceCode": {
+                  "packageJson": "{}",
+                  "code": "export const code = async (inputs) => {\n  const session = inputs.session && typeof inputs.session === 'object' ? inputs.session : {}\n  const data = session.data && typeof session.data === 'object' ? session.data : session\n  const body = data.body && typeof data.body === 'object' ? data.body : data\n  const token = typeof body.access_token === 'string' ? body.access_token.trim() : ''\n  if (!token) throw new Error('Shared BFF session did not return access_token')\n  return { body: { access_token: token } }\n}\n"
+                },
+                "errorHandlingOptions": {
+                  "continueOnFailure": {
+                    "value": false
                   },
-                  {
-                    "branchType": "CONDITION",
-                    "branchName": "Already sent",
-                    "conditions": [
-                      [
-                        {
-                          "operator": "TEXT_EXACTLY_MATCHES",
-                          "firstValue": "{{ prepare_context.branch }}",
-                          "secondValue": "skip",
-                          "caseSensitive": false
-                        }
-                      ]
-                    ]
-                  },
-                  {
-                    "branchType": "CONDITION",
-                    "branchName": "Send",
-                    "conditions": [
-                      [
-                        {
-                          "operator": "TEXT_EXACTLY_MATCHES",
-                          "firstValue": "{{ prepare_context.branch }}",
-                          "secondValue": "send",
-                          "caseSensitive": false
-                        }
-                      ]
-                    ]
-                  },
-                  {
-                    "branchType": "FALLBACK",
-                    "branchName": "Otherwise"
+                  "retryOnFailure": {
+                    "value": false
                   }
-                ],
-                "executionType": "EXECUTE_FIRST_MATCH"
+                }
               },
-              "children": [
-                {
-                  "name": "clear_draft",
-                  "type": "PIECE",
-                  "valid": true,
-                  "displayName": "Clear draft",
-                  "skip": false,
-                  "settings": {
-                    "pieceName": "@activepieces/piece-http",
-                    "pieceVersion": "~0.13.3",
-                    "pieceType": "OFFICIAL",
-                    "packageType": "REGISTRY",
-                    "actionName": "send_request",
-                    "input": {
-                      "url": "{{variables['BFF_URL']}}/api/v1/message/{{ prepare_context.messageId }}",
-                      "method": "PATCH",
-                      "headers": {
-                        "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                        "X-CRM-Automation": "activepieces",
-                        "Content-Type": "application/json"
-                      },
-                      "queryParams": {},
-                      "authType": "NONE",
-                      "body_type": "json",
-                      "body": {
-                        "data": {
-                          "is_draft": false
-                        }
-                      },
-                      "failsafe": false,
-                      "timeout": 30
+              "nextAction": {
+                "name": "route_message",
+                "type": "ROUTER",
+                "valid": true,
+                "displayName": "Route message",
+                "skip": false,
+                "settings": {
+                  "branches": [
+                    {
+                      "branchType": "CONDITION",
+                      "branchName": "Clear draft",
+                      "conditions": [
+                        [
+                          {
+                            "operator": "TEXT_EXACTLY_MATCHES",
+                            "firstValue": "{{ prepare_context.branch }}",
+                            "secondValue": "draft",
+                            "caseSensitive": false
+                          }
+                        ]
+                      ]
                     },
-                    "propertySettings": {},
-                    "sampleData": {},
-                    "errorHandlingOptions": {
-                      "continueOnFailure": {
-                        "value": false
-                      },
-                      "retryOnFailure": {
-                        "value": false
-                      }
+                    {
+                      "branchType": "CONDITION",
+                      "branchName": "Already sent",
+                      "conditions": [
+                        [
+                          {
+                            "operator": "TEXT_EXACTLY_MATCHES",
+                            "firstValue": "{{ prepare_context.branch }}",
+                            "secondValue": "skip",
+                            "caseSensitive": false
+                          }
+                        ]
+                      ]
+                    },
+                    {
+                      "branchType": "CONDITION",
+                      "branchName": "Send",
+                      "conditions": [
+                        [
+                          {
+                            "operator": "TEXT_EXACTLY_MATCHES",
+                            "firstValue": "{{ prepare_context.branch }}",
+                            "secondValue": "send",
+                            "caseSensitive": false
+                          }
+                        ]
+                      ]
+                    },
+                    {
+                      "branchType": "FALLBACK",
+                      "branchName": "Otherwise"
                     }
-                  },
-                  "nextAction": {
-                    "name": "respond_draft",
+                  ],
+                  "executionType": "EXECUTE_FIRST_MATCH"
+                },
+                "children": [
+                  {
+                    "name": "clear_draft",
                     "type": "PIECE",
                     "valid": true,
-                    "displayName": "Return draft cleared",
+                    "displayName": "Clear draft",
+                    "skip": false,
+                    "settings": {
+                      "pieceName": "@activepieces/piece-http",
+                      "pieceVersion": "~0.13.3",
+                      "pieceType": "OFFICIAL",
+                      "packageType": "REGISTRY",
+                      "actionName": "send_request",
+                      "input": {
+                        "url": "{{variables['BFF_URL']}}/api/v1/message/{{ prepare_context.messageId }}",
+                        "method": "PATCH",
+                        "headers": {
+                          "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                          "X-CRM-Automation": "activepieces",
+                          "Content-Type": "application/json"
+                        },
+                        "queryParams": {},
+                        "authType": "NONE",
+                        "body_type": "json",
+                        "body": {
+                          "data": {
+                            "is_draft": false
+                          }
+                        },
+                        "failsafe": false,
+                        "timeout": 30
+                      },
+                      "propertySettings": {},
+                      "sampleData": {},
+                      "errorHandlingOptions": {
+                        "continueOnFailure": {
+                          "value": false
+                        },
+                        "retryOnFailure": {
+                          "value": false
+                        }
+                      }
+                    },
+                    "nextAction": {
+                      "name": "respond_draft",
+                      "type": "PIECE",
+                      "valid": true,
+                      "displayName": "Return draft cleared",
+                      "skip": false,
+                      "settings": {
+                        "pieceName": "@activepieces/piece-webhook",
+                        "pieceVersion": "~0.1.43",
+                        "pieceType": "OFFICIAL",
+                        "packageType": "REGISTRY",
+                        "actionName": "return_response",
+                        "input": {
+                          "fields": {
+                            "status": 200,
+                            "headers": {},
+                            "body": {
+                              "ok": true,
+                              "action": "draft_cleared",
+                              "messageId": "{{ prepare_context.messageId }}"
+                            }
+                          },
+                          "respond": "stop",
+                          "responseType": "json"
+                        },
+                        "propertySettings": {},
+                        "sampleData": {},
+                        "errorHandlingOptions": {
+                          "continueOnFailure": {
+                            "value": false
+                          },
+                          "retryOnFailure": {
+                            "value": false
+                          }
+                        }
+                      },
+                      "nextAction": null
+                    }
+                  },
+                  {
+                    "name": "respond_skip",
+                    "type": "PIECE",
+                    "valid": true,
+                    "displayName": "Return already sent",
                     "skip": false,
                     "settings": {
                       "pieceName": "@activepieces/piece-webhook",
@@ -209,8 +261,9 @@
                           "headers": {},
                           "body": {
                             "ok": true,
-                            "action": "draft_cleared",
-                            "messageId": "{{ prepare_context.messageId }}"
+                            "action": "skipped",
+                            "messageId": "{{ prepare_context.messageId }}",
+                            "reason": "already_delivered"
                           }
                         },
                         "respond": "stop",
@@ -228,173 +281,173 @@
                       }
                     },
                     "nextAction": null
-                  }
-                },
-                {
-                  "name": "respond_skip",
-                  "type": "PIECE",
-                  "valid": true,
-                  "displayName": "Return already sent",
-                  "skip": false,
-                  "settings": {
-                    "pieceName": "@activepieces/piece-webhook",
-                    "pieceVersion": "~0.1.43",
-                    "pieceType": "OFFICIAL",
-                    "packageType": "REGISTRY",
-                    "actionName": "return_response",
-                    "input": {
-                      "fields": {
-                        "status": 200,
-                        "headers": {},
-                        "body": {
-                          "ok": true,
-                          "action": "skipped",
-                          "messageId": "{{ prepare_context.messageId }}",
-                          "reason": "already_delivered"
-                        }
-                      },
-                      "respond": "stop",
-                      "responseType": "json"
-                    },
-                    "propertySettings": {},
-                    "sampleData": {},
-                    "errorHandlingOptions": {
-                      "continueOnFailure": {
-                        "value": false
-                      },
-                      "retryOnFailure": {
-                        "value": false
-                      }
-                    }
                   },
-                  "nextAction": null
-                },
-                {
-                  "name": "mark_sent",
-                  "type": "PIECE",
-                  "valid": true,
-                  "displayName": "Mark sent",
-                  "skip": false,
-                  "settings": {
-                    "pieceName": "@activepieces/piece-http",
-                    "pieceVersion": "~0.13.3",
-                    "pieceType": "OFFICIAL",
-                    "packageType": "REGISTRY",
-                    "actionName": "send_request",
-                    "input": {
-                      "url": "{{variables['BFF_URL']}}/api/v1/message/{{ prepare_context.messageId }}",
-                      "method": "PATCH",
-                      "headers": {
-                        "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                        "X-CRM-Automation": "activepieces",
-                        "Content-Type": "application/json"
-                      },
-                      "queryParams": {},
-                      "authType": "NONE",
-                      "body_type": "json",
-                      "body": {
-                        "data": {
-                          "delivery_status": "sent"
-                        }
-                      },
-                      "failsafe": false,
-                      "timeout": 30
-                    },
-                    "propertySettings": {},
-                    "sampleData": {},
-                    "errorHandlingOptions": {
-                      "continueOnFailure": {
-                        "value": false
-                      },
-                      "retryOnFailure": {
-                        "value": false
-                      }
-                    }
-                  },
-                  "nextAction": {
-                    "name": "inbox_router",
-                    "type": "ROUTER",
+                  {
+                    "name": "mark_sent",
+                    "type": "PIECE",
                     "valid": true,
-                    "displayName": "Create inbox?",
+                    "displayName": "Mark sent",
                     "skip": false,
                     "settings": {
-                      "branches": [
-                        {
-                          "branchType": "CONDITION",
-                          "branchName": "Has to_user",
-                          "conditions": [
-                            [
-                              {
-                                "operator": "EXISTS",
-                                "firstValue": "{{ prepare_context.toUserId }}",
-                                "secondValue": "",
-                                "caseSensitive": false
-                              }
-                            ]
-                          ]
+                      "pieceName": "@activepieces/piece-http",
+                      "pieceVersion": "~0.13.3",
+                      "pieceType": "OFFICIAL",
+                      "packageType": "REGISTRY",
+                      "actionName": "send_request",
+                      "input": {
+                        "url": "{{variables['BFF_URL']}}/api/v1/message/{{ prepare_context.messageId }}",
+                        "method": "PATCH",
+                        "headers": {
+                          "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                          "X-CRM-Automation": "activepieces",
+                          "Content-Type": "application/json"
                         },
-                        {
-                          "branchType": "FALLBACK",
-                          "branchName": "No inbox"
-                        }
-                      ],
-                      "executionType": "EXECUTE_FIRST_MATCH"
-                    },
-                    "children": [
-                      {
-                        "name": "create_incoming",
-                        "type": "PIECE",
-                        "valid": true,
-                        "displayName": "Create incoming_message",
-                        "skip": false,
-                        "settings": {
-                          "pieceName": "@activepieces/piece-http",
-                          "pieceVersion": "~0.13.3",
-                          "pieceType": "OFFICIAL",
-                          "packageType": "REGISTRY",
-                          "actionName": "send_request",
-                          "input": {
-                            "url": "{{variables['BFF_URL']}}/api/v1/incoming_message",
-                            "method": "POST",
-                            "headers": {
-                              "Authorization": "Bearer {{ bff_login.body.access_token }}",
-                              "X-CRM-Automation": "activepieces",
-                              "Content-Type": "application/json"
-                            },
-                            "queryParams": {},
-                            "authType": "NONE",
-                            "body_type": "json",
-                            "body": {
-                              "data": {
-                                "owner_id": "{{ prepare_context.toUserId }}",
-                                "name": "{{ prepare_context.subject }}",
-                                "subject": "{{ prepare_context.subject }}",
-                                "body": "{{ prepare_context.body }}",
-                                "type": "{{ prepare_context.channel }}",
-                                "source_message": "{{ prepare_context.messageId }}",
-                                "from_user": "{{ prepare_context.fromUserId }}",
-                                "is_new": true
-                              }
-                            },
-                            "failsafe": false,
-                            "timeout": 30
-                          },
-                          "propertySettings": {},
-                          "sampleData": {},
-                          "errorHandlingOptions": {
-                            "continueOnFailure": {
-                              "value": false
-                            },
-                            "retryOnFailure": {
-                              "value": false
-                            }
+                        "queryParams": {},
+                        "authType": "NONE",
+                        "body_type": "json",
+                        "body": {
+                          "data": {
+                            "delivery_status": "sent"
                           }
                         },
-                        "nextAction": {
-                          "name": "respond_sent_inbox",
+                        "failsafe": false,
+                        "timeout": 30
+                      },
+                      "propertySettings": {},
+                      "sampleData": {},
+                      "errorHandlingOptions": {
+                        "continueOnFailure": {
+                          "value": false
+                        },
+                        "retryOnFailure": {
+                          "value": false
+                        }
+                      }
+                    },
+                    "nextAction": {
+                      "name": "inbox_router",
+                      "type": "ROUTER",
+                      "valid": true,
+                      "displayName": "Create inbox?",
+                      "skip": false,
+                      "settings": {
+                        "branches": [
+                          {
+                            "branchType": "CONDITION",
+                            "branchName": "Has to_user",
+                            "conditions": [
+                              [
+                                {
+                                  "operator": "EXISTS",
+                                  "firstValue": "{{ prepare_context.toUserId }}",
+                                  "secondValue": "",
+                                  "caseSensitive": false
+                                }
+                              ]
+                            ]
+                          },
+                          {
+                            "branchType": "FALLBACK",
+                            "branchName": "No inbox"
+                          }
+                        ],
+                        "executionType": "EXECUTE_FIRST_MATCH"
+                      },
+                      "children": [
+                        {
+                          "name": "create_incoming",
                           "type": "PIECE",
                           "valid": true,
-                          "displayName": "Return sent + inbox",
+                          "displayName": "Create incoming_message",
+                          "skip": false,
+                          "settings": {
+                            "pieceName": "@activepieces/piece-http",
+                            "pieceVersion": "~0.13.3",
+                            "pieceType": "OFFICIAL",
+                            "packageType": "REGISTRY",
+                            "actionName": "send_request",
+                            "input": {
+                              "url": "{{variables['BFF_URL']}}/api/v1/incoming_message",
+                              "method": "POST",
+                              "headers": {
+                                "Authorization": "Bearer {{ bff_login.body.access_token }}",
+                                "X-CRM-Automation": "activepieces",
+                                "Content-Type": "application/json"
+                              },
+                              "queryParams": {},
+                              "authType": "NONE",
+                              "body_type": "json",
+                              "body": {
+                                "data": {
+                                  "owner_id": "{{ prepare_context.toUserId }}",
+                                  "name": "{{ prepare_context.subject }}",
+                                  "subject": "{{ prepare_context.subject }}",
+                                  "body": "{{ prepare_context.body }}",
+                                  "type": "{{ prepare_context.channel }}",
+                                  "source_message": "{{ prepare_context.messageId }}",
+                                  "from_user": "{{ prepare_context.fromUserId }}",
+                                  "is_new": true
+                                }
+                              },
+                              "failsafe": false,
+                              "timeout": 30
+                            },
+                            "propertySettings": {},
+                            "sampleData": {},
+                            "errorHandlingOptions": {
+                              "continueOnFailure": {
+                                "value": false
+                              },
+                              "retryOnFailure": {
+                                "value": false
+                              }
+                            }
+                          },
+                          "nextAction": {
+                            "name": "respond_sent_inbox",
+                            "type": "PIECE",
+                            "valid": true,
+                            "displayName": "Return sent + inbox",
+                            "skip": false,
+                            "settings": {
+                              "pieceName": "@activepieces/piece-webhook",
+                              "pieceVersion": "~0.1.43",
+                              "pieceType": "OFFICIAL",
+                              "packageType": "REGISTRY",
+                              "actionName": "return_response",
+                              "input": {
+                                "fields": {
+                                  "status": 200,
+                                  "headers": {},
+                                  "body": {
+                                    "ok": true,
+                                    "action": "sent",
+                                    "inbox": true,
+                                    "messageId": "{{ prepare_context.messageId }}"
+                                  }
+                                },
+                                "respond": "stop",
+                                "responseType": "json"
+                              },
+                              "propertySettings": {},
+                              "sampleData": {},
+                              "errorHandlingOptions": {
+                                "continueOnFailure": {
+                                  "value": false
+                                },
+                                "retryOnFailure": {
+                                  "value": false
+                                }
+                              }
+                            },
+                            "nextAction": null
+                          }
+                        },
+                        {
+                          "name": "respond_sent",
+                          "type": "PIECE",
+                          "valid": true,
+                          "displayName": "Return sent",
                           "skip": false,
                           "settings": {
                             "pieceName": "@activepieces/piece-webhook",
@@ -409,7 +462,7 @@
                                 "body": {
                                   "ok": true,
                                   "action": "sent",
-                                  "inbox": true,
+                                  "inbox": false,
                                   "messageId": "{{ prepare_context.messageId }}"
                                 }
                               },
@@ -429,89 +482,50 @@
                           },
                           "nextAction": null
                         }
-                      },
-                      {
-                        "name": "respond_sent",
-                        "type": "PIECE",
-                        "valid": true,
-                        "displayName": "Return sent",
-                        "skip": false,
-                        "settings": {
-                          "pieceName": "@activepieces/piece-webhook",
-                          "pieceVersion": "~0.1.43",
-                          "pieceType": "OFFICIAL",
-                          "packageType": "REGISTRY",
-                          "actionName": "return_response",
-                          "input": {
-                            "fields": {
-                              "status": 200,
-                              "headers": {},
-                              "body": {
-                                "ok": true,
-                                "action": "sent",
-                                "inbox": false,
-                                "messageId": "{{ prepare_context.messageId }}"
-                              }
-                            },
-                            "respond": "stop",
-                            "responseType": "json"
-                          },
-                          "propertySettings": {},
-                          "sampleData": {},
-                          "errorHandlingOptions": {
-                            "continueOnFailure": {
-                              "value": false
-                            },
-                            "retryOnFailure": {
-                              "value": false
-                            }
-                          }
-                        },
-                        "nextAction": null
-                      }
-                    ],
-                    "nextAction": null
-                  }
-                },
-                {
-                  "name": "respond_invalid",
-                  "type": "PIECE",
-                  "valid": true,
-                  "displayName": "Return invalid",
-                  "skip": false,
-                  "settings": {
-                    "pieceName": "@activepieces/piece-webhook",
-                    "pieceVersion": "~0.1.43",
-                    "pieceType": "OFFICIAL",
-                    "packageType": "REGISTRY",
-                    "actionName": "return_response",
-                    "input": {
-                      "fields": {
-                        "status": 400,
-                        "headers": {},
-                        "body": {
-                          "ok": false,
-                          "error": "missing_messageId"
-                        }
-                      },
-                      "respond": "stop",
-                      "responseType": "json"
-                    },
-                    "propertySettings": {},
-                    "sampleData": {},
-                    "errorHandlingOptions": {
-                      "continueOnFailure": {
-                        "value": false
-                      },
-                      "retryOnFailure": {
-                        "value": false
-                      }
+                      ],
+                      "nextAction": null
                     }
                   },
-                  "nextAction": null
-                }
-              ],
-              "nextAction": null
+                  {
+                    "name": "respond_invalid",
+                    "type": "PIECE",
+                    "valid": true,
+                    "displayName": "Return invalid",
+                    "skip": false,
+                    "settings": {
+                      "pieceName": "@activepieces/piece-webhook",
+                      "pieceVersion": "~0.1.43",
+                      "pieceType": "OFFICIAL",
+                      "packageType": "REGISTRY",
+                      "actionName": "return_response",
+                      "input": {
+                        "fields": {
+                          "status": 400,
+                          "headers": {},
+                          "body": {
+                            "ok": false,
+                            "error": "missing_messageId"
+                          }
+                        },
+                        "respond": "stop",
+                        "responseType": "json"
+                      },
+                      "propertySettings": {},
+                      "sampleData": {},
+                      "errorHandlingOptions": {
+                        "continueOnFailure": {
+                          "value": false
+                        },
+                        "retryOnFailure": {
+                          "value": false
+                        }
+                      }
+                    },
+                    "nextAction": null
+                  }
+                ],
+                "nextAction": null
+              }
             }
           }
         }

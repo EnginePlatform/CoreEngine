@@ -154,6 +154,12 @@ export type SoftDeleteChildFn = (
   id: string,
 ) => Promise<void>
 
+export type ClearChildFkFn = (
+  entity: string,
+  id: string,
+  fieldApiName: string,
+) => Promise<void>
+
 export type RestoreChildFn = (
   entity: string,
   id: string,
@@ -162,13 +168,15 @@ export type RestoreChildFn = (
 /**
  * Enforce Delete Constraint semantics for archive:
  * - RESTRICT: block when active children still reference the parent
- * - SET NULL: clear FK on active children
+ * - SET NULL: clear FK on active children through the normal update path
+ *   so On update automations, revisions, and rollups run
  * - CASCADE: recursively soft-delete active children
  */
 export async function enforceSoftDeleteConstraints(
   parentEntityApiName: string,
   parentId: string,
   softDeleteChild: SoftDeleteChildFn,
+  clearChildFk: ClearChildFkFn,
 ): Promise<void> {
   const incoming = await loadIncomingOnDeleteRelations(parentEntityApiName)
   if (!incoming.length) return
@@ -207,11 +215,12 @@ export async function enforceSoftDeleteConstraints(
         parentId,
       )
       if (!childIds.length) continue
-      const store = await resolveRecordsStore(rel.childEntityApiName)
       for (const childId of childIds) {
-        await store.update(rel.childEntityApiName, childId, {
-          [rel.fieldApiName]: null,
-        })
+        await clearChildFk(
+          rel.childEntityApiName,
+          childId,
+          rel.fieldApiName,
+        )
       }
       continue
     }

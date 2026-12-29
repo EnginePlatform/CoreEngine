@@ -311,7 +311,7 @@ export function resolveFilterableFieldPathFromCollections(
 }
 
 /**
- * Resolve a filter field, including dotted M2O paths such as `destination.name`.
+ * Resolve a filter field, including dotted M2O paths such as `source.name`.
  */
 export async function resolveFilterableFieldPath(
   collection: string,

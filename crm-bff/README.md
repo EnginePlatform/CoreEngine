@@ -20,7 +20,7 @@ npm run dev
   - `GET|POST /api/v1/query` — SOQL subset (`q=SELECT … FROM …`; `*`, `*, relation.path`, WHERE/ORDER/LIMIT)
   - `GET /api/v1/:collection` — list (`?filter={...}&fields=&sort=&limit=&offset=&search=`; `search` ORs Indexed string `ILIKE`, Text **full-text** (`tsvector`/GIN), and M2O “Use in search”; see [docs/fields-and-search.md](../docs/fields-and-search.md); default lists return `is_active = true` when the object has that field; `filter` on `is_active` requests inactive/active explicitly; `includeInactive=true` returns all rows; `includeDeleted=true` needs **export**; limit > 500 or unlimited needs **export**, hard cap 10_000)
   - `GET /api/v1/:collection/:id` — read one (PK or `uniqueField:value`; `?expand=children` → `_children` reverse-M2O + `_files`)
-  - `POST /api/v1/:collection` — create; `?upsert=true` (+ optional `&by=<uniqueField>`) for upsert (requires **create and update**; auth validated before existence lookup)
+  - `POST /api/v1/:collection` — create; `?upsert=true` (+ optional `&by=<uniqueField>` or `&by=<field,field>` for a composite unique group) for upsert (requires **create and update**; auth validated before existence lookup)
   - `PUT|PATCH /api/v1/:collection/:id` — update (PK or `uniqueField:value`)
   - `DELETE /api/v1/:collection/:id` — soft-delete; `?hard=true` hard-delete
 - REST documents: `POST /api/v1/documents/generate` — populate + persist `doc_value` + PDF/HTML render/upload (`outputFileId` / `downloadUrl`; owner RLS on the source record). `POST /api/v1/documents/merge-record-pdfs` merges PDFs attached to one record after **read** + **See files** + `findOneRecord` on that parent. See docs/generate-document-api.md.

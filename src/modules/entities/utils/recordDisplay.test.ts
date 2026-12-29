@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { relatedPickerLabel } from './recordDisplay'
+import { extractRelationFieldId, relatedPickerLabel } from './recordDisplay'
+
+describe('extractRelationFieldId', () => {
+  it('treats blank lookup strings as empty', () => {
+    expect(extractRelationFieldId('')).toBeNull()
+    expect(extractRelationFieldId('   ')).toBeNull()
+    expect(extractRelationFieldId({ id: '' })).toBeNull()
+    expect(extractRelationFieldId({ value: '' })).toBeNull()
+  })
+
+  it('keeps real lookup ids', () => {
+    expect(extractRelationFieldId('56d52bbc-1dc0-4484-9116-b750b72df5b7')).toBe(
+      '56d52bbc-1dc0-4484-9116-b750b72df5b7',
+    )
+  })
+})
 
 describe('relatedPickerLabel', () => {
   it('uses display template when tokens are populated', () => {

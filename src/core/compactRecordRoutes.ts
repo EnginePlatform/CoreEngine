@@ -119,7 +119,14 @@ export function fieldRelatedRecordRoute(
   field: { relatedCollection?: string | null },
   value: string | number | null,
 ): RouteLocationRaw {
-  if (!field.relatedCollection || value === null) return { name: 'home' }
+  if (
+    !field.relatedCollection ||
+    value === null ||
+    value === undefined ||
+    String(value).trim() === ''
+  ) {
+    return { name: 'home' }
+  }
   return recordDetailRoute(field.relatedCollection, value)
 }
 
